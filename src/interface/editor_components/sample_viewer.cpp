@@ -20,6 +20,7 @@
 #include "synth_gui_interface.h"
 
 SampleViewer::SampleViewer(int slot) : OpenGlLineRenderer(kResolution), bottom_(kResolution),
+                               playheads_(vital::poly_float::kSize, Shaders::kColorFragment),
                                dragging_overlay_(Shaders::kColorFragment) {
   addAndMakeVisible(bottom_);
   animate_ = false;
@@ -27,11 +28,13 @@ SampleViewer::SampleViewer(int slot) : OpenGlLineRenderer(kResolution), bottom_(
   sampler_slot_ = slot;
   sample_phase_output_ = nullptr;
   last_phase_ = 0.0f;
+  last_voice_ = 0.0f;
   sample_ = nullptr;
   dragging_audio_file_ = false;
   addBottomRoundedCorners();
 
   dragging_overlay_.setTargetComponent(this);
+  playheads_.setTargetComponent(this);
                                  
   setFill(true);
   bottom_.setFill(true);
@@ -63,11 +66,14 @@ void SampleViewer::setLinePositions() {
   for (int i = 0; i < kResolution; ++i) {
     int start_index = std::min<int>(sample_length * i / kResolution, sample_length);
     int end_index = std::min<int>((sample_length * (i + 1) + kResolution - 1) / kResolution, sample_length);
-    float max = buffer[start_index];
-    for (int i = start_index + 1; i < end_index; ++i)
-      max = std::max(max, buffer[i]);
-    setYAt(i, center - max * center);
-    bottom_.setYAt(i, center + max * center);
+    float top = 0.0f;
+    float bottom = 0.0f;
+    for (int sample = start_index; sample < end_index; ++sample) {
+      top = std::max(top, buffer[sample]);
+      bottom = std::min(bottom, buffer[sample]);
+    }
+    setYAt(i, center - top * center);
+    bottom_.setYAt(i, center - bottom * center);
   }
 }
 
@@ -198,6 +204,23 @@ void SampleViewer::render(OpenGlWrapper& open_gl, bool animate) {
   
   drawLines(open_gl, anyBoostValue());
   bottom_.drawLines(open_gl, anyBoostValue());
+
+  if (animate && isActive() && getWidth() > 0) {
+    const float width = 2.0f / getWidth();
+    int count = 0;
+    for (int lane = 0; lane < vital::poly_float::kSize; ++lane) {
+      if (sample_phase_output_->isClearValue(encoded_phase[lane]) || voice[lane] <= 0.0f ||
+          (lane % 2 == 1 && std::abs(phase[lane] - phase[lane - 1]) < width * 0.5f))
+        continue;
+      const float left = jlimit(-1.0f, 1.0f - width, -1.0f + 2.0f * phase[lane] - width * 0.5f);
+      playheads_.setQuad(count++, left, -1.0f, width, 2.0f);
+    }
+    if (count > 0) {
+      playheads_.setColor(line.withAlpha(0.75f));
+      playheads_.setNumQuads(count);
+      playheads_.render(open_gl, animate);
+    }
+  }
 
   if (dragging_audio_file_)
     dragging_overlay_.render(open_gl, animate);

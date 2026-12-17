@@ -26,7 +26,7 @@ See [Build from source](docs/build-windows.md) for the Windows build and install
 
 Setup installs factory presets, wavetables, LFO shapes and samples to `Documents/AURIXON/Factory`. When update checks are enabled, AURIXON checks the installed files against the GitHub inventory at startup. If files are missing or differ, choose **Restore Factory content** to download and run Setup in upgrade mode. This replaces the Factory library and keeps the User folder.
 
-Middle-click a preset in the browser to audition one second of C4 without loading it into your project. On each sampler, **POS** and **RATE** accept modulation independently of pitch. **AUTO ROOT** tunes samples with a detectable root note, and **FORMANT** uses pitch-synchronous playback for those samples.
+Middle-click a preset in the browser to audition one second of C4 without loading it into your project. In a sampler, assign a unipolar LFO to **POSITION** with the slider at 0% and the modulation amount at 100%. An upward slope moves from the sample's start to its end, and a downward slope plays it in reverse. The waveform shows the current position. The target icon enables **Auto Root** for audio with a detectable pitch, and the wave icon enables pitch-synchronous **Preserve Formants** playback.
 
 ## Community and support
 

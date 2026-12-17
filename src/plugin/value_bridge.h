@@ -40,7 +40,7 @@ class ValueBridge : public AudioProcessorParameter {
     }
 
     float getValue() const override {
-      return convertToPluginValue(value_->value());
+      return value_ ? convertToPluginValue(value_->value()) : getDefaultValue();
     }
 
     void setValue(float value) override {
@@ -61,7 +61,8 @@ class ValueBridge : public AudioProcessorParameter {
     }
 
     String getName(int maximumStringLength) const override {
-      return String(details_.display_name).substring(0, maximumStringLength);
+      const String name = value_ ? String(details_.display_name) : "Retired " + String(details_.display_name);
+      return name.substring(0, maximumStringLength);
     }
 
     String getLabel() const override {
@@ -85,7 +86,7 @@ class ValueBridge : public AudioProcessorParameter {
     }
 
     bool isAutomatable() const override {
-      return true;
+      return value_ != nullptr;
     }
 
     int getNumSteps() const override {

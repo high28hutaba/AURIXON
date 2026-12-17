@@ -146,7 +146,7 @@ namespace vital {
         kPan,
         kNoteCount,
         kPosition,
-        kSpeed,
+        kPositionAssigned,
         kFormant,
         kAutoRoot,
         kNumInputs
@@ -177,7 +177,15 @@ namespace vital {
       poly_float grain_phase_ = 0.0f;
       poly_float grain_old_ = 0.0f;
       poly_float grain_new_ = 0.0f;
-      bool granular_active_ = false;
+      poly_float scan_phase_ = 0.0f;
+      poly_float scan_old_ = 0.0f;
+      poly_float scan_new_ = 0.0f;
+      poly_float scan_old_step_ = 0.0f;
+      poly_float scan_new_step_ = 0.0f;
+      poly_float scan_direction_ = 1.0f;
+      poly_float scan_position_ = 0.0f;
+      bool was_scanning_ = false;
+      bool was_formant_ = false;
       poly_mask bounce_mask_;
       std::shared_ptr<cr::Output> phase_output_;
       utils::RandomGenerator random_generator_;

@@ -43,12 +43,14 @@ class SampleViewer : public OpenGlLineRenderer, public AudioFileDropSource {
     void init(OpenGlWrapper& open_gl) override {
       OpenGlLineRenderer::init(open_gl);
       bottom_.init(open_gl);
+      playheads_.init(open_gl);
       dragging_overlay_.init(open_gl);
     }
     void render(OpenGlWrapper& open_gl, bool animate) override;
     void destroy(OpenGlWrapper& open_gl) override {
       OpenGlLineRenderer::destroy(open_gl);
       bottom_.destroy(open_gl);
+      playheads_.destroy(open_gl);
       dragging_overlay_.destroy(open_gl);
     }
 
@@ -86,6 +88,7 @@ class SampleViewer : public OpenGlLineRenderer, public AudioFileDropSource {
     vital::Sample* sample_;
   
     OpenGlLineRenderer bottom_;
+    OpenGlMultiQuad playheads_;
     OpenGlQuad dragging_overlay_;
 
     bool dragging_audio_file_;

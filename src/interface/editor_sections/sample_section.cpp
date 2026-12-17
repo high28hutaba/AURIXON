@@ -27,6 +27,35 @@
 #include "synth_strings.h"
 #include "text_look_and_feel.h"
 
+#include <array>
+
+namespace {
+  Path sampleFormantIcon() {
+    Path contour;
+    contour.startNewSubPath(1.0f, 13.0f);
+    contour.cubicTo(4.0f, 13.0f, 4.0f, 4.0f, 7.0f, 4.0f);
+    contour.cubicTo(10.0f, 4.0f, 10.0f, 12.0f, 13.0f, 12.0f);
+    contour.cubicTo(16.0f, 12.0f, 16.0f, 6.0f, 19.0f, 6.0f);
+    contour.cubicTo(22.0f, 6.0f, 22.0f, 13.0f, 25.0f, 13.0f);
+    Path icon;
+    PathStrokeType(2.0f, PathStrokeType::curved, PathStrokeType::rounded).createStrokedPath(icon, contour);
+    return icon;
+  }
+
+  Path sampleRootIcon() {
+    Path circle;
+    circle.addEllipse(4.5f, 4.5f, 15.0f, 15.0f);
+    Path icon;
+    PathStrokeType(1.7f).createStrokedPath(icon, circle);
+    icon.addEllipse(9.7f, 9.7f, 4.6f, 4.6f);
+    icon.addRectangle(11.25f, 1.0f, 1.5f, 5.0f);
+    icon.addRectangle(11.25f, 18.0f, 1.5f, 5.0f);
+    icon.addRectangle(1.0f, 11.25f, 5.0f, 1.5f);
+    icon.addRectangle(18.0f, 11.25f, 5.0f, 1.5f);
+    return icon;
+  }
+}
+
 SampleSection::SampleSection(int slot) : SynthSection("SMP " + String(slot + 1)), sample_(nullptr),
                                             sampler_slot_(slot), control_prefix_(vital::sampleControlPrefix(slot)) {
   transpose_quantize_button_ = std::make_unique<TransposeQuantizeButton>();
@@ -65,25 +94,21 @@ SampleSection::SampleSection(int slot) : SynthSection("SMP " + String(slot + 1))
   addSlider(position_.get());
   position_->setSliderStyle(Slider::LinearBar);
   position_->setPopupPrefix("Position: ");
+  position_->setTooltip("Modulate the playhead from the start (0%) to the end (100%)");
   position_->setPopupPlacement(BubbleComponent::above);
-  position_->setModulationPlacement(BubbleComponent::below);
+  position_->setModulationPlacement(BubbleComponent::above);
 
-  speed_ = std::make_unique<SynthSlider>(control_prefix_ + "speed");
-  addSlider(speed_.get());
-  speed_->setSliderStyle(Slider::LinearBar);
-  speed_->setPopupPrefix("Speed: ");
-  speed_->setPopupPlacement(BubbleComponent::above);
-  speed_->setModulationPlacement(BubbleComponent::below);
-
-  formant_ = std::make_unique<OpenGlToggleButton>(control_prefix_ + "formant");
-  formant_->setText("FORMANT");
-  formant_->setToggleBodyButton();
+  formant_ = std::make_unique<OpenGlShapeButton>(control_prefix_ + "formant");
+  formant_->setShape(sampleFormantIcon());
+  formant_->useOnColors(true);
+  formant_->setClickingTogglesState(true);
   formant_->setTooltip("Preserve the formants of pitched samples when changing note");
   addButton(formant_.get());
 
-  auto_root_ = std::make_unique<OpenGlToggleButton>(control_prefix_ + "auto_root");
-  auto_root_->setText("AUTO ROOT");
-  auto_root_->setToggleBodyButton();
+  auto_root_ = std::make_unique<OpenGlShapeButton>(control_prefix_ + "auto_root");
+  auto_root_->setShape(sampleRootIcon());
+  auto_root_->useOnColors(true);
+  auto_root_->setClickingTogglesState(true);
   auto_root_->setTooltip("Detect the sample's root note and tune it to the key you play");
   addButton(auto_root_.get());
 
@@ -182,12 +207,6 @@ void SampleSection::paintBackground(Graphics& g) {
   setLabelFont(g);
   drawLabelForComponent(g, TRANS("PAN"), pan_.get());
   drawLabelForComponent(g, TRANS("LEVEL"), level_.get());
-  const int slider_label_width = std::max(22, int(findValue(Skin::kWidgetMargin) * 7.0f));
-  for (const auto* slider : {position_.get(), speed_.get()}) {
-    auto label = slider->getBounds().withX(slider->getX() - slider_label_width).withWidth(slider_label_width);
-    g.drawFittedText(slider == position_.get() ? "POS" : "RATE", label, Justification::centredLeft, 1);
-  }
-
   int widget_margin = findValue(Skin::kWidgetMargin);
   int section_width = getWidth() * 0.19f;
   int component_width = section_width - 2 * widget_margin;
@@ -214,6 +233,14 @@ void SampleSection::paintBackground(Graphics& g) {
   g.fillRoundedRectangle(sample_viewer_->getX(), widget_margin,
                          sample_viewer_->getWidth(), getHeight() - 2 * widget_margin,
                          findValue(Skin::kWidgetRoundedCorner));
+
+  const Rectangle<int> position_label(sample_viewer_->getX() + widget_margin, position_->getY(),
+                                      position_->getX() - sample_viewer_->getX() - 2 * widget_margin,
+                                      position_->getHeight());
+  if (!position_label.isEmpty()) {
+    setLabelFont(g);
+    g.drawFittedText("POSITION", position_label, Justification::centredLeft, 1);
+  }
 
   paintChildrenBackgrounds(g);
   paintBorder(g);
@@ -262,14 +289,14 @@ void SampleSection::resized() {
 
   placeKnobsInArea(Rectangle<int>(section2_x, 0, level_pan_width, getHeight()), { level_.get(), pan_.get() });
 
-  const int bar_height = std::max(7, int(label_height * 0.6f));
-  const int bars_y = getHeight() - widget_margin - 2 * bar_height;
-  sample_viewer_->setBounds(sample_x, title_width - widget_margin, sample_width,
-                            std::max(1, bars_y - title_width));
+  const int bar_height = std::max(16, label_height);
+  const int position_y = getHeight() - widget_margin - bar_height;
+  const int waveform_y = title_width - widget_margin;
+  sample_viewer_->setBounds(sample_x, waveform_y, sample_width, std::max(1, position_y - waveform_y));
   preset_selector_->setBounds(sample_x, widget_margin, sample_width, title_width - 2 * widget_margin);
-  const int slider_label_width = std::max(22, widget_margin * 7);
-  position_->setBounds(sample_x + slider_label_width, bars_y, std::max(1, sample_width - slider_label_width), bar_height);
-  speed_->setBounds(sample_x + slider_label_width, bars_y + bar_height, std::max(1, sample_width - slider_label_width), bar_height);
+  const int label_width = std::min(sample_width / 3, bar_height * 4);
+  position_->setBounds(sample_x + label_width, position_y,
+                       std::max(1, sample_width - label_width - widget_margin), bar_height);
 
   destination_text_->setBounds(destination_selector_->getBounds());
   destination_text_->setTextSize(findValue(Skin::kLabelHeight));
@@ -277,19 +304,15 @@ void SampleSection::resized() {
   int buttons_x = section2_x + level_pan_width;
   int buttons_width = getWidth() - buttons_x - widget_margin;
   int buttons_height = getHeight() - 2 * widget_margin;
-  const int text_height = std::max(8, int(label_height * 0.8f));
-  const int icon_height = std::max(0, buttons_height - 2 * text_height);
-  int button_width = std::min(icon_height / 2, buttons_width / 2);
-  int button_padding_x = (buttons_width - 2 * button_width) / 3;
-
-  int button_x1 = buttons_x + button_padding_x;
-  int button_x2 = buttons_x + buttons_width - button_width - button_padding_x;
-  keytrack_->setBounds(button_x1, widget_margin, button_width, button_width);
-  loop_->setBounds(button_x1, widget_margin + icon_height / 2, button_width, button_width);
-  random_phase_->setBounds(button_x2, widget_margin, button_width, button_width);
-  bounce_->setBounds(button_x2, widget_margin + icon_height / 2, button_width, button_width);
-  formant_->setBounds(buttons_x, widget_margin + icon_height, buttons_width, text_height);
-  auto_root_->setBounds(buttons_x, formant_->getBottom(), buttons_width, text_height);
+  const std::array<std::array<OpenGlShapeButton*, 2>, 3> buttons {{
+    {keytrack_.get(), random_phase_.get()}, {loop_.get(), bounce_.get()}, {formant_.get(), auto_root_.get()}
+  }};
+  Rectangle<int> button_grid(buttons_x, widget_margin, buttons_width, buttons_height);
+  for (const auto& row : buttons) {
+    auto area = button_grid.removeFromTop(buttons_height / int(buttons.size()));
+    row[0]->setBounds(area.removeFromLeft(area.getWidth() / 2).reduced(widget_margin / 2));
+    row[1]->setBounds(area.reduced(widget_margin / 2));
+  }
 }
 
 void SampleSection::reset() {
@@ -319,6 +342,7 @@ void SampleSection::loadFile(const File& file) {
       sample_->loadSample(sample_buffer_.getReadPointer(0), num_samples, format_reader->sampleRate);
     sample_->setName(file.getFileNameWithoutExtension().toStdString());
     sample_->detectRootNote();
+    updateRootTooltip();
   }
 
   preset_selector_->setText(sample_viewer_->getName());
@@ -329,9 +353,17 @@ void SampleSection::setAllValues(vital::control_map& controls) {
   preset_selector_->setText(sample_viewer_->getName());
   transpose_quantize_button_->setValue(static_cast<int>(controls[control_prefix_ + "transpose_quantize"]->value()));
   SynthSection::setAllValues(controls);
+  updateRootTooltip();
 
   current_destination_ = controls[destination_control_name_]->value();
   setupDestination();
+}
+
+void SampleSection::updateRootTooltip() {
+  const float root = sample_ ? sample_->getRootNote() : -1.0f;
+  auto_root_->setTooltip(root < 0.0f ? "Auto Root: detect pitch and tune the sample to the played key" :
+      "Auto Root: " + MidiMessage::getMidiNoteName(roundToInt(root), true, true, 4));
+  formant_->setTooltip("Preserve the formants of pitched samples when changing note");
 }
 
 void SampleSection::buttonClicked(Button* clicked_button) {
@@ -339,8 +371,9 @@ void SampleSection::buttonClicked(Button* clicked_button) {
       clicked_button->getToggleState() && sample_ && sample_->getRootNote() < 0.0f) {
     const float root = sample_->detectRootNote();
     if (root < 0.0f)
-      clicked_button->setToggleState(false, dontSendNotification);
-    auto_root_->setText(root < 0.0f ? "NO ROOT" : MidiMessage::getMidiNoteName(roundToInt(root), true, true, 4));
+      clicked_button->setTooltip("Enabled. No stable pitch detected in this sample");
+    else
+      updateRootTooltip();
   }
   if (clicked_button == destination_selector_.get()) {
     PopupItems options;

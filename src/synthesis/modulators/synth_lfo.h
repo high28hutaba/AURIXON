@@ -90,11 +90,6 @@ namespace vital {
         return interpolation_matrix.multiplyAndSumRows(value_matrix);
       }
 
-      force_inline poly_float getValueAtPhase(poly_float phase) {
-        int resolution = source_->resolution();
-        return getValueAtPhase(source_->getCubicInterpolationBuffer(), resolution, resolution - 1, phase);
-      }
-
       SynthLfo(LineGenerator* source);
 
       force_inline poly_mask getReleaseMask() {

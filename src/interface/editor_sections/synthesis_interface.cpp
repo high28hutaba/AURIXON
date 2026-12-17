@@ -220,9 +220,8 @@ void SynthesisInterface::resized() {
     SynthSection* module = moduleAt(slot);
     if (!modulePresent(slot))
       continue;
-    const int factor = slot < kSamplerStart ? 2 : slot < kFilterStart ? 1 :
-                       slot < kArpSlot ? 4 : slot < kScaleSlot ? 2 : 1;
-    const int height = slot < kSamplerStart ? oscillator_height :
+    const int factor = slot < kArpSlot ? 4 : slot < kScaleSlot ? 2 : 1;
+    const int height = slot < kFilterStart ? oscillator_height :
                          std::max(1, factor * (int)module->getKnobSectionHeight());
     module->setBounds(0, note_y, width, height);
     note_y += height + padding;

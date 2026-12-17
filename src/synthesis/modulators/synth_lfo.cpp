@@ -68,6 +68,9 @@ namespace vital {
     }
   }
 
+#if defined(_MSC_VER)
+#pragma float_control(precise, on, push)
+#endif
   void SynthLfo::processControlRate(int num_samples) {
     poly_float delay_time = input(kDelay)->at(0);
 
@@ -109,35 +112,40 @@ namespace vital {
       phased_offset = utils::maskLoad(current_offset, utils::min(current_offset, phase), held_mask_);
     }
 
-    poly_float fade_time = input(kFade)->at(0);
-    poly_float fade_increase = time_passed / utils::max(utils::max(tick_time, time_passed), fade_time);
-    control_rate_state_.fade_amplitude = utils::min(control_rate_state_.fade_amplitude + fade_increase, 1.0f);
-    control_rate_state_.fade_amplitude = utils::maskLoad(control_rate_state_.fade_amplitude,
-                                                         1.0f, poly_float::equal(fade_time, 0.0f));
-
-    poly_float value = getValueAtPhase(phased_offset);
+    const poly_float fade_time = input(kFade)->at(0);
+    const poly_float half_life = input(kSmoothTime)->at(0) * kHalfLifeRatio;
+    const bool smooth = input(kSmoothMode)->at(0)[0] != 0.0f;
     poly_float result;
-    if (input(kSmoothMode)->at(0)[0]) {
-      poly_float half_life = input(kSmoothTime)->at(0) * kHalfLifeRatio;
-      poly_mask smooth_mask = poly_float::greaterThan(half_life, kMinHalfLife);
-      poly_float exponent = -time_passed / utils::max(half_life, kMinHalfLife);
-      poly_float ratio = futils::exp2(exponent);
-      ratio = ratio & smooth_mask;
-      result = utils::interpolate(value, control_rate_state_.smooth_value, ratio);
-      control_rate_state_.smooth_value = result;
-    }
-    else {
-      poly_float start_value = getValueAtPhase(phase);
-      result = utils::interpolate(start_value, value, control_rate_state_.fade_amplitude);
+    for (int lane = 0; lane < poly_float::kSize; ++lane) {
+      const float elapsed = time_passed[lane];
+      float fade = 1.0f;
+      if (fade_time[lane] > 0.0f) {
+        const float duration = std::max(tick_time, std::max(elapsed, fade_time[lane]));
+        fade = std::min(1.0f, control_rate_state_.fade_amplitude[lane] + elapsed / duration);
+      }
+      control_rate_state_.fade_amplitude.set(lane, fade);
+
+      float current = source_->valueAtPhase(phased_offset[lane]);
+      if (smooth) {
+        const float ratio = half_life[lane] > kMinHalfLife ? std::exp2(-elapsed / half_life[lane]) : 0.0f;
+        current = utils::interpolate(current, control_rate_state_.smooth_value[lane], ratio);
+        control_rate_state_.smooth_value.set(lane, current);
+      }
+      else if (fade < 1.0f) {
+        current = utils::interpolate(source_->valueAtPhase(phase[lane]), current, fade);
+      }
+      result.set(lane, utils::clamp(current, -1.0f, 1.0f));
     }
 
-    result = utils::clamp(result, -1.0f, 1.0f);
     output(kValue)->trigger_value = result;
     if (isControlRate())
       output(kValue)->buffer[0] = result;
     output(kOscPhase)->buffer[0] = utils::encodePhaseAndVoice(phased_offset, input(kNoteCount)->at(0));
     output(kOscFrequency)->buffer[0] = frequency;
   }
+#if defined(_MSC_VER)
+#pragma float_control(pop)
+#endif
 
   poly_float SynthLfo::processAudioRateEnvelope(int num_samples, poly_float current_phase,
                                                 poly_float current_offset, poly_float delta_offset) {

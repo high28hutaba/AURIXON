@@ -17,6 +17,7 @@
 #include "sample_module.h"
 
 #include "synth_constants.h"
+#include "value_switch.h"
 
 namespace vital {
 
@@ -34,8 +35,9 @@ namespace vital {
     Value* transpose_quantize = createBaseControl(prefix_ + "transpose_quantize");
     Output* transpose = createPolyModControl(prefix_ + "transpose");
     Output* tune = createPolyModControl(prefix_ + "tune");
-    Output* position = createPolyModControl(prefix_ + "position");
-    Output* speed = createPolyModControl(prefix_ + "speed");
+    const std::string position_name = prefix_ + "position";
+    Output* position = createPolyModControl(position_name);
+    Output* position_assigned = getMonoModulationSwitch(position_name)->output(ValueSwitch::kValue);
     Value* formant = createBaseControl(prefix_ + "formant");
     Value* auto_root = createBaseControl(prefix_ + "auto_root");
     Output* level = createPolyModControl(prefix_ + "level", true, true);
@@ -52,7 +54,7 @@ namespace vital {
     sampler_->plug(transpose_quantize, SampleSource::kTransposeQuantize);
     sampler_->plug(tune, SampleSource::kTune);
     sampler_->plug(position, SampleSource::kPosition);
-    sampler_->plug(speed, SampleSource::kSpeed);
+    sampler_->plug(position_assigned, SampleSource::kPositionAssigned);
     sampler_->plug(formant, SampleSource::kFormant);
     sampler_->plug(auto_root, SampleSource::kAutoRoot);
     sampler_->plug(level, SampleSource::kLevel);

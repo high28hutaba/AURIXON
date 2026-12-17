@@ -438,7 +438,6 @@ namespace vital {
 
     sample_ = std::make_shared<Sample>();
     phase_output_ = std::make_shared<cr::Output>();
-    plug(&constants::kValueOne, kSpeed);
   }
 
   void SampleSource::process(int num_samples) {
@@ -464,23 +463,23 @@ namespace vital {
 
     int audio_length = sample_->activeLength();
     const poly_float position = utils::clamp(input(kPosition)->at(0), 0.0f, 1.0f);
-    const poly_float speed = utils::clamp(input(kSpeed)->at(0), 0.0f, 2.0f);
+    const bool scanning = input(kPositionAssigned)->at(0)[0] != 0.0f ||
+                          poly_float::notEqual(position, 0.0f).anyMask();
     const bool formant = input(kFormant)->at(0)[0] > 0.0f && root >= 0.0f;
-    const bool granular = formant || poly_float::notEqual(position, 0.0f).anyMask() ||
-                          poly_float::notEqual(speed, 1.0f).anyMask() || granular_active_;
     const float native_step = sample_rate_ratio * (1 << Sample::kUpsampleTimes);
-    const poly_float timeline_inc = granular ? speed * native_step : phase_inc_;
-    const float period = granular && root >= 0.0f ? sample_->activeSampleRate() * (1 << Sample::kUpsampleTimes) /
-                                                   (440.0f * std::exp2((root - 69.0f) / 12.0f)) : 1.0f;
+    const float period = (scanning || formant) && root >= 0.0f ?
+        sample_->activeSampleRate() * (1 << Sample::kUpsampleTimes) / (440.0f * std::exp2((root - 69.0f) / 12.0f)) :
+        1.0f;
     const poly_float grain_step = formant ? poly_float(native_step) : phase_inc_;
-    const poly_float grain_rate = formant ? utils::clamp(phase_inc_ * (1.0f / period), 0.001f, 0.25f)
-                                         : poly_float(50.0f / getSampleRate());
+    const poly_float grain_rate = formant ? utils::clamp(phase_inc_ * (1.0f / period), 0.001f, 0.25f) :
+                                           poly_float(0.0f);
+    const float last_sample = float(audio_length - (1 << Sample::kUpsampleTimes));
     poly_mask reset_mask = getResetMask(kReset);
     poly_float reset_offset = utils::toFloat(input(kReset)->source->trigger_offset);
     current_pan_amplitude = utils::maskLoad(current_pan_amplitude, pan_amplitude_, reset_mask);
     current_phase_inc = utils::maskLoad(current_phase_inc, phase_inc_, reset_mask);
     bounce_mask_ = bounce_mask_ & ~reset_mask;
-    reset_offset *= granular ? timeline_inc : current_phase_inc;
+    reset_offset *= formant ? poly_float(native_step) : current_phase_inc;
     
     poly_float reset_value = -reset_offset;
     if (input(kRandomPhase)->at(0)[0]) {
@@ -491,14 +490,14 @@ namespace vital {
     
     sample_index_ = utils::maskLoad(sample_index_, utils::floor(reset_value), reset_mask);
     sample_fraction_ = utils::maskLoad(sample_fraction_, reset_value - sample_index_, reset_mask);
-    if (granular) {
-      const poly_mask grain_reset = granular_active_ ? reset_mask : constants::kFullMask;
-      const poly_float anchor = sample_index_ + sample_fraction_ + position * (audio_length - 1.0f);
+    if (formant && !scanning) {
+      const poly_mask grain_reset = was_formant_ ? reset_mask : constants::kFullMask;
+      const poly_float anchor = sample_index_ + sample_fraction_;
       grain_old_ = utils::maskLoad(grain_old_, anchor, grain_reset);
       grain_new_ = utils::maskLoad(grain_new_, anchor, grain_reset);
       grain_phase_ = grain_phase_ & ~grain_reset;
     }
-    granular_active_ = granular;
+    was_formant_ = formant && !scanning;
 
     bool loop = input(kLoop)->at(0)[0] != 0.0f;
     poly_mask loop_enabled_mask = 0;
@@ -515,8 +514,8 @@ namespace vital {
     const mono_float* audio_buffers[poly_float::kSize];
     poly_float phase_mult = 1.0f;
     for (int i = 0; i < poly_float::kSize; ++i) {
-      int index = sample_->getActiveIndex(granular ? grain_step[i] : phase_inc_[i]);
-      if (loop && !bounce) {
+      int index = sample_->getActiveIndex(formant ? grain_step[i] : phase_inc_[i]);
+      if (!scanning && loop && !bounce) {
         if (i % 2)
           audio_buffers[i] = sample_->getActiveRightLoopBuffer(index);
         else
@@ -541,11 +540,69 @@ namespace vital {
     poly_float current_index = utils::min(sample_index_, audio_length);
 
     poly_mask current_bounce = bounce_mask_;
-    poly_int length = audio_length;
-    for (int i = 0; i < num_samples; ++i) {
+    if (scanning) {
+      const poly_float scan_rate = utils::clamp(utils::max(formant ? grain_rate : poly_float(80.0f / getSampleRate()),
+                                                           grain_step * (2.0f / last_sample)), 0.001f, 0.25f);
+      const poly_float scan_span = utils::min(grain_step * 2.0f / scan_rate, last_sample);
+      const auto grain_anchor = [&](poly_float phase, poly_float direction) {
+        const poly_float at = phase * last_sample;
+        return utils::maskLoad(utils::min(at, poly_float(last_sample) - scan_span),
+                               utils::max(at, scan_span), poly_float::lessThan(direction, 0.0f));
+      };
+      const auto read_scan = [&](poly_float read) {
+        const poly_float index = utils::clamp(read, 0.0f, last_sample) * phase_mult;
+        const poly_int start = utils::floorToInt(index);
+        auto values = utils::getValueMatrix(audio_buffers, start);
+        values.transpose();
+        return utils::getCatmullInterpolationMatrix(index - utils::toFloat(start)).multiplyAndSumRows(values);
+      };
+      const poly_mask scan_reset = was_scanning_ ? reset_mask : constants::kFullMask;
+      scan_position_ = utils::maskLoad(scan_position_, position, scan_reset);
+      scan_direction_ = utils::maskLoad(scan_direction_, poly_float(1.0f), scan_reset);
+      const auto first_anchor = grain_anchor(position, scan_direction_);
+      scan_old_ = utils::maskLoad(scan_old_, first_anchor, scan_reset);
+      scan_new_ = utils::maskLoad(scan_new_, first_anchor, scan_reset);
+      scan_old_step_ = utils::maskLoad(scan_old_step_, grain_step, scan_reset);
+      scan_new_step_ = utils::maskLoad(scan_new_step_, grain_step, scan_reset);
+      scan_phase_ = scan_phase_ & ~scan_reset;
+      const auto position_delta = (position - scan_position_) * sample_inc;
+      scan_direction_ = utils::maskLoad(scan_direction_, poly_float(1.0f), poly_float::greaterThan(position_delta, 1e-8f));
+      scan_direction_ = utils::maskLoad(scan_direction_, poly_float(-1.0f), poly_float::lessThan(position_delta, -1e-8f));
+      for (int i = 0; i < num_samples; ++i) {
+        scan_position_ += position_delta;
+
+        const auto mix = scan_phase_ * scan_phase_ * (poly_float(3.0f) - scan_phase_ * 2.0f);
+        raw_output[i] = utils::interpolate(read_scan(scan_old_), read_scan(scan_new_), mix);
+        scan_old_ += scan_old_step_;
+        scan_new_ += scan_new_step_;
+        scan_phase_ += scan_rate;
+        const auto next = poly_float::greaterThanOrEqual(scan_phase_, 1.0f);
+        if (next.anyMask()) {
+          auto anchor = grain_anchor(scan_position_, scan_direction_);
+          if (formant)
+            anchor = grain_anchor(utils::floor(anchor / period + 0.5f) * (period / last_sample), scan_direction_);
+          else if (root >= 0.0f) {
+            const auto offset = scan_new_ - anchor;
+            anchor = grain_anchor((anchor + offset - utils::floor(offset / period + 0.5f) * period) *
+                                  (1.0f / last_sample), scan_direction_);
+          }
+          scan_old_ = utils::maskLoad(scan_old_, scan_new_, next);
+          scan_old_step_ = utils::maskLoad(scan_old_step_, scan_new_step_, next);
+          scan_new_ = utils::maskLoad(scan_new_, anchor, next);
+          scan_new_step_ = utils::maskLoad(scan_new_step_, grain_step * scan_direction_, next);
+          scan_phase_ = utils::maskLoad(scan_phase_, scan_phase_ - 1.0f, next);
+        }
+      }
+      scan_position_ = position;
+      // Normal playback can resume from the selected location if the route is removed mid-note.
+      current_index = utils::floor(scan_position_ * last_sample);
+      current_fraction = scan_position_ * last_sample - current_index;
+      current_bounce = 0;
+    }
+    else for (int i = 0; i < num_samples; ++i) {
       current_phase_inc += delta_phase_inc;
 
-      if (granular) {
+      if (formant) {
         const auto read_grain = [&](poly_float read) {
           if (loop && !bounce)
             read = utils::mod(read * (1.0f / audio_length)) * audio_length;
@@ -568,13 +625,7 @@ namespace vital {
         grain_phase_ += grain_rate;
         const poly_mask next_grain = poly_float::greaterThanOrEqual(grain_phase_, 1.0f);
         if (next_grain.anyMask()) {
-          poly_float anchor = current_index + current_fraction + position * (audio_length - 1.0f);
-          if (formant)
-            anchor = utils::floor(anchor * (1.0f / period) + 0.5f) * period;
-          else if (root >= 0.0f) {
-            const poly_float offset = grain_new_ - anchor;
-            anchor += offset - utils::floor(offset * (1.0f / period) + 0.5f) * period;
-          }
+          const auto anchor = utils::floor((current_index + current_fraction) / period + 0.5f) * period;
           grain_old_ = utils::maskLoad(grain_old_, grain_new_, next_grain);
           grain_new_ = utils::maskLoad(grain_new_, anchor, next_grain);
           grain_phase_ = utils::maskLoad(grain_phase_, grain_phase_ - 1.0f, next_grain);
@@ -593,7 +644,7 @@ namespace vital {
       }
       VITAL_ASSERT(utils::isContained(raw_output[i]));
 
-      current_fraction += granular ? timeline_inc : current_phase_inc;
+      current_fraction += formant ? poly_float(native_step) : current_phase_inc;
       poly_float increment = utils::floor(current_fraction);
       current_fraction -= increment;
 
@@ -625,9 +676,10 @@ namespace vital {
     sample_index_ = current_index;
     sample_fraction_ = current_fraction;
     poly_float phase = utils::maskLoad(sample_index_, poly_float(audio_length) - sample_index_, bounce_mask_);
-    if (granular)
-      phase = utils::clamp(phase + position * (audio_length - 1.0f), 0.0f, audio_length);
     phase = phase * (1.0f / audio_length);
+    if (scanning)
+      phase = scan_position_;
+    was_scanning_ = scanning;
     phase_output_->buffer[0] = utils::encodePhaseAndVoice(phase, input(kNoteCount)->at(0));
 
     sample_->markUnused();

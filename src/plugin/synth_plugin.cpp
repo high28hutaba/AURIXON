@@ -25,6 +25,12 @@ SynthPlugin::SynthPlugin() {
   int num_params = vital::Parameters::getNumParameters();
   for (int i = 0; i < num_params; ++i) {
     const vital::ValueDetails* details = vital::Parameters::getDetails(i);
+    if (details->name == "sample_speed" || details->name == "sample_2_speed" || details->name == "sample_3_speed") {
+      // JUCE derives the host IDs from parameter indices. Reserve the retired slots
+      // before adding subsequent parameters so existing projects keep their assignments.
+      addParameter(new ValueBridge(details->name, nullptr));
+      continue;
+    }
     if (controls_.count(details->name) == 0)
       continue;
 

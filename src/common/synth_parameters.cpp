@@ -202,6 +202,7 @@ namespace vital {
       ValueDetails::kLinear, false, "", "Sample Tune", nullptr },
     { "sample_position", 0x020300, 0.0, 1.0, 0.0, 0.0, 100.0,
       ValueDetails::kLinear, false, "%", "Sample Position", nullptr },
+    // Keep the old host parameter indices reserved after retiring sampler RATE.
     { "sample_speed", 0x020300, 0.0, 2.0, 1.0, 0.0, 100.0,
       ValueDetails::kLinear, false, "%", "Sample Speed", nullptr },
     { "sample_formant", 0x020300, 0.0, 1.0, 0.0, 0.0, 1.0,
