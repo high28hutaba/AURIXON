@@ -17,6 +17,7 @@
 #include "equalizer_section.h"
 
 #include "skin.h"
+#include "effect_graph_style.h"
 #include "equalizer_response.h"
 #include "fonts.h"
 #include "oscilloscope.h"
@@ -39,7 +40,8 @@ namespace {
   }
 }
 
-EqualizerSection::EqualizerSection(String name, const vital::output_map& mono_modulations) : SynthSection(name) {
+EqualizerSection::EqualizerSection(String name, const vital::output_map& mono_modulations,
+                                   int instance) : SynthSection(name) {
   parent_ = nullptr;
 
   low_mode_ = std::make_unique<OpenGlShapeButton>("eq_low_mode");
@@ -121,9 +123,18 @@ EqualizerSection::EqualizerSection(String name, const vital::output_map& mono_mo
   eq_response_->setBandSliders(band_cutoff_.get(), band_resonance_.get(), band_gain_.get());
   eq_response_->setHighSliders(high_cutoff_.get(), high_resonance_.get(), high_gain_.get());
   eq_response_->addListener(this);
+  // The section draws the axis ticks itself so they line up with the plot rect.
+  eq_response_->setDrawFrequencyLines(false);
 
   on_ = std::make_unique<SynthButton>("eq_on");
   addButton(on_.get());
+
+  expand_ = std::make_unique<OpenGlShapeButton>("eq_expand");
+  expand_->setShape(Paths::expandGraph());
+  expand_->setClickingTogglesState(false);
+  expand_->addListener(this);
+  addAndMakeVisible(expand_.get());
+  addOpenGlComponent(expand_->getGlComponent());
 
   selected_band_ = std::make_unique<TabSelector>("selected_band");
   addAndMakeVisible(selected_band_.get());
@@ -138,6 +149,7 @@ EqualizerSection::EqualizerSection(String name, const vital::output_map& mono_mo
   setActivator(on_.get());
   lowBandSelected();
   setSkinOverride(Skin::kEqualizer);
+  setControlInstance(instance);
 }
 
 EqualizerSection::~EqualizerSection() { }
@@ -145,45 +157,93 @@ EqualizerSection::~EqualizerSection() { }
 void EqualizerSection::paintBackground(Graphics& g) {
   SynthSection::paintBackground(g);
 
-  Colour lighten = findColour(Skin::kLightenScreen, true);
-  Colour background = findColour(Skin::kWidgetBackground, true);
-  Colour color = background.overlaidWith(lighten);
-  color = color.withAlpha(1.0f);
-  spectrogram_->setColour(Skin::kWidgetPrimary1, color);
-  spectrogram_->setColour(Skin::kWidgetPrimary2, color);
-  spectrogram_->setColour(Skin::kWidgetSecondary1, color);
-  spectrogram_->setColour(Skin::kWidgetSecondary2, color);
-  spectrogram_->setLineWidth(2.5f);
-
   setLabelFont(g);
   drawLabelForComponent(g, "GAIN", low_gain_.get());
   drawLabelForComponent(g, "RESONANCE", low_resonance_.get());
   drawLabelForComponent(g, "CUTOFF", low_cutoff_.get());
 
   g.setColour(findColour(Skin::kTextComponentBackground, true));
-  float button_rounding = findValue(Skin::kLabelBackgroundRounding);
+  float button_rounding = findValue(Skin::kLabelBackgroundRounding) * 0.5f;
   g.fillRoundedRectangle(low_mode_->getBounds().toFloat(), button_rounding);
   g.fillRoundedRectangle(band_mode_->getBounds().toFloat(), button_rounding);
   g.fillRoundedRectangle(high_mode_->getBounds().toFloat(), button_rounding);
+
+  paintGraphChrome(g);
+}
+
+void EqualizerSection::paintGraphChrome(Graphics& g) {
+  if (graph_area_.getWidth() <= 8 || graph_area_.getHeight() <= 8)
+    return;
+
+  Colour accent = findColour(Skin::kWidgetPrimary1, true);
+  Colour text = findColour(Skin::kBodyText, true).withMultipliedAlpha(0.62f);
+  Colour grid = findColour(Skin::kLightenScreen, true);
+
+  effect_graph::paintFrame(g, graph_area_, findColour(Skin::kBackground, true), accent, isActive());
+
+  Rectangle<int> plot = spectrogram_->getBounds();
+  effect_graph::AxisStyle axis(grid, text, findValue(Skin::kButtonFontSize), true);
+  effect_graph::paintFrequencyAxis(g, graph_area_, plot, low_cutoff_->getMinimum(),
+                                   low_cutoff_->getMaximum(), axis);
+  effect_graph::paintDbAxis(g, graph_area_, plot, eq_response_->minDb(), eq_response_->maxDb(), axis);
 }
 
 void EqualizerSection::resized() {
   int title_width = getTitleWidth();
-  Rectangle<int> bounds = getLocalBounds().withLeft(title_width);
   int widget_margin = findValue(Skin::kWidgetMargin);
-  Rectangle<int> widget_bounds = getDividedAreaUnbuffered(bounds, 2, 1, widget_margin);
-  spectrogram_->setBounds(widget_bounds.reduced(0, widget_margin));
-  eq_response_->setBounds(spectrogram_->getBounds());
-  
-  Rectangle<int> knobs_area = getDividedAreaBuffered(bounds, 2, 0, widget_margin);
-
   int button_height = getTextComponentHeight();
   int section_height = getKnobSectionHeight();
-  int knob_y = getHeight() - section_height;
-  int button_y = widget_margin;
 
-  placeKnobsInArea(Rectangle<int>(knobs_area.getX(), knob_y, knobs_area.getWidth(), section_height),
-                   { low_gain_.get(), low_cutoff_.get(), low_resonance_.get() });
+  Rectangle<int> bounds = getLocalBounds().withLeft(title_width);
+
+  if (graphExpanded()) {
+    // Blown up: the graph takes everything above the controls, the controls
+    // collapse into a two row strip along the bottom.
+    int controls_height = button_height + section_height + 3 * widget_margin;
+    graph_area_ = bounds.removeFromTop(std::max(0, bounds.getHeight() - controls_height))
+                        .reduced(widget_margin);
+    Rectangle<int> controls = bounds;
+
+    int mode_width = std::min(72, controls.getWidth() / 8);
+    int row_y = controls.getY() + widget_margin;
+    low_mode_->setBounds(controls.getX() + widget_margin, row_y, mode_width, button_height);
+    band_mode_->setBounds(low_mode_->getRight() + widget_margin, row_y, mode_width, button_height);
+    high_mode_->setBounds(band_mode_->getRight() + widget_margin, row_y, mode_width, button_height);
+
+    int tab_x = high_mode_->getRight() + 2 * widget_margin;
+    int tab_width = std::min(280, controls.getRight() - tab_x - widget_margin);
+    selected_band_->setBounds(tab_x, row_y, std::max(0, tab_width), button_height);
+
+    int knob_y = row_y + button_height + widget_margin;
+    int knob_width = std::min(controls.getWidth(), 3 * 140);
+    Rectangle<int> knob_area(controls.getCentreX() - knob_width / 2, knob_y,
+                             knob_width, section_height);
+    placeKnobsInArea(knob_area, { low_gain_.get(), low_cutoff_.get(), low_resonance_.get() });
+  }
+  else {
+    Rectangle<int> widget_bounds = getDividedAreaUnbuffered(bounds, 2, 1, widget_margin);
+    graph_area_ = widget_bounds.reduced(0, widget_margin);
+    Rectangle<int> knobs_area = getDividedAreaBuffered(bounds, 2, 0, widget_margin);
+
+    int knob_y = getHeight() - section_height;
+    placeKnobsInArea(Rectangle<int>(knobs_area.getX(), knob_y, knobs_area.getWidth(), section_height),
+                     { low_gain_.get(), low_cutoff_.get(), low_resonance_.get() });
+
+    int button_y = widget_margin;
+    low_mode_->setBounds(low_gain_->getX(), button_y, low_gain_->getWidth(), button_height);
+    band_mode_->setBounds(low_cutoff_->getX(), button_y, low_cutoff_->getWidth(), button_height);
+    high_mode_->setBounds(low_resonance_->getX(), button_y, low_resonance_->getWidth(), button_height);
+
+    int selected_y = low_mode_->getBottom() + widget_margin;
+    int selected_height = knob_y - selected_y + widget_margin;
+    selected_band_->setBounds(title_width + widget_margin, selected_y,
+                              knobs_area.getWidth() - 2 * widget_margin, selected_height);
+  }
+
+  spectrogram_->setBounds(effect_graph::plotArea(graph_area_));
+  eq_response_->setBounds(spectrogram_->getBounds());
+  expand_->setVisible(graphExpansionAvailable());
+  expand_->setBounds(graph_area_.getRight() - 25, graph_area_.getY() + 4, 20, 20);
 
   band_cutoff_->setBounds(low_cutoff_->getBounds());
   band_resonance_->setBounds(low_resonance_->getBounds());
@@ -192,15 +252,6 @@ void EqualizerSection::resized() {
   high_cutoff_->setBounds(low_cutoff_->getBounds());
   high_resonance_->setBounds(low_resonance_->getBounds());
   high_gain_->setBounds(low_gain_->getBounds());
-
-  low_mode_->setBounds(low_gain_->getX(), button_y, low_gain_->getWidth(), button_height);
-  band_mode_->setBounds(low_cutoff_->getX(), button_y, low_cutoff_->getWidth(), button_height);
-  high_mode_->setBounds(low_resonance_->getX(), button_y, low_resonance_->getWidth(), button_height);
-
-  int selected_y = low_mode_->getBottom() + widget_margin;
-  int selected_height = knob_y - selected_y + widget_margin;
-  selected_band_->setBounds(title_width + widget_margin, selected_y,
-                            knobs_area.getWidth() - 2 * widget_margin, selected_height);
 
   SynthSection::resized();
 }
@@ -277,6 +328,10 @@ void EqualizerSection::sliderValueChanged(Slider* slider) {
 
 void EqualizerSection::buttonClicked(Button* button) {
   setGainActive();
+  if (button == expand_.get()) {
+    toggleGraphExpanded();
+    return;
+  }
   if (button == low_mode_.get()) {
     eq_response_->setHighPass(low_mode_->getToggleState());
     selected_band_->setValue(0);
@@ -310,7 +365,7 @@ void EqualizerSection::parentHierarchyChanged() {
   parent_ = findParentComponentOfClass<SynthGuiInterface>();
 
   if (parent_)
-    spectrogram_->setAudioMemory(parent_->getSynth()->getEqualizerMemory());
+    spectrogram_->setAudioMemory(parent_->getSynth()->getEqualizerMemory(controlInstance()));
 }
 
 void EqualizerSection::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) {
@@ -319,6 +374,12 @@ void EqualizerSection::renderOpenGlComponents(OpenGlWrapper& open_gl, bool anima
     if (oversampling_amount >= 1)
       spectrogram_->setOversampleAmount(oversampling_amount);
   }
-  spectrogram_->setColour(Skin::kWidgetPrimary1, findColour(Skin::kLightenScreen, true));
+  // The spectrum is a backdrop for the response curve, so it borrows the
+  // effect accent instead of a flat grey.
+  spectrogram_->setColour(Skin::kWidgetPrimary1,
+                          findColour(Skin::kWidgetPrimary1, true).withMultipliedAlpha(0.55f));
+  spectrogram_->setColour(Skin::kWidgetSecondary1,
+                          findColour(Skin::kWidgetSecondary1, true).withMultipliedAlpha(0.6f));
+  spectrogram_->setLineWidth(1.6f);
   SynthSection::renderOpenGlComponents(open_gl, animate);
 }

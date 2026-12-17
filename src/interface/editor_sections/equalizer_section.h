@@ -26,7 +26,7 @@ class TabSelector;
 
 class EqualizerSection : public SynthSection, public EqualizerResponse::Listener {
   public:
-    EqualizerSection(String name, const vital::output_map& mono_modulations);
+    EqualizerSection(String name, const vital::output_map& mono_modulations, int instance = 0);
     virtual ~EqualizerSection();
 
     void paintBackground(Graphics& g) override;
@@ -48,8 +48,12 @@ class EqualizerSection : public SynthSection, public EqualizerResponse::Listener
     virtual void renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) override;
 
   private:
+    void paintGraphChrome(Graphics& g);
+
     SynthGuiInterface* parent_;
     std::unique_ptr<SynthButton> on_;
+    std::unique_ptr<OpenGlShapeButton> expand_;
+    Rectangle<int> graph_area_;
 
     std::unique_ptr<OpenGlShapeButton> low_mode_;
     std::unique_ptr<OpenGlShapeButton> band_mode_;

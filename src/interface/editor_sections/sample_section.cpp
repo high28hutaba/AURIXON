@@ -27,12 +27,13 @@
 #include "synth_strings.h"
 #include "text_look_and_feel.h"
 
-SampleSection::SampleSection(String name) : SynthSection(std::move(name)), sample_(nullptr) {
+SampleSection::SampleSection(int slot) : SynthSection("SMP " + String(slot + 1)), sample_(nullptr),
+                                            sampler_slot_(slot), control_prefix_(vital::sampleControlPrefix(slot)) {
   transpose_quantize_button_ = std::make_unique<TransposeQuantizeButton>();
   addOpenGlComponent(transpose_quantize_button_.get());
   transpose_quantize_button_->addQuantizeListener(this);
 
-  transpose_ = std::make_unique<SynthSlider>("sample_transpose");
+  transpose_ = std::make_unique<SynthSlider>(control_prefix_ + "transpose");
   addSlider(transpose_.get());
   transpose_->setLookAndFeel(TextLookAndFeel::instance());
   transpose_->setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
@@ -42,7 +43,7 @@ SampleSection::SampleSection(String name) : SynthSection(std::move(name)), sampl
   transpose_->overrideValue(Skin::kTextComponentOffset, 0.0f);
   transpose_->setModulationBarRight(false);
 
-  tune_ = std::make_unique<SynthSlider>("sample_tune");
+  tune_ = std::make_unique<SynthSlider>(control_prefix_ + "tune");
   addSlider(tune_.get());
   tune_->setLookAndFeel(TextLookAndFeel::instance());
   tune_->setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
@@ -51,16 +52,16 @@ SampleSection::SampleSection(String name) : SynthSection(std::move(name)), sampl
   tune_->setTextEntrySizePercent(1.0f, 0.7f);
   tune_->overrideValue(Skin::kTextComponentOffset, 0.0f);
 
-  level_ = std::make_unique<SynthSlider>("sample_level");
+  level_ = std::make_unique<SynthSlider>(control_prefix_ + "level");
   addSlider(level_.get());
   level_->setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
 
-  pan_ = std::make_unique<SynthSlider>("sample_pan");
+  pan_ = std::make_unique<SynthSlider>(control_prefix_ + "pan");
   addSlider(pan_.get());
   pan_->setBipolar();
   pan_->setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
 
-  sample_viewer_ = std::make_unique<SampleViewer>();
+  sample_viewer_ = std::make_unique<SampleViewer>(slot);
   addOpenGlComponent(sample_viewer_.get());
   addAndMakeVisible(sample_viewer_.get());
   sample_viewer_->addListener(this);
@@ -74,7 +75,7 @@ SampleSection::SampleSection(String name) : SynthSection(std::move(name)), sampl
                                                         Colour(0xffaaaaaa), Colour(0xff888888));
 
   current_destination_ = 0;
-  destination_control_name_ = "sample_destination";
+  destination_control_name_ = control_prefix_ + "destination";
   destination_text_ = std::make_unique<PlainTextComponent>("Destination Text", "---");
   addOpenGlComponent(destination_text_.get());
 
@@ -95,14 +96,14 @@ SampleSection::SampleSection(String name) : SynthSection(std::move(name)), sampl
   next_destination_->addListener(this);
   next_destination_->setShape(Paths::next());
 
-  keytrack_ = std::make_unique<OpenGlShapeButton>("sample_keytrack");
+  keytrack_ = std::make_unique<OpenGlShapeButton>(control_prefix_ + "keytrack");
   keytrack_->useOnColors(true);
   keytrack_->setClickingTogglesState(true);
   addButton(keytrack_.get());
   keytrack_->addListener(this);
   keytrack_->setShape(Paths::keyboard());
 
-  random_phase_ = std::make_unique<OpenGlShapeButton>("sample_random_phase");
+  random_phase_ = std::make_unique<OpenGlShapeButton>(control_prefix_ + "random_phase");
   random_phase_->useOnColors(true);
   random_phase_->setClickingTogglesState(true);
   addButton(random_phase_.get());
@@ -110,21 +111,21 @@ SampleSection::SampleSection(String name) : SynthSection(std::move(name)), sampl
   random_phase_->addListener(this);
   random_phase_->setShape(Paths::shuffle());
 
-  loop_ = std::make_unique<OpenGlShapeButton>("sample_loop");
+  loop_ = std::make_unique<OpenGlShapeButton>(control_prefix_ + "loop");
   loop_->useOnColors(true);
   loop_->setClickingTogglesState(true);
   addButton(loop_.get());
   loop_->addListener(this);
   loop_->setShape(Paths::loop());
 
-  bounce_ = std::make_unique<OpenGlShapeButton>("sample_bounce");
+  bounce_ = std::make_unique<OpenGlShapeButton>(control_prefix_ + "bounce");
   bounce_->useOnColors(true);
   bounce_->setClickingTogglesState(true);
   addButton(bounce_.get());
   bounce_->addListener(this);
   bounce_->setShape(Paths::bounce());
 
-  on_ = std::make_unique<SynthButton>("sample_on");
+  on_ = std::make_unique<SynthButton>(control_prefix_ + "on");
   addButton(on_.get());
   setActivator(on_.get());
   setSkinOverride(Skin::kSample);
@@ -136,7 +137,7 @@ void SampleSection::parentHierarchyChanged() {
   SynthGuiInterface* parent = findParentComponentOfClass<SynthGuiInterface>();
 
   if (sample_ == nullptr && parent) {
-    sample_ = parent->getSynth()->getSample();
+    sample_ = parent->getSynth()->getSample(sampler_slot_);
     sample_viewer_->setSample(sample_);
     sample_viewer_->repaintAudio();
     reset();
@@ -170,7 +171,7 @@ void SampleSection::paintBackground(Graphics& g) {
   g.drawText("PITCH", pitch_x + widget_margin, widget_margin, component_width, label_height,
              Justification::centred, false);
 
-  float label_rounding = findValue(Skin::kLabelBackgroundRounding);
+  float label_rounding = findValue(Skin::kLabelBackgroundRounding) * 0.5f;
   g.setColour(findColour(Skin::kTextComponentBackground, true));
 
   g.fillRoundedRectangle(destination_selector_->getBounds().toFloat(), label_rounding);
@@ -282,7 +283,7 @@ void SampleSection::loadFile(const File& file) {
 
 void SampleSection::setAllValues(vital::control_map& controls) {
   preset_selector_->setText(sample_viewer_->getName());
-  transpose_quantize_button_->setValue(static_cast<int>(controls["sample_transpose_quantize"]->value()));
+  transpose_quantize_button_->setValue(static_cast<int>(controls[control_prefix_ + "transpose_quantize"]->value()));
   SynthSection::setAllValues(controls);
 
   current_destination_ = controls[destination_control_name_]->value();
@@ -293,19 +294,26 @@ void SampleSection::buttonClicked(Button* clicked_button) {
   if (clicked_button == destination_selector_.get()) {
     PopupItems options;
     int num_source_destinations = vital::constants::kNumSourceDestinations;
-    for (int i = 0; i < num_source_destinations; ++i)
-      options.addItem(i, strings::kDestinationMenuNames[i]);
+    for (int i = 0; i < num_source_destinations; ++i) {
+      if (i >= vital::constants::kEffects ||
+          (i == vital::constants::kDualFilters ? (filter_mask_ & 3) == 3 : (filter_mask_ & (1 << i))))
+        options.addItem(i, strings::kDestinationMenuNames[i]);
+    }
+    for (int filter = 2; filter < vital::kNumFilters; ++filter) {
+      if (filter_mask_ & (1 << filter)) {
+        int id = vital::constants::kFilter3Destination + filter - 2;
+        options.addItem(id, strings::kDestinationMenuNames[id]);
+      }
+    }
 
     showPopupSelector(this, Point<int>(clicked_button->getX(), clicked_button->getBottom()),options,
                       [=](int selection) { setDestinationSelected(selection); });
   }
   else if (clicked_button == prev_destination_.get()) {
-    int new_destination = current_destination_ - 1 + vital::constants::kNumSourceDestinations;
-    setDestinationSelected(new_destination % vital::constants::kNumSourceDestinations);
+    setDestinationSelected(vital::constants::stepVoiceDestination(current_destination_, filter_mask_, -1));
   }
   else if (clicked_button == next_destination_.get()) {
-    int new_destination = (current_destination_ + 1) % vital::constants::kNumSourceDestinations;
-    setDestinationSelected(new_destination);
+    setDestinationSelected(vital::constants::stepVoiceDestination(current_destination_, filter_mask_, 1));
   }
   else
     SynthSection::buttonClicked(clicked_button);
@@ -328,11 +336,7 @@ void SampleSection::setupDestination() {
 }
 
 void SampleSection::toggleFilterInput(int filter_index, bool on) {
-  vital::constants::SourceDestination current_destination = (vital::constants::SourceDestination)current_destination_;
-  if (filter_index == 0)
-    setDestinationSelected(vital::constants::toggleFilter1(current_destination, on));
-  else
-    setDestinationSelected(vital::constants::toggleFilter2(current_destination, on));
+  setDestinationSelected(vital::constants::changeVoiceFilterRoute(current_destination_, filter_index, on));
 }
 
 void SampleSection::prevClicked() {
@@ -368,5 +372,5 @@ void SampleSection::quantizeUpdated() {
   int value = transpose_quantize_button_->getValue();
   SynthGuiInterface* parent = findParentComponentOfClass<SynthGuiInterface>();
   if (parent)
-    parent->getSynth()->valueChangedInternal("sample_transpose_quantize", value);
+    parent->getSynth()->valueChangedInternal(control_prefix_ + "transpose_quantize", value);
 }

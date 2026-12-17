@@ -37,7 +37,7 @@ class SampleViewer : public OpenGlLineRenderer, public AudioFileDropSource {
         virtual void sampleLoaded(const File& file) = 0;
     };
 
-    SampleViewer();
+    explicit SampleViewer(int slot = 0);
     virtual ~SampleViewer();
 
     void init(OpenGlWrapper& open_gl) override {
@@ -79,6 +79,7 @@ class SampleViewer : public OpenGlLineRenderer, public AudioFileDropSource {
   private:
     std::vector<Listener*> listeners_;
 
+    int sampler_slot_;
     const vital::StatusOutput* sample_phase_output_;
     vital::poly_float last_phase_;
     vital::poly_float last_voice_;

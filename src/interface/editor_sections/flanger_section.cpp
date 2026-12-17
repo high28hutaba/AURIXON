@@ -18,6 +18,7 @@
 
 #include "skin.h"
 #include "fonts.h"
+#include "effect_graph_style.h"
 #include "shaders.h"
 #include "synth_strings.h"
 #include "synth_button.h"
@@ -26,10 +27,12 @@
 #include "tempo_selector.h"
 #include "text_look_and_feel.h"
 
-FlangerResponse::FlangerResponse(const vital::output_map& mono_modulations) : OpenGlLineRenderer(kResolution) {
+FlangerResponse::FlangerResponse(const vital::output_map& mono_modulations,
+                                 const std::string& frequency_name) : OpenGlLineRenderer(kResolution) {
   parent_ = nullptr;
   active_ = true;
   mix_ = 1.0f;
+  frequency_name_ = frequency_name;
 
   setFill(true);
   setFillCenter(-1.0f);
@@ -60,7 +63,7 @@ void FlangerResponse::init(OpenGlWrapper& open_gl) {
     parent_ = findParentComponentOfClass<SynthGuiInterface>();
 
   if (parent_)
-    flanger_frequency_ = parent_->getSynth()->getStatusOutput("flanger_delay_frequency");
+    flanger_frequency_ = parent_->getSynth()->getStatusOutput(frequency_name_);
 
   OpenGlLineRenderer::init(open_gl);
 
@@ -200,7 +203,15 @@ void FlangerResponse::drawFilterResponse(OpenGlWrapper& open_gl, bool animate) {
   Colour color_line = findColour(Skin::kWidgetPrimary2, true);
   Colour color_fill_to = findColour(Skin::kWidgetSecondary2, true);
   float fill_fade = findValue(Skin::kWidgetFillFade);
+
+  // Two passes are drawn so the L/R channels can separate; their fills stack,
+  // so each is dimmed to keep the grid readable underneath.
+  static constexpr float kFirstPassFill = 0.70f;
+  static constexpr float kSecondPassFill = 0.35f;
+
   Colour color_fill_from = color_fill_to.withMultipliedAlpha(1.0f - fill_fade);
+  color_fill_to = color_fill_to.withMultipliedAlpha(kFirstPassFill);
+  color_fill_from = color_fill_from.withMultipliedAlpha(kFirstPassFill);
 
   setLineWidth(findValue(Skin::kWidgetLineWidth));
   setFillCenter(findValue(Skin::kWidgetFillCenter));
@@ -223,6 +234,8 @@ void FlangerResponse::drawFilterResponse(OpenGlWrapper& open_gl, bool animate) {
     color_fill_to = findColour(Skin::kWidgetSecondaryDisabled, true);
   }
   color_fill_from = color_fill_to.withMultipliedAlpha(1.0f - fill_fade);
+  color_fill_to = color_fill_to.withMultipliedAlpha(kSecondPassFill);
+  color_fill_from = color_fill_from.withMultipliedAlpha(kSecondPassFill);
 
   bind(open_gl.context);
   loadShader(0);
@@ -237,7 +250,8 @@ void FlangerResponse::drawFilterResponse(OpenGlWrapper& open_gl, bool animate) {
   checkGlError();
 }
 
-FlangerSection::FlangerSection(String name, const vital::output_map& mono_modulations) : SynthSection(name) {
+FlangerSection::FlangerSection(String name, const vital::output_map& mono_modulations,
+                               int instance) : SynthSection(name) {
   static const double TEMPO_DRAG_SENSITIVITY = 0.3;
 
   phase_offset_ = std::make_unique<SynthSlider>("flanger_phase_offset");
@@ -280,7 +294,8 @@ FlangerSection::FlangerSection(String name, const vital::output_map& mono_modula
   addSlider(dry_wet_.get());
   dry_wet_->setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
 
-  flanger_response_ = std::make_unique<FlangerResponse>(mono_modulations);
+  flanger_response_ = std::make_unique<FlangerResponse>(mono_modulations,
+                                                       vital::controlInstanceName("flanger_delay_frequency", instance));
   flanger_response_->setCenterSlider(center_.get());
   flanger_response_->setFeedbackSlider(feedback_.get());
   flanger_response_->setMixSlider(dry_wet_.get());
@@ -289,7 +304,16 @@ FlangerSection::FlangerSection(String name, const vital::output_map& mono_modula
   on_ = std::make_unique<SynthButton>("flanger_on");
   addButton(on_.get());
   setActivator(on_.get());
+
+  expand_ = std::make_unique<OpenGlShapeButton>("flanger_expand");
+  expand_->setShape(Paths::expandGraph());
+  expand_->setClickingTogglesState(false);
+  expand_->addListener(this);
+  addAndMakeVisible(expand_.get());
+  addOpenGlComponent(expand_->getGlComponent());
+
   setSkinOverride(Skin::kFlanger);
+  setControlInstance(instance);
 }
 
 FlangerSection::~FlangerSection() { }
@@ -309,41 +333,97 @@ void FlangerSection::paintBackground(Graphics& g) {
   drawLabelForComponent(g, TRANS("CENTER"), center_.get());
   drawLabelForComponent(g, TRANS("DEPTH"), mod_depth_.get());
   drawLabelForComponent(g, TRANS("OFFSET"), phase_offset_.get());
+
+  paintGraphChrome(g);
+}
+
+void FlangerSection::paintGraphChrome(Graphics& g) {
+  if (graph_area_.getWidth() <= 8 || graph_area_.getHeight() <= 8)
+    return;
+
+  Colour accent = findColour(Skin::kWidgetPrimary1, true);
+  Colour text = findColour(Skin::kBodyText, true).withMultipliedAlpha(0.62f);
+  Colour grid = findColour(Skin::kLightenScreen, true);
+
+  effect_graph::paintFrame(g, graph_area_, findColour(Skin::kBackground, true), accent, isActive());
+
+  // The comb response is drawn zoomed around the flanger frequency, so the only
+  // stable axis is gain. The shader maps -30..+20 dB onto the full height.
+  Rectangle<int> plot = flanger_response_->getBounds();
+  effect_graph::AxisStyle axis(grid, text, findValue(Skin::kButtonFontSize), true);
+  effect_graph::paintDbAxis(g, graph_area_, plot, effect_graph::kFilterMinDb,
+                            effect_graph::kFilterMaxDb, axis);
+  effect_graph::paintCornerLabel(g, plot, "COMB", text, true, true);
 }
 
 void FlangerSection::resized() {
   int title_width = getTitleWidth();
   int widget_margin = findValue(Skin::kWidgetMargin);
   Rectangle<int> bounds = getLocalBounds().withLeft(title_width);
-  Rectangle<int> knobs_area = getDividedAreaBuffered(bounds, 3, 2, widget_margin);
-  Rectangle<int> tempo_area = getDividedAreaUnbuffered(bounds, 4, 0, widget_margin);
-
   int section_height = getKnobSectionHeight();
 
-  int knobs_x = knobs_area.getX();
-  int knob_y2 = section_height - widget_margin;
-  int tempo_x = tempo_area.getX();
-  int tempo_width = tempo_area.getWidth();
+  if (graphExpanded()) {
+    int controls_height = 2 * section_height + 2 * widget_margin;
+    graph_area_ = bounds.removeFromTop(std::max(0, bounds.getHeight() - controls_height))
+                        .reduced(widget_margin);
+    Rectangle<int> row1 = bounds.removeFromTop(section_height);
+    Rectangle<int> row2 = bounds.removeFromTop(section_height);
 
-  int widget_x = tempo_x + tempo_width + widget_margin;
-  int widget_width = knobs_x - widget_x;
+    int tempo_width = std::min(190, row1.getWidth() / 5);
+    placeTempoControls(row1.getX() + widget_margin, row1.getY() + widget_margin, tempo_width,
+                       section_height - 2 * widget_margin, frequency_.get(), sync_.get());
+    tempo_->setBounds(frequency_->getBounds());
+    tempo_->setModulationArea(frequency_->getModulationArea());
 
-  placeTempoControls(tempo_x, widget_margin, tempo_width, section_height - 2 * widget_margin,
-                     frequency_.get(), sync_.get());
-  tempo_->setBounds(frequency_->getBounds());
-  tempo_->setModulationArea(frequency_->getModulationArea());
+    int knob_x = tempo_->getRight() + widget_margin;
+    placeKnobsInArea(Rectangle<int>(knob_x, row1.getY(), row1.getRight() - knob_x, section_height),
+                     { feedback_.get(), dry_wet_.get() });
+    placeKnobsInArea(Rectangle<int>(row2.getX(), row2.getY(), row2.getWidth(), section_height),
+                     { center_.get(), mod_depth_.get(), phase_offset_.get() });
+  }
+  else {
+    Rectangle<int> knobs_area = getDividedAreaBuffered(bounds, 3, 2, widget_margin);
+    Rectangle<int> tempo_area = getDividedAreaUnbuffered(bounds, 4, 0, widget_margin);
 
-  phase_offset_->setBounds(title_width + widget_margin, knob_y2, tempo_width, section_height - widget_margin);
+    int knobs_x = knobs_area.getX();
+    int knob_y2 = section_height - widget_margin;
+    int tempo_x = tempo_area.getX();
+    int tempo_width = tempo_area.getWidth();
 
-  flanger_response_->setBounds(widget_x, widget_margin, widget_width, getHeight() - 2 * widget_margin);
+    int widget_x = tempo_x + tempo_width + widget_margin;
+    int widget_width = knobs_x - widget_x;
 
-  placeKnobsInArea(Rectangle<int>(knobs_x, 0, knobs_area.getWidth(), section_height),
-                   { feedback_.get(), dry_wet_.get() });
+    placeTempoControls(tempo_x, widget_margin, tempo_width, section_height - 2 * widget_margin,
+                       frequency_.get(), sync_.get());
+    tempo_->setBounds(frequency_->getBounds());
+    tempo_->setModulationArea(frequency_->getModulationArea());
 
-  placeKnobsInArea(Rectangle<int>(knobs_x, knob_y2, knobs_area.getWidth(), section_height),
-                   { center_.get(), mod_depth_.get() });
+    phase_offset_->setBounds(title_width + widget_margin, knob_y2, tempo_width,
+                             section_height - widget_margin);
+
+    graph_area_ = Rectangle<int>(widget_x, widget_margin, widget_width,
+                                 getHeight() - 2 * widget_margin);
+
+    placeKnobsInArea(Rectangle<int>(knobs_x, 0, knobs_area.getWidth(), section_height),
+                     { feedback_.get(), dry_wet_.get() });
+
+    placeKnobsInArea(Rectangle<int>(knobs_x, knob_y2, knobs_area.getWidth(), section_height),
+                     { center_.get(), mod_depth_.get() });
+  }
+
+  flanger_response_->setBounds(effect_graph::plotArea(graph_area_));
+  expand_->setVisible(graphExpansionAvailable());
+  expand_->setBounds(graph_area_.getRight() - 25, graph_area_.getY() + 4, 20, 20);
 
   SynthSection::resized();
+}
+
+void FlangerSection::buttonClicked(Button* button) {
+  if (button == expand_.get()) {
+    toggleGraphExpanded();
+    return;
+  }
+  SynthSection::buttonClicked(button);
 }
 
 void FlangerSection::setActive(bool active) {

@@ -171,6 +171,52 @@ namespace strings {
     "reverb"
   };
 
+  const std::string kRackTypeNames[] = {
+    "No Effect",
+    "Ring Mod",
+    "Freq Shift",
+    "Stereo Image",
+    "Waveshaper"
+  };
+
+  const std::string kArpShapeNames[] = {
+    "Up",
+    "Down",
+    "Up Down",
+    "Down Up",
+    "Random",
+    "As Played"
+  };
+
+  const std::string kArpRateNames[] = {
+    "1/4",
+    "1/8",
+    "1/16",
+    "1/32",
+    "1/8 T",
+    "1/16 T"
+  };
+
+  const std::string kNoteNames[12] = {
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
+  };
+
+  // Scale lock masks. Each entry is the set of semitones above the root that
+  // belong to the scale, so index 0 is the root itself.
+  const std::string kScaleNames[] = {
+    "Chromatic",
+    "Major",
+    "Natural Minor",
+    "Harmonic Minor",
+    "Dorian",
+    "Phrygian",
+    "Lydian",
+    "Mixolydian",
+    "Major Pentatonic",
+    "Minor Pentatonic",
+    "Blues"
+  };
+
   const std::string kSyncedFrequencyNames[] = {
     "Freeze",
     "32/1",
@@ -265,7 +311,7 @@ namespace strings {
     "High Pass"
   };
 
-  const std::string kDestinationNames[vital::constants::kNumSourceDestinations + vital::constants::kNumEffects] = {
+  const std::string kDestinationNames[vital::constants::kNumVoiceDestinations] = {
     "FILTER 1",
     "FILTER 2",
     "FILTER 1+2",
@@ -280,9 +326,11 @@ namespace strings {
     "FLANGER",
     "PHASER",
     "REVERB",
+    "FILTER 3",
+    "FILTER 4"
   };
 
-  const std::string kDestinationMenuNames[vital::constants::kNumSourceDestinations + vital::constants::kNumEffects] = {
+  const std::string kDestinationMenuNames[vital::constants::kNumVoiceDestinations] = {
     "Filter 1",
     "Filter 2",
     "Filter 1+2",
@@ -297,6 +345,8 @@ namespace strings {
     "Flanger",
     "Phaser",
     "Reverb",
+    "FILTER 3",
+    "FILTER 4"
   };
 
   const std::string kPhaseDistortionNames[] = {

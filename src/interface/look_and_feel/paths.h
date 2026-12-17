@@ -183,12 +183,15 @@ class Paths {
     }
 
     static Path menu() {
+      // 1.6.4 draws the overflow menu as three heavy bars that fill the button;
+      // 1.0.6's hairlines left it looking like a placeholder next to the rest of
+      // the header. Bar width 0.9, stroke 0.19, pitch 0.29.
       Path path;
       path.addLineSegment(Line<float>(0.0f, 0.0f, 0.0f, 0.0f), 0.2f);
       path.addLineSegment(Line<float>(1.0f, 1.0f, 1.0f, 1.0f), 0.2f);
-      path.addLineSegment(Line<float>(0.2f, 0.3f, 0.8f, 0.3f), 0.05f);
-      path.addLineSegment(Line<float>(0.2f, 0.5f, 0.8f, 0.5f), 0.05f);
-      path.addLineSegment(Line<float>(0.2f, 0.7f, 0.8f, 0.7f), 0.05f);
+      path.addLineSegment(Line<float>(0.05f, 0.36f, 0.95f, 0.36f), 0.19f);
+      path.addLineSegment(Line<float>(0.05f, 0.5f, 0.95f, 0.5f), 0.19f);
+      path.addLineSegment(Line<float>(0.05f, 0.64f, 0.95f, 0.64f), 0.19f);
       return path;
     }
 
@@ -529,7 +532,9 @@ class Paths {
       outline.lineTo(0.75f, 0.5f);
 
       Path path;
-      PathStrokeType stroke(0.05f, PathStrokeType::curved, PathStrokeType::rounded);
+      // 1.6.4 strokes the header icons at ~0.12 of the button width; 1.0.6's
+      // 0.05 hairlines read as ghosted next to the tab captions.
+      PathStrokeType stroke(0.115f, PathStrokeType::curved, PathStrokeType::rounded);
       stroke.createStrokedPath(path, outline);
       path.addLineSegment(Line<float>(0.0f, 0.0f, 0.0f, 0.0f), 0.2f);
       path.addLineSegment(Line<float>(1.0f, 1.0f, 1.0f, 1.0f), 0.2f);
@@ -899,6 +904,26 @@ class Paths {
 
       Path path = createFilterStroke(outline);
       path.addLineSegment(Line<float>(1.0f, 0.2f, 1.0f, 0.2f), 0.1f);
+      return path;
+    }
+
+    // Four outward corner brackets, used by the effect graph expand button.
+    static Path expandGraph() {
+      static constexpr float kArm = 0.38f;
+      static constexpr float kThick = 0.12f;
+
+      Path path;
+      path.addRectangle(0.0f, 0.0f, kArm, kThick);
+      path.addRectangle(0.0f, 0.0f, kThick, kArm);
+
+      path.addRectangle(1.0f - kArm, 0.0f, kArm, kThick);
+      path.addRectangle(1.0f - kThick, 0.0f, kThick, kArm);
+
+      path.addRectangle(0.0f, 1.0f - kThick, kArm, kThick);
+      path.addRectangle(0.0f, 1.0f - kArm, kThick, kArm);
+
+      path.addRectangle(1.0f - kArm, 1.0f - kThick, kArm, kThick);
+      path.addRectangle(1.0f - kThick, 1.0f - kArm, kThick, kArm);
       return path;
     }
 };

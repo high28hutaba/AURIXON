@@ -53,6 +53,9 @@ namespace vital {
     for (int i = 0; i < kNumMacros; ++i)
       macros[i] = createMonoModControl("macro_control_" + std::to_string(i + 1));
 
+    Output* all_macro = createMonoModControl("macro_all");
+    Output* all_macro_offset = createAllMacroOffset(all_macro);
+
     for (int i = 0; i < vital::kMaxModulationConnections; ++i) {
       ModulationConnectionProcessor* processor = modulation_bank_.atIndex(i)->modulation_processor.get();
 
@@ -77,9 +80,12 @@ namespace vital {
 
     for (int i = 0; i < kNumMacros; ++i) {
       std::string name = "macro_control_" + std::to_string(i + 1);
-      data_->mod_sources[name] = macros[i];
+      data_->mod_sources[name] = addAllMacroOffset(macros[i], all_macro_offset);
       createStatusOutput(name, macros[i]);
     }
+
+    data_->mod_sources["macro_all"] = all_macro;
+    createStatusOutput("macro_all", all_macro);
 
     for (int i = 0; i < kNumRandomLfos; ++i) {
       std::string name = "random_" + std::to_string(i + 1);

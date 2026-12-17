@@ -1,4 +1,4 @@
- /* Copyright 2013-2019 Matt Tytel
+﻿ /* Copyright 2013-2019 Matt Tytel
  *
  * vital is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -18,6 +18,7 @@
 
 #include "skin.h"
 #include "digital_svf.h"
+#include "effect_graph_style.h"
 #include "filter_response.h"
 #include "preset_selector.h"
 #include "fonts.h"
@@ -209,38 +210,31 @@ FilterSection::FilterSection(int index, const vital::output_map& mono_modulation
 
   cutoff_->setExtraModulationTarget(filter_response_.get());
 
-  osc1_input_ = std::make_unique<OpenGlToggleButton>("OSC1");
-  addAndMakeVisible(osc1_input_.get());
-  addOpenGlComponent(osc1_input_->getGlComponent());
-  osc1_input_->addListener(this);
-  osc1_input_->setText("OSC1");
-  osc1_input_->setLookAndFeel(TextLookAndFeel::instance());
+  voice_index_ = index - 1;
+  auto initializeInput = [this](auto& input, String label) {
+    input = std::make_unique<OpenGlToggleButton>(label);
+    addAndMakeVisible(input.get());
+    addOpenGlComponent(input->getGlComponent());
+    input->addListener(this);
+    input->setText(label.toStdString());
+    input->setLookAndFeel(TextLookAndFeel::instance());
+  };
+  for (int i = 0; i < vital::kNumOscillators; ++i)
+    initializeInput(osc_inputs_[i], "OSC" + String(i + 1));
+  for (int i = 0; i < vital::kNumSamplers; ++i)
+    initializeInput(sample_inputs_[i], "SMP" + String(i + 1));
 
-  osc2_input_ = std::make_unique<OpenGlToggleButton>("OSC2");
-  addAndMakeVisible(osc2_input_.get());
-  addOpenGlComponent(osc2_input_->getGlComponent());
-  osc2_input_->addListener(this);
-  osc2_input_->setText("OSC2");
-  osc2_input_->setLookAndFeel(TextLookAndFeel::instance());
+  for (int source = 0; source < vital::kNumFilters; ++source) {
+    if (source == voice_index_)
+      continue;
 
-  osc3_input_ = std::make_unique<OpenGlToggleButton>("OSC3");
-  addAndMakeVisible(osc3_input_.get());
-  addOpenGlComponent(osc3_input_->getGlComponent());
-  osc3_input_->addListener(this);
-  osc3_input_->setText("OSC3");
-  osc3_input_->setLookAndFeel(TextLookAndFeel::instance());
-
-  sample_input_ = std::make_unique<OpenGlToggleButton>("SMP");
-  addAndMakeVisible(sample_input_.get());
-  addOpenGlComponent(sample_input_->getGlComponent());
-  sample_input_->addListener(this);
-  sample_input_->setText("SMP");
-  sample_input_->setLookAndFeel(TextLookAndFeel::instance());
-
-  filter_input_ = std::make_unique<SynthButton>("filter_" + number + "_filter_input");
-  addButton(filter_input_.get());
-  filter_input_->setText(String("FIL") + String(3 - index));
-  filter_input_->setLookAndFeel(TextLookAndFeel::instance());
+    auto& input = filter_inputs_[source];
+    input = std::make_unique<SynthButton>(vital::voiceFilterInputControl(voice_index_, source));
+    addButton(input.get());
+    input->setText(String("FIL") + String(source + 1));
+    input->setLookAndFeel(TextLookAndFeel::instance());
+    input->setVisible(false);
+  }
   specify_input_ = true;
 
   preset_selector_->setTextComponent(false);
@@ -303,6 +297,37 @@ void FilterSection::paintBackground(Graphics& g) {
   Rectangle<float> right_morph_bounds(right_morph_x, morph_y, morph_width, morph_height);
   Path right_morph = getRightMorphPath();
   g.fillPath(right_morph, right_morph.getTransformToScaleToFit(right_morph_bounds, true));
+
+  // The rack filter keeps Vital's own response geometry, so it only gets the
+  // grid and the frame that separate it from the panel body. Insetting it for
+  // axis gutters would drag the cutoff and resonance overlays with it.
+  if (!specify_input_ && filter_response_) {
+    Rectangle<int> plot = filter_response_->getBounds();
+    if (plot.getWidth() > 8 && plot.getHeight() > 8) {
+      static const float kTicks[] = { 20.0f, 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f,
+                                      2000.0f, 5000.0f, 10000.0f, 20000.0f };
+      g.setColour(effect_graph::gridTone(findColour(Skin::kLightenScreen, true)));
+      for (float frequency : kTicks) {
+        float midi = effect_graph::midiForFrequency(frequency);
+        float t = (midi - effect_graph::kFilterMinMidi) /
+                  (effect_graph::kFilterMaxMidi - effect_graph::kFilterMinMidi);
+        if (t < 0.0f || t > 1.0f)
+          continue;
+        int x = plot.getX() + roundToInt(t * (plot.getWidth() - 1));
+        g.fillRect(x, plot.getY(), 1, plot.getHeight());
+      }
+
+      float zero_t = 1.0f - (0.0f - effect_graph::kFilterMinDb) /
+                               (effect_graph::kFilterMaxDb - effect_graph::kFilterMinDb);
+      int zero_y = plot.getY() + roundToInt(zero_t * (plot.getHeight() - 1));
+      g.fillRect(plot.getX(), zero_y, plot.getWidth(), 1);
+
+      Rectangle<float> frame = plot.toFloat().reduced(0.5f);
+      g.setColour(findColour(Skin::kWidgetPrimary1, true)
+                    .withMultipliedAlpha(isActive() ? 0.42f : 0.16f));
+      g.drawRoundedRectangle(frame, effect_graph::kFrameRadius, 1.0f);
+    }
+  }
 }
 
 void FilterSection::positionTopBottom() {
@@ -333,21 +358,30 @@ void FilterSection::positionTopBottom() {
   int knob_y = getHeight() - knob_section_height;
 
   int inputs_width = 2 * component_width;
-  int internal_margin = widget_margin / 2;
-  int input_width = (inputs_width - 2 * widget_margin - internal_margin) / 2;
-  float input_height = (knob_section_height - 2 * (widget_margin + internal_margin)) / 3.0f;
-  int osc_y = knob_y + widget_margin;
-
-  osc1_input_->setBounds(widget_margin, osc_y, input_width, input_height);
-  osc2_input_->setBounds(inputs_width - widget_margin - input_width, osc_y, input_width, input_height);
-
-  int other_y = knob_y + (knob_section_height - input_height) / 2.0f;
-  osc3_input_->setBounds(widget_margin, other_y, input_width, input_height);
-  sample_input_->setBounds(inputs_width - widget_margin - input_width, other_y, input_width, input_height);
-
-  int filter_x = (inputs_width - input_width) / 2;
-  int filter_y = getHeight() - input_height - widget_margin;
-  filter_input_->setBounds(filter_x, filter_y, input_width, input_height);
+  const int gap = std::max(2, widget_margin / 2);
+  const auto count_visible = [](const auto& buttons) {
+    return std::count_if(std::begin(buttons), std::end(buttons),
+                         [](const auto& button) { return button && button->isVisible(); });
+  };
+  const int input_count = count_visible(osc_inputs_) + count_visible(sample_inputs_) + count_visible(filter_inputs_);
+  const int columns = input_count > 9 ? 4 : 3;
+  const int input_width = std::max(1, (inputs_width - 2 * widget_margin - (columns - 1) * gap) / columns);
+  const int input_height = std::max(1, (knob_section_height - 2 * widget_margin - 2 * gap) / 3);
+  int cell = 0;
+  auto place = [&](Button* input) {
+    if (input == nullptr || !input->isVisible())
+      return;
+    const int x = widget_margin + (cell % columns) * (input_width + gap);
+    const int y = knob_y + widget_margin + (cell / columns) * (input_height + gap);
+    input->setBounds(x, y, input_width, input_height);
+    ++cell;
+  };
+  for (auto& input : osc_inputs_)
+    place(input.get());
+  for (auto& input : sample_inputs_)
+    place(input.get());
+  for (auto& input : filter_inputs_)
+    place(input.get());
 
   int knobs_x = 2.0f * component_width - widget_margin;
   Rectangle<int> knobs_area(knobs_x, knob_y, getWidth() - knobs_x, knob_section_height);
@@ -418,31 +452,37 @@ void FilterSection::resized() {
 }
 
 void FilterSection::buttonClicked(Button* clicked_button) {
-  if (clicked_button == filter_input_.get()) {
-    if (filter_input_->getToggleState()) {
-      for (Listener* listener : listeners_)
-        listener->filterSerialSelected(this);
+  for (int source = 0; source < vital::kNumFilters; ++source) {
+    if (clicked_button != filter_inputs_[source].get())
+      continue;
+
+    if (clicked_button->getToggleState()) {
+      for (auto* listener : listeners_) {
+        if (!listener->filterSerialInputSelected(this, source)) {
+          clicked_button->setToggleState(false, dontSendNotification);
+          return;
+        }
+      }
     }
     SynthSection::buttonClicked(clicked_button);
+    return;
   }
-  else if (clicked_button == osc1_input_.get()) {
-    for (Listener* listener : listeners_)
-      listener->oscInputToggled(this, 0, clicked_button->getToggleState());
+
+  for (int index = 0; index < vital::kNumOscillators; ++index) {
+    if (clicked_button != osc_inputs_[index].get())
+      continue;
+    for (auto* listener : listeners_)
+      listener->oscInputToggled(this, index, clicked_button->getToggleState());
+    return;
   }
-  else if (clicked_button == osc2_input_.get()) {
-    for (Listener* listener : listeners_)
-      listener->oscInputToggled(this, 1, clicked_button->getToggleState());
+  for (int index = 0; index < vital::kNumSamplers; ++index) {
+    if (clicked_button != sample_inputs_[index].get())
+      continue;
+    for (auto* listener : listeners_)
+      listener->sampleInputToggled(this, index, clicked_button->getToggleState());
+    return;
   }
-  else if (clicked_button == osc3_input_.get()) {
-    for (Listener* listener : listeners_)
-      listener->oscInputToggled(this, 2, clicked_button->getToggleState());
-  }
-  else if (clicked_button == sample_input_.get()) {
-    for (Listener* listener : listeners_)
-      listener->sampleInputToggled(this, clicked_button->getToggleState());
-  }
-  else
-    SynthSection::buttonClicked(clicked_button);
+  SynthSection::buttonClicked(clicked_button);
 }
 
 void FilterSection::setAllValues(vital::control_map& controls) {
@@ -515,17 +555,32 @@ void FilterSection::setFilterSelected(int menu_id) {
   }
 }
 
-void FilterSection::setOscillatorInput(int oscillator_index, bool input) {
-  if (oscillator_index == 0)
-    osc1_input_->setToggleState(input, dontSendNotification);
-  else if (oscillator_index == 1)
-    osc2_input_->setToggleState(input, dontSendNotification);
-  else
-    osc3_input_->setToggleState(input, dontSendNotification);
+void FilterSection::setOscillatorInput(int index, bool input) {
+  osc_inputs_[index]->setToggleState(input, dontSendNotification);
 }
 
-void FilterSection::setSampleInput(bool input) {
-  sample_input_->setToggleState(input, dontSendNotification);
+void FilterSection::setSampleInput(int index, bool input) {
+  sample_inputs_[index]->setToggleState(input, dontSendNotification);
+}
+
+bool FilterSection::hasFilterInput(int source) const {
+  return filter_inputs_[source] && filter_inputs_[source]->getToggleState();
+}
+
+void FilterSection::clearFilterInput(int source) {
+  if (filter_inputs_[source])
+    filter_inputs_[source]->setToggleState(false, sendNotificationSync);
+}
+
+void FilterSection::setRackInputs(int oscillators, int samplers, int filters) {
+  for (int i = 0; i < vital::kNumOscillators; ++i)
+    osc_inputs_[i]->setVisible((oscillators & (1 << i)) != 0);
+  for (int i = 0; i < vital::kNumSamplers; ++i)
+    sample_inputs_[i]->setVisible((samplers & (1 << i)) != 0);
+  for (int i = 0; i < vital::kNumFilters; ++i) {
+    if (filter_inputs_[i])
+      filter_inputs_[i]->setVisible((filters & (1 << i)) != 0);
+  }
 }
 
 void FilterSection::showModelKnobs() {

@@ -41,7 +41,7 @@ class TempoSelector : public SynthSlider {
     void setKeytrackTransposeSlider(Slider* slider);
     void setKeytrackTuneSlider(Slider* slider);
 
-    bool isKeytrack() const { return getValue() + 1 == kKeytrack; }
+    bool isKeytrack() const { return getValue() == kKeytrack; }
 
   private:
     Slider* free_slider_;

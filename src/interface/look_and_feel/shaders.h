@@ -56,6 +56,7 @@ class Shaders {
       kColorFragment,
       kFadeSquareFragment,
       kCircleFragment,
+      kPowerGlowFragment,
       kRingFragment,
       kDiamondFragment,
       kRoundedCornerFragment,
@@ -66,10 +67,16 @@ class Shaders {
       kHorizontalSliderFragment,
       kVerticalSliderFragment,
       kLinearModulationFragment,
-      kModulationKnobFragment,
+      kLiveModulationFragment,
+      kKeyboardHighlightFragment,
+      kModulationMarkerFragment,
+      kModulationAmountFragment,
       kLineFragment,
       kFillFragment,
       kBarFragment,
+      kBloomThresholdFragment,
+      kBloomBlurFragment,
+      kBloomCompositeFragment,
       kNumFragmentShaders
     };
 
@@ -111,4 +118,5 @@ struct OpenGlWrapper {
   OpenGLContext& context;
   Shaders* shaders;
   float display_scale;
+  float opacity = 1.0f;
 };

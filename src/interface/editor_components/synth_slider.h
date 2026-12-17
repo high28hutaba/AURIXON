@@ -45,6 +45,10 @@ class OpenGlSliderQuad : public OpenGlQuad {
 class OpenGlSlider : public Slider {
   public:
     static constexpr float kRotaryAngle = 0.8f * vital::kPi;
+    // The amount arc spans a full turn from twelve o'clock, clockwise: on the
+    // release an amount of 0.2929 draws 106 degrees, which is 360 x 0.2929 and
+    // not 270 x 0.2929. The three quarter turn belongs to the rotary knobs.
+    static constexpr float kModulationAmountAngle = 2.0f * vital::kPi;
 
     OpenGlSlider(String name) : Slider(name), parent_(nullptr), modulation_knob_(false), modulation_amount_(0.0f),
                                 paint_to_image_(false), active_(true), bipolar_(false), slider_quad_(this) {
@@ -115,9 +119,17 @@ class OpenGlSlider : public Slider {
       slider_quad_.setMaxArc(arc);
     }
 
-    void setModulationKnob() { modulation_knob_ = true; }
+    void setModulationKnob() {
+      modulation_knob_ = true;
+      slider_quad_.setMaxArc(kModulationAmountAngle);
+    }
     void setModulationAmount(float modulation) { modulation_amount_ = modulation; redoImage(); }
     float getModulationAmount() const { return modulation_amount_; }
+    void setAuxAmount(float amount) {
+      aux_amount_ = amount < 0.0f ? -amount : amount;
+      redoImage();
+    }
+    float getAuxAmount() const { return aux_amount_; }
 
     virtual float getKnobSizeScale() const { return 1.0f; }
     bool isBipolar() const { return bipolar_; }
@@ -141,7 +153,11 @@ class OpenGlSlider : public Slider {
     }
 
     virtual Colour getModColor() const {
-      return findColour(Skin::kModulationMeterControl, true);
+      // 1.6.4 tints the modulation ribbon with the section accent, not with the
+      // dim text colour. kModulationMeterControl is the meter's centre line and
+      // resolves to near-white, which made every modulation ring read as a pale
+      // halo instead of the purple taper the release draws.
+      return findColour(Skin::kModulationMeter, true);
     }
 
     virtual Colour getBackgroundColor() const {
@@ -162,10 +178,11 @@ class OpenGlSlider : public Slider {
 
     virtual Colour getSelectedColor() const {
       if (isModulationKnob()) {
-        Colour background = findColour(Skin::kWidgetBackground, true);
-        if (active_)
-          return findColour(Skin::kRotaryArc, true).interpolatedWith(background, 0.5f);
-        return findColour(Skin::kRotaryArcDisabled, true).interpolatedWith(background, 0.5f);
+        // The amount ring belongs to the modulation accent, not to whatever knob
+        // it happens to sit under. Tying it to kRotaryArc painted the hover copy
+        // in the destination's purple while the selected copy stayed teal, so one
+        // amount showed as two different rings depending on which path drew it.
+        return findColour(Skin::kModulationMeter, true);
       }
       if (isRotary()) {
         if (active_)
@@ -178,8 +195,12 @@ class OpenGlSlider : public Slider {
     }
 
     virtual Colour getThumbColor() const {
-      if (isModulationKnob())
-        return findColour(Skin::kRotaryArc, true);
+      if (isModulationKnob()) {
+        // The head on the amount ring is the brightest point on the control --
+        // near white against the much dimmer track -- so the tip is readable at
+        // the size these rings are drawn.
+        return findColour(Skin::kRotaryArc, true).brighter(0.45f);
+      }
       if (isRotary())
         return findColour(Skin::kRotaryHand, true);
       if (active_)
@@ -198,7 +219,9 @@ class OpenGlSlider : public Slider {
       return 0.0f;
     }
 
-    void setAlpha(float alpha, bool reset = false) { slider_quad_.setAlpha(alpha, reset); }
+    void setAlpha(float alpha, bool reset = false) {
+      slider_quad_.setAlpha(alpha, reset);
+    }
     void setDrawWhenNotVisible(bool draw) { slider_quad_.setDrawWhenNotVisible(draw); }
 
     SynthSection* getSectionParent() { return parent_; }
@@ -215,6 +238,7 @@ class OpenGlSlider : public Slider {
 
     bool modulation_knob_;
     float modulation_amount_;
+    float aux_amount_ = 0.0f;
     bool paint_to_image_;
     bool active_;
     bool bipolar_;
@@ -251,6 +275,7 @@ class SynthSlider : public OpenGlSlider, public TextEditor::Listener {
     static constexpr float kRotaryModulationControlPercent = 0.26f;
 
     static constexpr float kLinearWidthPercent = 0.26f;
+  static constexpr int kMinimumLinearWidth = 3;
     static constexpr float kLinearHandlePercent = 1.2f;
     static constexpr float kLinearModulationPercent = 0.1f;
 

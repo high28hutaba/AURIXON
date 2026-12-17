@@ -1,4 +1,4 @@
-/* Copyright 2013-2019 Matt Tytel
+﻿/* Copyright 2013-2019 Matt Tytel
  *
  * vital is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -571,7 +571,15 @@ void FilterResponse::drawFilterResponse(OpenGlWrapper& open_gl) {
   Colour color_line = line_right_color_;
   Colour color_fill_to = fill_right_color_;
   float fill_fade = findValue(Skin::kWidgetFillFade);
-  Colour color_fill_from = color_fill_to.withMultipliedAlpha(1.0f - fill_fade);
+  // The response draws its two channels one after the other and both are the
+  // same curve when the filter is mono, so the fill lands twice on the same
+  // pixels. At the theme's stored alpha that hides the grid and eats the curve;
+  // 0.55 is what a single 1.6.4 layer measures.
+  static constexpr float kResponseFillScale = 0.55f;
+  static constexpr float kResponseBaselineAlpha = 0.28f;
+  float response_fade = std::min(1.0f - fill_fade, kResponseBaselineAlpha);
+  Colour color_fill_from = color_fill_to.withMultipliedAlpha(response_fade * kResponseFillScale);
+  color_fill_to = color_fill_to.withMultipliedAlpha(kResponseFillScale);
 
   setLineWidth(findValue(Skin::kWidgetLineWidth));
   setFillCenter(findValue(Skin::kWidgetFillCenter));
@@ -596,7 +604,8 @@ void FilterResponse::drawFilterResponse(OpenGlWrapper& open_gl) {
     color_line = line_disabled_color_;
     color_fill_to = fill_disabled_color_;
   }
-  color_fill_from = color_fill_to.withMultipliedAlpha(1.0f - fill_fade);
+  color_fill_from = color_fill_to.withMultipliedAlpha(response_fade * kResponseFillScale);
+  color_fill_to = color_fill_to.withMultipliedAlpha(kResponseFillScale);
 
   if (new_response) {
     bind(shader, open_gl.context);
@@ -625,9 +634,21 @@ void FilterResponse::renderLineResponse(OpenGlWrapper& open_gl) {
   float* response_data = (float*)buffer;
   float width = getWidth();
   float y_adjust = getHeight() / 2.0f;
+  // A comb stage with high feedback folds past unity and a self-oscillating
+  // ladder can leave the readback at +/-inf. Either one put a vertex tens of
+  // thousands of pixels outside the panel, and the ribbon between two of them
+  // is the diagonal that cut across everything to the left of the filter. The
+  // clamp keeps genuine overshoot -- a resonant peak a quarter above the top of
+  // the box -- while a runaway can no longer leave its own graph.
+  static constexpr float kMinResponse = -1.0f;
+  static constexpr float kMaxResponse = 3.0f;
   for (int i = 0; i < kResolution; ++i) {
     setXAt(i, width * i / (kResolution - 1.0f));
-    setYAt(i, y_adjust * (1.0f - response_data[i]));
+    float value = response_data[i];
+    if (!std::isfinite(value))
+      value = 0.0f;
+    value = std::min(std::max(value, kMinResponse), kMaxResponse);
+    setYAt(i, y_adjust * (1.0f - value));
   }
 
   open_gl.context.extensions.glUnmapBuffer(GL_TRANSFORM_FEEDBACK_BUFFER);

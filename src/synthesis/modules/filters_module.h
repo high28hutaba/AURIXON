@@ -29,6 +29,8 @@ namespace vital {
         kKeytrack,
         kMidi,
         kReset,
+        kFilter3Input,
+        kFilter4Input,
         kNumInputs
       };
 
@@ -36,31 +38,21 @@ namespace vital {
       virtual ~FiltersModule() { }
 
       void process(int num_samples) override;
-      void processParallel(int num_samples);
-      void processSerialForward(int num_samples);
-      void processSerialBackward(int num_samples);
-
       void init() override;
       Processor* clone() const override { return new FiltersModule(*this); }
 
-      const Value* getFilter1OnValue() const { return filter_1_->getOnValue(); }
-      const Value* getFilter2OnValue() const { return filter_2_->getOnValue(); }
+      const Value* getFilterOnValue(int index) const { return filters_[index]->getOnValue(); }
 
       void setOversampleAmount(int oversample) override {
         SynthModule::setOversampleAmount(oversample);
-        filter_1_input_->ensureBufferSize(oversample * kMaxBufferSize);
-        filter_2_input_->ensureBufferSize(oversample * kMaxBufferSize);
+        for (const auto& filter_input : filter_audio_inputs_)
+          filter_input->ensureBufferSize(oversample * kMaxBufferSize);
       }
 
     protected:
-      FilterModule* filter_1_;
-      FilterModule* filter_2_;
-
-      Value* filter_1_filter_input_;
-      Value* filter_2_filter_input_;
-
-      std::shared_ptr<Output> filter_1_input_;
-      std::shared_ptr<Output> filter_2_input_;
+      FilterModule* filters_[kNumFilters] {};
+      Value* serial_inputs_[kNumFilters][kNumFilters] {};
+      std::shared_ptr<Output> filter_audio_inputs_[kNumFilters];
 
       JUCE_LEAK_DETECTOR(FiltersModule)
   };

@@ -25,6 +25,7 @@
 #include "synth_module.h"
 #include "synth_section.h"
 #include "synth_slider.h"
+#include <cstdio>
 
 #include <set>
 
@@ -61,6 +62,19 @@ class ModulationAmountKnob : public SynthSlider {
     void makeVisible(bool visible);
     void hideImmediately();
 
+    // A drag on the ring changes the modulation depth on every mouse move, and
+    // every one of those changes runs a layout pass that reassigns which ring
+    // belongs to which modulator. Any of those passes would take the ring off
+    // screen mid-drag, which is exactly the "the number moves but the ring does
+    // not" report. While the button is down the ring stays put and keeps its
+    // colour, whatever the pass decides; mouseUp hands it back.
+    void setVisible(bool visible) override {
+      if (!visible && editing_)
+        return;
+      Component::setVisible(visible);
+    }
+
+
     void setCurrentModulator(bool current);
     void setDestinationComponent(Component* component, const std::string& name);
     Colour getInternalColor();
@@ -94,21 +108,27 @@ class ModulationAmountKnob : public SynthSlider {
     bool isCurrentModulator() { return current_modulator_; }
     int index() { return index_; }
 
-    void setAux(String name) {
+    void setAux(String name, float amount) {
       aux_name_ = name;
       setName(aux_name_);
       setModulationAmount(1.0f);
+      setAuxAmount(amount);
     }
     bool hasAux() { return !aux_name_.isEmpty(); }
     void removeAux() {
       aux_name_ = "";
       setName(name_);
       setModulationAmount(0.0f);
+      setAuxAmount(0.0f);
     }
     String getOriginalName() { return name_; }
 
     force_inline bool hovering() const {
       return hovering_;
+    }
+
+    bool isEditing() const {
+      return editing_;
     }
 
     void addModulationAmountListener(Listener* listener) { listeners_.push_back(listener); }
@@ -258,6 +278,7 @@ class ModulationManager : public SynthSection,
     void hideUnusedHoverModulations();
     float getAuxMultiplier(int index);
     void addAuxConnection(int from_index, int to_index);
+  void applyAuxAmount(int to_index);
     void removeAuxDestinationConnection(int to_index);
     void removeAuxSourceConnection(int from_index);
 
@@ -299,6 +320,9 @@ class ModulationManager : public SynthSection,
     bool modifying_;
     bool dragging_;
     bool changing_hover_modulation_;
+
+    ModulationAmountKnob* editing_amount_slider_;
+
 
     ModulationButton* current_modulator_;
     std::map<std::string, ModulationButton*> modulation_buttons_;

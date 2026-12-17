@@ -19,8 +19,9 @@
 #include "skin.h"
 #include "midi_keyboard.h"
 
-KeyboardInterface::KeyboardInterface(MidiKeyboardState* keyboard_state) : SynthSection("keyboard") {
-  keyboard_ = std::make_unique<MidiKeyboard>(*keyboard_state);
+KeyboardInterface::KeyboardInterface(MidiKeyboardState& state, const vital::SoundEngine& engine) :
+    SynthSection("keyboard") {
+  keyboard_ = std::make_unique<MidiKeyboard>(state, engine);
   addOpenGlComponent(keyboard_.get());
 
   setOpaque(false);

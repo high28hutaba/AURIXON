@@ -17,6 +17,7 @@
 #pragma once
 
 #include "synth_types.h"
+#include "synth_constants.h"
 #include "processor_router.h"
 
 #include <climits>
@@ -107,6 +108,15 @@ namespace vital {
       virtual Processor* clone() const override { return new SynthModule(*this); }
       void addSubmodule(SynthModule* module) { data_->sub_modules.push_back(module); }
 
+      // Effects can be stacked. The second copy of a module maps every control
+      // name it creates through controlInstanceName, so it owns a parameter set
+      // of its own instead of sharing the first copy's.
+      void setInstance(int instance) { instance_ = instance; }
+      int instance() const { return instance_; }
+      std::string instanceName(const std::string& name) const {
+        return controlInstanceName(name, instance_);
+      }
+
     protected:
       // Creates a basic linear non-scaled control.
       Value* createBaseControl(std::string name, bool audio_rate = false, bool smooth_value = false);
@@ -127,8 +137,16 @@ namespace vital {
       Output* createTempoSyncSwitch(std::string name, Processor* frequency,
                                     const Output* beats_per_second, bool poly, Input* midi = nullptr);
 
+      // ALL macro offset. The interface writes the eight macros itself when the
+      // ALL knob turns, so nothing is left to offset here and the output is a
+      // constant zero. macro_all is still exposed as a modulation source of its
+      // own through mod_sources.
+      Output* createAllMacroOffset(Output* macro_all);
+      Output* addAllMacroOffset(Output* macro, Output* all_offset);
+
       void createStatusOutput(std::string name, Output* source);
 
+      int instance_ = 0;
       std::shared_ptr<ModuleData> data_;
 
       JUCE_LEAK_DETECTOR(SynthModule)

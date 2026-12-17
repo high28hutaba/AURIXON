@@ -50,7 +50,7 @@ class OscillatorOptions : public SynthSection {
       SynthSection::paintBackground(g);
 
       g.setColour(findColour(Skin::kTextComponentBackground, true));
-      float rounding = findValue(Skin::kLabelBackgroundRounding);
+      float rounding = findValue(Skin::kLabelBackgroundRounding) * 0.5f;
       g.fillRoundedRectangle(midi_track_->getBounds().toFloat(), rounding);
       g.fillRoundedRectangle(smooth_interpolation_->getBounds().toFloat(), rounding);
     }
@@ -67,9 +67,13 @@ class OscillatorOptions : public SynthSection {
       int widget_margin = getWidgetMargin();
       int x = title_width + widget_margin;
       int width = getWidth() - x - widget_margin;
-      int section_height = getKnobSectionHeight();
+      // Two stacked buttons have to share whatever height the row gets. The
+      // full knob section height overflowed and clipped the lower label once
+      // the advanced rows were squeezed to fit five oscillators.
+      int section_height = jmin((int)getKnobSectionHeight(),
+                                jmax(0, (getHeight() - 3 * widget_margin) / 2));
 
-      midi_track_->setBounds(x, widget_margin, width, section_height - 2 * widget_margin);
+      midi_track_->setBounds(x, widget_margin, width, section_height);
 
       int smooth_y = midi_track_->getBottom() + widget_margin;
       smooth_interpolation_->setBounds(x, smooth_y, width, getHeight() - smooth_y - widget_margin);
@@ -343,15 +347,17 @@ class OscillatorUnison : public SynthSection {
       SynthSection::paintBackground(g);
       setLabelFont(g);
 
+      bool compact = getHeight() < 2 * (int)getKnobSectionHeight() - getWidgetMargin();
       drawTextComponentBackground(g, stack_style_->getBounds(), true);
       drawTextComponentBackground(g, detune_range_->getBounds(), true);
       drawLabelForComponent(g, TRANS("STACK"), stack_style_.get(), true);
-      drawLabelForComponent(g, TRANS("DETUNE RANGE"), detune_range_.get(), true);
-      drawLabelForComponent(g, TRANS("UNISON BLEND"), blend_.get());
-      drawLabelForComponent(g, TRANS("STEREO UNISON"), stereo_spread_.get());
-      drawLabelForComponent(g, TRANS("TABLE SPREAD"), frame_spread_.get());
-      drawLabelForComponent(g, TRANS("DIST SPREAD"), distortion_spread_.get());
-      drawLabelForComponent(g, TRANS("SPECT SPREAD"), spectral_morph_spread_.get());
+      drawLabelForComponent(g, compact ? TRANS("DETUNE") : TRANS("DETUNE RANGE"),
+                            detune_range_.get(), true);
+      drawLabelForComponent(g, compact ? TRANS("BLEND") : TRANS("UNISON BLEND"), blend_.get());
+      drawLabelForComponent(g, compact ? TRANS("STEREO") : TRANS("STEREO UNISON"), stereo_spread_.get());
+      drawLabelForComponent(g, compact ? TRANS("TABLE") : TRANS("TABLE SPREAD"), frame_spread_.get());
+      drawLabelForComponent(g, compact ? TRANS("DIST") : TRANS("DIST SPREAD"), distortion_spread_.get());
+      drawLabelForComponent(g, compact ? TRANS("SPECT") : TRANS("SPECT SPREAD"), spectral_morph_spread_.get());
     }
 
     void paintBackgroundShadow(Graphics& g) override {
@@ -367,6 +373,35 @@ class OscillatorUnison : public SynthSection {
       int title_width = getTitleWidth();
       int widget_margin = getWidgetMargin();
 
+      // Five oscillators in one tab leave less height per row than the two
+      // stacked knob bands need. The caller sizes each row to exactly
+      // 2 * knob_section_height - widget_margin, so that is the real cutoff; the
+      // missing margin here forced every row into the folded band and left the
+      // lower half of each panel empty.
+      if (getHeight() < 2 * knob_section_height - widget_margin) {
+        int controls_x = title_width + widget_margin;
+        int controls_width = getWidth() - controls_x - widget_margin;
+        int control_height = getHeight() - widget_margin;
+
+        // Match Vital's band split: the stack and detune values share the same
+        // width, and the five knobs take the rest.
+        int stack_width = std::round(controls_width * 0.175f);
+        int detune_width = stack_width;
+        int knob_x = controls_x + stack_width + detune_width + 2 * widget_margin;
+        int knob_width = controls_width - stack_width - detune_width - 2 * widget_margin;
+
+        stack_style_->setBounds(controls_x, widget_margin, stack_width, control_height);
+        detune_range_->setBounds(controls_x + stack_width + widget_margin, widget_margin,
+                                 detune_width, control_height);
+
+        placeKnobsInArea(Rectangle<int>(knob_x, 0, knob_width, getHeight()),
+                         { blend_.get(), stereo_spread_.get(), frame_spread_.get(),
+                           spectral_morph_spread_.get(), distortion_spread_.get() });
+        spread_visualizer_->setVisible(false);
+        return;
+      }
+
+      spread_visualizer_->setVisible(true);
       int text_width = getWidth() * kTextComponentWidthRatio - 2 * widget_margin;
       int text_height = knob_section_height - 2 * widget_margin;
       stack_style_->setBounds(title_width + widget_margin, widget_margin, text_width, text_height);
@@ -401,8 +436,11 @@ class OscillatorUnison : public SynthSection {
     }
 
     void checkActive() {
-      if (voices_slider_ && oscillator_active_)
-        setActive(voices_slider_->getValue() > 1.0 && oscillator_active_->getToggleState());
+      // Vital 1.6.4 keys the unison panel off the oscillator's power state only.
+      // A single unison voice still draws the panel at full brightness, unlike
+      // the 1.0.x behaviour that dimmed it whenever voices == 1.
+      if (oscillator_active_)
+        setActive(oscillator_active_->getToggleState());
     }
 
     void sliderValueChanged(Slider* changed_slider) override {

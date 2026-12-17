@@ -65,6 +65,7 @@ class HeaderSection : public SynthSection, public SaveSection::Listener,
         virtual void tabSelected(int index) = 0;
         virtual void clearTemporaryTab(int current_tab) = 0;
         virtual void setPresetBrowserVisibility(bool visible, int current_tab) = 0;
+        virtual void setLegacyPresetBrowserVisibility(bool visible, int current_tab) = 0;
         virtual void setBankExporterVisibility(bool visible, int current_tab) = 0;
         virtual void bankImported() = 0;
     };
@@ -74,11 +75,15 @@ class HeaderSection : public SynthSection, public SaveSection::Listener,
     void paintBackground(Graphics& g) override;
     void resized() override;
     void reset() override;
+    void setSkinValues(const Skin& skin, bool top_level) override;
     void setAllValues(vital::control_map& controls) override;
     void buttonClicked(Button* clicked_button) override;
+    void mouseDown(const MouseEvent& e) override;
     void sliderValueChanged(Slider* slider) override;
 
     void setPresetBrowserVisibility(bool visible) override;
+    void setLegacyPresetBrowserVisibility(bool visible);
+    void setLegacyButtonState(bool state);
     void setBankExporterVisibility(bool visible) override;
     void deleteRequested(File preset) override;
     void bankImported() override;
@@ -103,6 +108,8 @@ class HeaderSection : public SynthSection, public SaveSection::Listener,
     }
 
     void setBrowser(PresetBrowser* browser) { synth_preset_selector_->setBrowser(browser); }
+    void addLegacyBrowserListener(PresetBrowser* browser) { browser->addListener(synth_preset_selector_.get()); }
+    void loadPresetFromMenu(File preset) { synth_preset_selector_->loadPresetFromMenu(preset); }
     void setBankExporter(BankExporter* exporter) { synth_preset_selector_->setBankExporter(exporter); }
     void addListener(Listener* listener) { listeners_.push_back(listener); }
     void setTabOffset(int offset) { tab_offset_ = offset; repaint(); }
@@ -117,10 +124,11 @@ class HeaderSection : public SynthSection, public SaveSection::Listener,
     std::unique_ptr<OpenGlShapeButton> exit_temporary_button_;
 
     std::unique_ptr<SynthButton> view_spectrogram_;
-    std::unique_ptr<Oscilloscope> oscilloscope_;
+    std::unique_ptr<OpenGlToggleButton> legacy_browser_button_;    std::unique_ptr<Oscilloscope> oscilloscope_;
     std::unique_ptr<Spectrogram> spectrogram_;
     std::unique_ptr<SynthPresetSelector> synth_preset_selector_;
     std::unique_ptr<VolumeSection> volume_section_;
+    bool legacy_right_click_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(HeaderSection)
 };

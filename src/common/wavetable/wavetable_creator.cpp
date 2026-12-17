@@ -1,4 +1,4 @@
-/* Copyright 2013-2019 Matt Tytel
+﻿/* Copyright 2013-2019 Matt Tytel
  *
  * vital is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -22,6 +22,7 @@
 #include "wave_line_source.h"
 #include "wave_source.h"
 #include "wavetable.h"
+#include "wavetable_component_factory.h"
 
 namespace {
   int getFirstNonZeroSample(const float* audio_buffer, int num_samples) {
@@ -108,6 +109,7 @@ void WavetableCreator::render() {
   wavetable_->setSampleRate(compute_frame_.sample_rate);
 
   postRender(max_span);
+  wavetable_->bumpVersion();
 }
 
 void WavetableCreator::postRender(float max_span) {
@@ -195,7 +197,31 @@ void WavetableCreator::initPredefinedWaves() {
 void WavetableCreator::initFromAudioFile(const float* audio_buffer, int num_samples, int sample_rate,
                                          AudioFileLoadStyle load_style, FileSource::FadeStyle fade_style) {
   int beginning_sample = getFirstNonZeroSample(audio_buffer, num_samples);
-  int shortened_num_samples = num_samples - beginning_sample;
+  int end_sample = num_samples;
+
+  // Speech clips open and close on near-silence. Trimming at a fraction of the
+  // peak instead of at absolute zero keeps the first and last wavetable frames
+  // from landing on the quiet tails.
+  if (load_style == kVocoded || load_style == kTtwt || load_style == kPitched) {
+    float peak = 0.0f;
+    for (int i = 0; i < num_samples; ++i)
+      peak = std::max(peak, std::abs(audio_buffer[i]));
+
+    if (peak > 0.0f) {
+      float threshold = peak * 0.01f;
+      while (beginning_sample < num_samples && std::abs(audio_buffer[beginning_sample]) < threshold)
+        beginning_sample++;
+      while (end_sample > beginning_sample && std::abs(audio_buffer[end_sample - 1]) < threshold)
+        end_sample--;
+    }
+  }
+
+  int shortened_num_samples = end_sample - beginning_sample;
+  if (shortened_num_samples <= 0) {
+    beginning_sample = 0;
+    shortened_num_samples = num_samples;
+  }
+
   if (load_style == kVocoded)
     initFromVocodedAudioFile(audio_buffer + beginning_sample, shortened_num_samples, sample_rate, false);
   else if (load_style == kTtwt)
@@ -258,7 +284,7 @@ void WavetableCreator::initFromVocodedAudioFile(const float* audio_buffer, int n
   file_source->insertNewKeyframe(vital::kNumOscillatorWaveFrames - 1);
   file_source->getKeyframe(0)->setStartPosition(0);
   int samples_needed = file_source->getKeyframe(1)->getSamplesNeeded();
-  file_source->getKeyframe(1)->setStartPosition(num_samples - samples_needed);
+  file_source->getKeyframe(1)->setStartPosition(std::max(0, num_samples - samples_needed));
 
   new_group->addComponent(file_source);
   addGroup(new_group);
@@ -278,7 +304,7 @@ void WavetableCreator::initFromPitchedAudioFile(const float* audio_buffer, int n
   file_source->insertNewKeyframe(vital::kNumOscillatorWaveFrames - 1);
   file_source->getKeyframe(0)->setStartPosition(0);
   int samples_needed = file_source->getKeyframe(1)->getSamplesNeeded();
-  file_source->getKeyframe(1)->setStartPosition(num_samples - samples_needed);
+  file_source->getKeyframe(1)->setStartPosition(std::max(0, num_samples - samples_needed));
 
   new_group->addComponent(file_source);
   addGroup(new_group);
@@ -305,7 +331,10 @@ bool WavetableCreator::isValidJson(json data) {
   if (LineGenerator::isValidJson(data))
     return true;
 
-  if (!data.count("version") || !data.count("groups") || !data.count("name"))
+  // Factory tables shipped before the version field existed carry only
+  // "groups". jsonToState() already treats version, name and author as
+  // optional, so refusing them here only made those files look invalid.
+  if (!data.count("groups"))
     return false;
 
   json groups_data = data["groups"];
@@ -320,18 +349,17 @@ json WavetableCreator::updateJson(json data) {
   }
 
   if (LoadSave::compareVersionStrings(version, "0.3.3") < 0) {
-    const std::string kOldOrder[] = {
-      "Wave Source", "Line Source", "Audio File Source", "Phase Shift", "Wave Window",
-      "Frequency Filter", "Slew Limiter", "Wave Folder", "Wave Warp"
-    };
     json json_groups = data["groups"];
     json new_groups;
     for (json json_group : json_groups) {
       json json_components = json_group["components"];
       json new_components;
       for (json json_component : json_components) {
-        int int_type = json_component["type"];
-        json_component["type"] = kOldOrder[int_type];
+        if (json_component.count("type")) {
+          const json& type = json_component["type"];
+          if (type.is_number_integer())
+            json_component["type"] = WavetableComponentFactory::getLegacyTypeName(type.get<int>());
+        }
 
         new_components.push_back(json_component);
       }
@@ -348,7 +376,9 @@ json WavetableCreator::updateJson(json data) {
       json json_components = json_group["components"];
       json new_components;
       for (json json_component : json_components) {
-        std::string type = json_component["type"];
+        std::string type = "";
+        if (json_component.count("type") && json_component["type"].is_string())
+          type = json_component["type"].get<std::string>();
         if (type == "Audio File Source")
           LoadSave::convertBufferToPcm(json_component, "audio_file");
 
@@ -372,7 +402,9 @@ json WavetableCreator::updateJson(json data) {
       json json_components = json_group["components"];
       json new_components;
       for (json json_component : json_components) {
-        std::string type = json_component["type"];
+        std::string type = "";
+        if (json_component.count("type") && json_component["type"].is_string())
+          type = json_component["type"].get<std::string>();
         if (type == "Wave Source" || type == "Shepard Tone Source") {
           json old_keyframes = json_component["keyframes"];
           json new_keyframes;
@@ -406,7 +438,9 @@ json WavetableCreator::updateJson(json data) {
       json json_components = json_group["components"];
       json new_components;
       for (json json_component : json_components) {
-        std::string type = json_component["type"];
+        std::string type = "";
+        if (json_component.count("type") && json_component["type"].is_string())
+          type = json_component["type"].get<std::string>();
         if (type == "Line Source") {
           json old_keyframes = json_component["keyframes"];
           int num_points = json_component["num_points"];
@@ -489,12 +523,12 @@ void WavetableCreator::jsonToState(json data) {
   data = updateJson(data);
 
   std::string name = "";
-  if (data.count("name"))
+  if (data.count("name") && data["name"].is_string())
     name = data["name"].get<std::string>();
   wavetable_->setName(name);
 
   std::string author = "";
-  if (data.count("author"))
+  if (data.count("author") && data["author"].is_string())
     author = data["author"].get<std::string>();
   wavetable_->setAuthor(author);
 
@@ -505,12 +539,22 @@ void WavetableCreator::jsonToState(json data) {
   else
     full_normalize_ = false;
 
-  json json_groups = data["groups"];
-  for (const json& json_group : json_groups) {
-    WavetableGroup* new_group = new WavetableGroup();
-    new_group->jsonToState(json_group);
-    addGroup(new_group);
+  if (data.count("groups") && data["groups"].is_array()) {
+    json json_groups = data["groups"];
+    for (const json& json_group : json_groups) {
+      WavetableGroup* new_group = new WavetableGroup();
+      new_group->jsonToState(json_group);
+      addGroup(new_group);
+    }
   }
+
+  // A creator with no groups renders one frame of silence. That is a valid
+  // looking table whose curve is flat and whose frame position does nothing,
+  // which is exactly what a failed load looks like. Fall back to Init so the
+  // oscillator always has a real wave.
+  if (groups_.empty())
+    loadDefaultCreator();
 
   render();
 }
+

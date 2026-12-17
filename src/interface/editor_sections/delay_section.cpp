@@ -19,6 +19,7 @@
 #include "skin.h"
 #include "fonts.h"
 #include "bar_renderer.h"
+#include "effect_graph_style.h"
 #include "synth_strings.h"
 #include "synth_button.h"
 #include "synth_slider.h"
@@ -174,6 +175,11 @@ class DelayViewer : public BarRenderer {
       last_mouse_position_ = e.getPosition();
     }
 
+    void mouseDoubleClick(const MouseEvent& e) override {
+      if (SynthSection* section = findParentComponentOfClass<SynthSection>())
+        section->toggleGraphExpanded();
+    }
+
     void mouseDrag(const MouseEvent& e) override {
       Point<int> delta = e.getPosition() - last_mouse_position_;
       last_mouse_position_ = e.getPosition();
@@ -219,7 +225,8 @@ class DelayViewer : public BarRenderer {
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DelayViewer)
 };
 
-DelaySection::DelaySection(const String& name, const vital::output_map& mono_modulations) : SynthSection(name) {
+DelaySection::DelaySection(const String& name, const vital::output_map& mono_modulations,
+                           int instance) : SynthSection(name) {
   static const double TEMPO_DRAG_SENSITIVITY = 0.3;
   static constexpr int kViewerResolution = 64;
   
@@ -301,7 +308,16 @@ DelaySection::DelaySection(const String& name, const vital::output_map& mono_mod
   on_ = std::make_unique<SynthButton>("delay_on");
   addButton(on_.get());
   setActivator(on_.get());
+
+  expand_ = std::make_unique<OpenGlShapeButton>("delay_expand");
+  expand_->setShape(Paths::expandGraph());
+  expand_->setClickingTogglesState(false);
+  expand_->addListener(this);
+  addAndMakeVisible(expand_.get());
+  addOpenGlComponent(expand_->getGlComponent());
+
   setSkinOverride(Skin::kDelay);
+  setControlInstance(instance);
 }
 
 DelaySection::~DelaySection() = default;
@@ -309,12 +325,7 @@ DelaySection::~DelaySection() = default;
 void DelaySection::paintBackground(Graphics& g) {
   SynthSection::paintBackground(g);
 
-  int section_height = getKnobSectionHeight();
-  int frequency_x = tempo_->getX();
-  int frequency_width = std::max(sync_->getRight(), aux_sync_->getRight()) - frequency_x;
-  int widget_margin = findValue(Skin::kWidgetMargin);
-  Rectangle<int> frequency_bounds(frequency_x, widget_margin, frequency_width, section_height - 2  * widget_margin);
-  drawTextComponentBackground(g, frequency_bounds, true);
+  drawTextComponentBackground(g, frequency_area_, true);
   drawTextComponentBackground(g, style_->getBounds(), true);
 
   setLabelFont(g);
@@ -323,9 +334,39 @@ void DelaySection::paintBackground(Graphics& g) {
   drawLabelForComponent(g, TRANS("CUTOFF"), filter_cutoff_.get());
   drawLabelForComponent(g, TRANS("SPREAD"), filter_spread_.get());
   drawLabelForComponent(g, TRANS("MODE"), style_.get(), true);
-  drawLabel(g, TRANS("FREQUENCY"), frequency_bounds, true);
+  drawLabel(g, TRANS("FREQUENCY"), frequency_area_, true);
   drawTempoDivider(g, sync_.get());
   drawTempoDivider(g, aux_sync_.get());
+
+  paintGraphChrome(g);
+}
+
+void DelaySection::paintGraphChrome(Graphics& g) {
+  Colour accent = findColour(Skin::kWidgetPrimary1, true);
+  Colour text = findColour(Skin::kBodyText, true).withMultipliedAlpha(0.62f);
+  Colour grid = findColour(Skin::kLightenScreen, true);
+  Colour background = findColour(Skin::kBackground, true);
+  effect_graph::AxisStyle axis(grid, text, findValue(Skin::kButtonFontSize), true);
+
+  // Echo taps over the real 0..4 s window the bars are drawn in, so the repeat
+  // spacing on screen is the repeat spacing you hear.
+  if (viewer_area_.getWidth() > 8 && viewer_area_.getHeight() > 8) {
+    effect_graph::paintFrame(g, viewer_area_, background, accent, isActive());
+    Rectangle<int> plot = delay_viewer_->getBounds();
+    effect_graph::paintTimeAxis(g, viewer_area_, plot, 4.0f, { 0.5f, 1.0f, 2.0f, 3.0f, 4.0f },
+                                "s", 1, axis);
+    effect_graph::paintCornerLabel(g, plot, "L", text, true, false);
+    effect_graph::paintCornerLabel(g, plot, "R", text, false, false);
+  }
+
+  if (filter_area_.getWidth() > 8 && filter_area_.getHeight() > 8) {
+    effect_graph::paintFrame(g, filter_area_, background, accent, isActive());
+    Rectangle<int> plot = delay_filter_viewer_->getBounds();
+    effect_graph::paintFrequencyAxis(g, filter_area_, plot, DelayFilterViewer::kMidiDrawStart,
+                                     DelayFilterViewer::kMidiDrawEnd, axis);
+    effect_graph::paintDbAxis(g, filter_area_, plot, DelayFilterViewer::kMinDb,
+                              DelayFilterViewer::kMaxDb, axis);
+  }
 }
 
 void DelaySection::resized() {
@@ -334,28 +375,72 @@ void DelaySection::resized() {
 
   int widget_margin = findValue(Skin::kWidgetMargin);
   Rectangle<int> bounds = getLocalBounds().withLeft(title_width);
-  Rectangle<int> knobs_area = getDividedAreaBuffered(bounds, 3, 2, widget_margin);
 
-  int knob_y2 = getHeight() - knob_section_height;
+  if (graphExpanded()) {
+    int controls_height = 2 * knob_section_height + 2 * widget_margin;
+    Rectangle<int> graph_strip = bounds.removeFromTop(std::max(0, bounds.getHeight() - controls_height))
+                                       .reduced(widget_margin);
+    int half = graph_strip.getWidth() / 2;
+    viewer_area_ = graph_strip.withWidth(std::max(0, half - widget_margin / 2));
+    filter_area_ = graph_strip.withLeft(viewer_area_.getRight() + widget_margin);
 
-  Rectangle<int> text_area = getDividedAreaUnbuffered(bounds, 3, 0, widget_margin);
-  style_->setBounds(text_area.getX(), knob_y2 + widget_margin, text_area.getWidth(),
-                    knob_section_height - 2 * widget_margin);
+    Rectangle<int> row1 = bounds.removeFromTop(knob_section_height);
+    Rectangle<int> row2 = bounds.removeFromTop(knob_section_height);
 
-  int widget_x = text_area.getRight() + widget_margin;
-  int viewer_width = knobs_area.getX() - widget_x;
-  int delay_height = (getHeight() - 3 * widget_margin) / 2;
-  delay_viewer_->setBounds(widget_x, widget_margin, viewer_width, delay_height);
+    int text_width = std::min(190, row1.getWidth() / 5);
+    style_->setBounds(row1.getX() + widget_margin, row1.getY() + widget_margin, text_width,
+                      knob_section_height - 2 * widget_margin);
+    tempo_control_x_ = style_->getRight() + widget_margin;
+    tempo_control_y_ = style_->getY();
 
-  int filter_y = delay_viewer_->getBottom() + widget_margin;
-  delay_filter_viewer_->setBounds(widget_x, filter_y, viewer_width, getHeight() - filter_y - widget_margin);
+    int knob_x = tempo_control_x_ + text_width + widget_margin;
+    placeKnobsInArea(Rectangle<int>(knob_x, row1.getY(), row1.getRight() - knob_x, knob_section_height),
+                     { feedback_.get(), dry_wet_.get() });
+    placeKnobsInArea(Rectangle<int>(row2.getX(), row2.getY(), row2.getWidth(), knob_section_height),
+                     { filter_cutoff_.get(), filter_spread_.get() });
+  }
+  else {
+    Rectangle<int> knobs_area = getDividedAreaBuffered(bounds, 3, 2, widget_margin);
 
-  placeKnobsInArea(knobs_area.withBottom(knob_section_height), { feedback_.get(), dry_wet_.get() });
-  placeKnobsInArea(knobs_area.withTop(knob_y2).withHeight(knob_section_height),
-                   { filter_cutoff_.get(), filter_spread_.get() });
+    int knob_y2 = getHeight() - knob_section_height;
+
+    Rectangle<int> text_area = getDividedAreaUnbuffered(bounds, 3, 0, widget_margin);
+    style_->setBounds(text_area.getX(), knob_y2 + widget_margin, text_area.getWidth(),
+                      knob_section_height - 2 * widget_margin);
+    tempo_control_x_ = style_->getX();
+    tempo_control_y_ = widget_margin;
+
+    int widget_x = text_area.getRight() + widget_margin;
+    int viewer_width = knobs_area.getX() - widget_x;
+    int delay_height = (getHeight() - 3 * widget_margin) / 2;
+    viewer_area_ = Rectangle<int>(widget_x, widget_margin, viewer_width, delay_height);
+
+    int filter_y = viewer_area_.getBottom() + widget_margin;
+    filter_area_ = Rectangle<int>(widget_x, filter_y, viewer_width,
+                                  getHeight() - filter_y - widget_margin);
+
+    placeKnobsInArea(knobs_area.withBottom(knob_section_height), { feedback_.get(), dry_wet_.get() });
+    placeKnobsInArea(knobs_area.withTop(knob_y2).withHeight(knob_section_height),
+                     { filter_cutoff_.get(), filter_spread_.get() });
+  }
+
+  delay_viewer_->setBounds(effect_graph::plotAreaTime(viewer_area_));
+  delay_filter_viewer_->setBounds(effect_graph::plotArea(filter_area_));
+  expand_->setVisible(graphExpansionAvailable());
+  expand_->setBounds(filter_area_.getRight() - 25, filter_area_.getY() + 4, 20, 20);
 
   resizeTempoControls();
+  frequency_area_ = Rectangle<int>(tempo_control_x_, tempo_control_y_, style_->getWidth(),
+                                   knob_section_height - 2 * widget_margin);
   SynthSection::resized();
+}
+
+void DelaySection::buttonClicked(Button* button) {
+  if (button == expand_.get()) {
+    toggleGraphExpanded();
+    return;
+  }
+  SynthSection::buttonClicked(button);
 }
 
 void DelaySection::setActive(bool active) {
@@ -370,10 +455,11 @@ void DelaySection::resizeTempoControls() {
   int widget_margin = findValue(Skin::kWidgetMargin);
   int text_component_width = style_->getWidth();
   int text_component_height = style_->getHeight();
-  int text_control_x = style_->getX();
+  int text_control_x = tempo_control_x_ >= 0 ? tempo_control_x_ : style_->getX();
+  int text_control_y = tempo_control_y_ >= 0 ? tempo_control_y_ : widget_margin;
 
   if (style_->getValue() == vital::StereoDelay::kMono) {
-    placeTempoControls(text_control_x, widget_margin, text_component_width,
+    placeTempoControls(text_control_x, text_control_y, text_component_width,
                        text_component_height, frequency_.get(), sync_.get());
     tempo_->setBounds(frequency_->getBounds());
     tempo_->setModulationArea(frequency_->getModulationArea());
@@ -384,13 +470,13 @@ void DelaySection::resizeTempoControls() {
   }
   else {
     int width = text_component_width / 2;
-    placeTempoControls(text_control_x, widget_margin, width,
+    placeTempoControls(text_control_x, text_control_y, width,
                        text_component_height, frequency_.get(), sync_.get());
     tempo_->setBounds(frequency_->getBounds());
     tempo_->setModulationArea(frequency_->getModulationArea());
 
     int width2 = text_component_width - width;
-    placeTempoControls(text_control_x + width, widget_margin, width2,
+    placeTempoControls(text_control_x + width, text_control_y, width2,
                        knob_section_height - 2 * widget_margin, aux_frequency_.get(), aux_sync_.get());
     aux_tempo_->setBounds(aux_frequency_->getBounds());
     aux_tempo_->setModulationArea(aux_frequency_->getModulationArea());

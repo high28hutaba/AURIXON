@@ -81,6 +81,19 @@ WavetableComponent* WavetableComponentFactory::createComponent(const std::string
   return nullptr;
 }
 
+std::string WavetableComponentFactory::getLegacyTypeName(int type_index) {
+  static const char* kLegacyTypeOrder[] = {
+    "Wave Source", "Line Source", "Audio File Source", "Phase Shift", "Wave Window",
+    "Frequency Filter", "Slew Limiter", "Wave Folder", "Wave Warp"
+  };
+  static constexpr int kNumLegacyTypes =
+      sizeof(kLegacyTypeOrder) / sizeof(kLegacyTypeOrder[0]);
+
+  if (type_index < 0 || type_index >= kNumLegacyTypes)
+    return "";
+  return kLegacyTypeOrder[type_index];
+}
+
 std::string WavetableComponentFactory::getComponentName(ComponentType type) {
   switch (type) {
     case kWaveSource:

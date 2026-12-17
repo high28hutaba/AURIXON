@@ -26,6 +26,7 @@
 LfoEditor::LfoEditor(LineGenerator* lfo_source, String prefix,
                      const vital::output_map& mono_modulations,
                      const vital::output_map& poly_modulations) : LineEditor(lfo_source) {
+  useThemeFillGradient(true);
   parent_ = nullptr;
   wave_phase_ = nullptr;
   frequency_ = nullptr;
@@ -191,16 +192,19 @@ void LfoEditor::render(OpenGlWrapper& open_gl, bool animate) {
   setFillCenter(findValue(Skin::kWidgetFillCenter));
 
   Colour fill_color = findColour(Skin::kWidgetSecondary1, true);
-  float fill_fade = findValue(Skin::kWidgetFillFade);
-  Colour fill_color_fade = fill_color.withMultipliedAlpha(1.0f - fill_fade);
+  float fill_fade = findValue(Skin::kWidgetFillFadeEdge);
+  if (fill_fade <= 0.0f)
+    fill_fade = Skin::kFillCurveLift;
+  Colour fill_color_fade = fill_color.withMultipliedAlpha(1.0f - fill_fade + Skin::kFillCurveLift);
   Colour position_color = findColour(Skin::kWidgetPrimary1, true);
 
   Colour fill_color_stereo = findColour(Skin::kWidgetSecondary2, true);
-  Colour fill_color_stereo_fade = fill_color_stereo.withMultipliedAlpha(1.0f - fill_fade);
+  Colour fill_color_stereo_fade = fill_color_stereo.withMultipliedAlpha(1.0f - fill_fade + Skin::kFillCurveLift);
   Colour position_color_stereo = findColour(Skin::kWidgetPrimary2, true);
 
   if (animating) {
     setFill(true);
+    setGlowAmount(0.0f);
     setBoostAmount(findValue(Skin::kWidgetLineBoost));
     setFillBoostAmount(findValue(Skin::kWidgetFillBoost));
 
@@ -212,6 +216,7 @@ void LfoEditor::render(OpenGlWrapper& open_gl, bool animate) {
     setIndex(0);
     setColor(findColour(Skin::kWidgetPrimary1, true));
     setFillColors(fill_color_fade, fill_color);
+    setGlowAmount(1.0f);
     drawLines(open_gl, anyBoostValue());
 
     setBoostAmount(0.0f);
@@ -229,6 +234,7 @@ void LfoEditor::render(OpenGlWrapper& open_gl, bool animate) {
     setBoostAmount(0.0f);
     setFillBoostAmount(0.0f);
     setFill(true);
+    setGlowAmount(0.0f);
 
     setColor(findColour(Skin::kWidgetPrimary2, true));
     setFillColors(fill_color_stereo_fade, fill_color_stereo);
@@ -236,6 +242,7 @@ void LfoEditor::render(OpenGlWrapper& open_gl, bool animate) {
 
     setColor(findColour(Skin::kWidgetPrimary1, true));
     setFillColors(fill_color_fade, fill_color);
+    setGlowAmount(1.0f);
     drawLines(open_gl, false);
 
     setFill(false);

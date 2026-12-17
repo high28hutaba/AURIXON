@@ -454,6 +454,21 @@ namespace vital {
         JUCE_LEAK_DETECTOR(Add)
     };
 
+    class Subtract : public Operator {
+      public:
+        Subtract() : Operator(2, 1, true) {
+        }
+
+        virtual Processor* clone() const override { return new Subtract(*this); }
+
+        void process(int num_samples) override {
+          output()->buffer[0] = input(0)->at(0) - input(1)->at(0);
+        }
+
+      private:
+        JUCE_LEAK_DETECTOR(Subtract)
+    };
+
     class Multiply : public Operator {
       public:
         Multiply() : Operator(2, 1, true) {
@@ -470,7 +485,6 @@ namespace vital {
       private:
         JUCE_LEAK_DETECTOR(Multiply)
     };
-
     class Interpolate : public Operator {
       public:
         enum {

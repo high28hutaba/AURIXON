@@ -288,6 +288,7 @@ namespace vital {
       int getNumActiveVoices();
       force_inline int getNumPressedNotes() { return pressed_notes_.size(); }
       bool isNotePlaying(int note);
+      void collectGatedNotes(KeyboardNoteState& state) const;
       bool isNotePlaying(int note, int channel);
 
       void allSoundsOff() override;

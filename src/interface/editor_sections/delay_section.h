@@ -112,7 +112,15 @@ class DelayFilterViewer : public OpenGlLineRenderer {
         color_fill_to = findColour(Skin::kWidgetSecondaryDisabled, true);
       }
 
+      // Both channels usually sit on top of each other, so the fill stacks and
+      // turns into an opaque block that swallows the grid. Each pass is dimmed
+      // so the response still reads as a band without hiding the gridlines.
+      static constexpr float kFirstChannelFill = 0.70f;
+      static constexpr float kSecondChannelFill = 0.30f;
+
       Colour color_fill_from = color_fill_to.withMultipliedAlpha(1.0f - fill_fade);
+      color_fill_to = color_fill_to.withMultipliedAlpha(kFirstChannelFill);
+      color_fill_from = color_fill_from.withMultipliedAlpha(kFirstChannelFill);
       setFillColors(color_fill_from, color_fill_to);
       drawLines(open_gl, animate, high_midi_cutoff[0], low_midi_cutoff[0]);
 
@@ -124,6 +132,7 @@ class DelayFilterViewer : public OpenGlLineRenderer {
         setColor(findColour(Skin::kWidgetPrimaryDisabled, true));
         color_fill_to = findColour(Skin::kWidgetSecondaryDisabled, true);
       }
+      color_fill_to = color_fill_to.withMultipliedAlpha(kSecondChannelFill);
       color_fill_from = color_fill_to.withMultipliedAlpha(1.0f - fill_fade);
       setFillColors(color_fill_from, color_fill_to);
       drawLines(open_gl, animate, high_midi_cutoff[1], low_midi_cutoff[1]);
@@ -133,6 +142,11 @@ class DelayFilterViewer : public OpenGlLineRenderer {
 
     void mouseDown(const MouseEvent& e) override {
       last_mouse_position_ = e.getPosition();
+    }
+
+    void mouseDoubleClick(const MouseEvent& e) override {
+      if (SynthSection* section = findParentComponentOfClass<SynthSection>())
+        section->toggleGraphExpanded();
     }
 
     void mouseDrag(const MouseEvent& e) override {
@@ -163,7 +177,7 @@ class DelayFilterViewer : public OpenGlLineRenderer {
 
 class DelaySection : public SynthSection, DelayFilterViewer::Listener {
   public:
-    DelaySection(const String& name, const vital::output_map& mono_modulations);
+    DelaySection(const String& name, const vital::output_map& mono_modulations, int instance = 0);
     virtual ~DelaySection();
 
     void paintBackground(Graphics& g) override;
@@ -171,6 +185,7 @@ class DelaySection : public SynthSection, DelayFilterViewer::Listener {
     void resized() override;
     void setActive(bool active) override;
     void resizeTempoControls();
+    void buttonClicked(Button* button) override;
 
     void setAllValues(vital::control_map& controls) override {
       SynthSection::setAllValues(controls);
@@ -180,7 +195,10 @@ class DelaySection : public SynthSection, DelayFilterViewer::Listener {
     void deltaMovement(float x, float y) override;
 
   private:
+    void paintGraphChrome(Graphics& g);
+
     std::unique_ptr<SynthButton> on_;
+    std::unique_ptr<OpenGlShapeButton> expand_;
     std::unique_ptr<SynthSlider> frequency_;
     std::unique_ptr<SynthSlider> tempo_;
     std::unique_ptr<TempoSelector> sync_;
@@ -195,6 +213,12 @@ class DelaySection : public SynthSection, DelayFilterViewer::Listener {
 
     std::unique_ptr<DelayFilterViewer> delay_filter_viewer_;
     std::unique_ptr<DelayViewer> delay_viewer_;
+
+    Rectangle<int> viewer_area_;
+    Rectangle<int> filter_area_;
+    Rectangle<int> frequency_area_;
+    int tempo_control_y_ = -1;
+    int tempo_control_x_ = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DelaySection)
 };

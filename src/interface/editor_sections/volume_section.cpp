@@ -16,39 +16,41 @@
 
 #include "volume_section.h"
 #include "peak_meter_viewer.h"
-#include "fonts.h"
 #include "skin.h"
 #include "synth_slider.h"
-#include "synth_parameters.h"
 
 class VolumeSlider : public SynthSlider {
   public:
-    VolumeSlider(String name) : SynthSlider(name), point_y_(0), end_y_(1) {
-      paintToImage(true);
-      details_ = vital::Parameters::getDetails("volume");
+    VolumeSlider() : SynthSlider("volume") { paintToImage(true); }
+
+    void resized() override {
+      SynthSlider::resized();
+      redoImage();
     }
 
     void paint(Graphics& g) override {
-      float x = getPositionOfValue(getValue());
+      const float marker_height = std::max(3.0f, std::round(getHeight() * 0.20f));
+      const float ruler_y = getHeight() - marker_height - 3.0f;
+      Colour thumb = findColour(Skin::kLinearSliderThumb, true);
+      if (thumb.isTransparent())
+        thumb = Colours::white;
 
-      Path arrow;
-      arrow.startNewSubPath(x, point_y_);
-      int arrow_height = end_y_ - point_y_;
-      arrow.lineTo(x + arrow_height / 2.0f, end_y_);
-      arrow.lineTo(x - arrow_height / 2.0f, end_y_);
-      arrow.closeSubPath();
-      g.setColour(findColour(Skin::kLinearSliderThumb, true));
-      g.fillPath(arrow);
+      g.setColour(findColour(Skin::kLightenScreen, true).interpolatedWith(thumb, 0.28f));
+      for (int decibels = -66; decibels <= 6; decibels += 6) {
+        const float x = getPositionOfValue(getValueFromAdjusted(decibels));
+        g.fillRect(std::round(x), ruler_y - 1.0f, 1.0f, 3.0f);
+      }
+
+      const float x = getPositionOfValue(getValue());
+      const float base_y = ruler_y + marker_height + 2.0f;
+      Path marker;
+      marker.startNewSubPath(x, ruler_y + 2.0f);
+      marker.lineTo(std::min(static_cast<float>(getWidth()), x + marker_height), base_y);
+      marker.lineTo(std::max(0.0f, x - marker_height), base_y);
+      marker.closeSubPath();
+      g.setColour(thumb);
+      g.fillPath(marker);
     }
-
-    void setPointY(int y) { point_y_ = y; repaint(); }
-    void setEndY(int y) { end_y_ = y; repaint(); }
-    int getEndY() { return end_y_; }
-
-  private:
-    vital::ValueDetails details_;
-    int point_y_;
-    int end_y_;
 };
 
 VolumeSection::VolumeSection(String name) : SynthSection(name) {
@@ -57,51 +59,43 @@ VolumeSection::VolumeSection(String name) : SynthSection(name) {
   peak_meter_right_ = std::make_unique<PeakMeterViewer>(false);
   addOpenGlComponent(peak_meter_right_.get());
 
-  volume_ = std::make_unique<VolumeSlider>("volume");
+  volume_ = std::make_unique<VolumeSlider>();
   addSlider(volume_.get());
   volume_->setSliderStyle(Slider::LinearBar);
   volume_->setPopupPlacement(BubbleComponent::below);
+  volume_->setColour(Slider::backgroundColourId, Colours::transparentBlack);
+  volume_->setColour(Slider::trackColourId, Colours::transparentBlack);
+  volume_->setColour(Slider::thumbColourId, Colours::transparentBlack);
+  peak_meter_left_->setInterceptsMouseClicks(false, false);
+  peak_meter_right_->setInterceptsMouseClicks(false, false);
 }
 
 VolumeSection::~VolumeSection() { }
 
-int VolumeSection::getMeterHeight() {
-  return getHeight() / 8;
-}
-
-int VolumeSection::getBuffer() {
-  return getHeight() / 2 - getMeterHeight();
+int VolumeSection::getBuffer() const {
+  return volume_->getY();
 }
 
 void VolumeSection::resized() {
-  int meter_height = getMeterHeight();
-  int volume_height = meter_height * 6.0f;
-  int end_volume = meter_height * 3.5f;
-  int padding = 1;
-  int buffer = getBuffer();
+  const int meter_height = std::max(1, getHeight() / 9);
+  const int row_gap = std::max(1, static_cast<int>(std::round(size_ratio_)));
+  const int ruler_height = std::max(9, static_cast<int>(std::round(12 * size_ratio_)));
+  const int group_height = std::min(getHeight(), 2 * meter_height + row_gap + ruler_height);
+  volume_->setBounds(0, (getHeight() - group_height) / 2, getWidth(), group_height);
 
-  peak_meter_left_->setBounds(0, buffer, getWidth(), meter_height);
-  peak_meter_right_->setBounds(0, peak_meter_left_->getBottom() + padding, getWidth(), meter_height);
-  volume_->setPointY(peak_meter_right_->getBottom() + padding - buffer);
-  volume_->setEndY(end_volume);
-  volume_->setBounds(0, buffer, getWidth(), volume_height);
-
+  // Use the slider's actual travel, including the look-and-feel's edge insets.
+  // The two output rows and the control's dB ruler use the same track.
+  const int start = std::round(volume_->getPositionOfValue(volume_->getMinimum()));
+  const int end = std::round(volume_->getPositionOfValue(volume_->getMaximum()));
+  const int meter_x = volume_->getX() + start;
+  const int meter_width = std::max(0, end - start);
+  const int meter_y = volume_->getY();
+  peak_meter_left_->setBounds(meter_x, meter_y, meter_width, meter_height);
+  peak_meter_right_->setBounds(meter_x, meter_y + meter_height + row_gap, meter_width, meter_height);
   SynthSection::resized();
 }
 
 void VolumeSection::paintBackground(Graphics& g) {
-  SynthSection::paintKnobShadows(g);
-  SynthSection::paintChildrenBackgrounds(g);
-
-  int ticks_y = peak_meter_right_->getBottom() + getPadding();
-  int tick_height = peak_meter_right_->getHeight() / 2;
-  vital::ValueDetails details = vital::Parameters::getDetails("volume");
-  
-  g.setColour(findColour(Skin::kLightenScreen, true));
-  for (int decibel = -66; decibel <= 6; decibel += 6) {
-    float offset = decibel - details.post_offset;
-    float percent = offset * offset / (details.max - details.min);
-    int x = percent * getWidth();
-    g.drawRect(x, ticks_y, 1, tick_height);
-  }
+  paintKnobShadows(g);
+  paintChildrenBackgrounds(g);
 }

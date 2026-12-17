@@ -20,10 +20,11 @@
 #include "synth_section.h"
 
 class MidiKeyboard;
+namespace vital { class SoundEngine; }
 
 class KeyboardInterface  : public SynthSection {
   public:
-    KeyboardInterface(MidiKeyboardState* keyboard_state);
+    KeyboardInterface(MidiKeyboardState& state, const vital::SoundEngine& engine);
     ~KeyboardInterface();
 
     void paintBackground(Graphics& g) override;

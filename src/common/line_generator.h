@@ -51,6 +51,10 @@ class LineGenerator {
     void jsonToState(json data);
     float valueAtPhase(float phase);
     void checkLineIsLinear();
+    // Keeps name_ honest: a shape whose points have been painted away from the
+    // curve its name claims is renamed "Custom" instead of leaving the selector
+    // showing a name the graph contradicts.
+    void updateShapeName();
 
     float getValueBetweenPoints(float x, int index_from, int index_to);
     float getValueAtPhase(float phase);

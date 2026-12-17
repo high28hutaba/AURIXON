@@ -1,4 +1,4 @@
-/* Copyright 2013-2019 Matt Tytel
+﻿/* Copyright 2013-2019 Matt Tytel
  *
  * vital is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -25,6 +25,7 @@
 #include "filter_section.cpp"
 #include "modulation_interface.cpp"
 #include "distortion_section.cpp"
+#include "note_section.cpp"
 #include "master_controls_interface.cpp"
 #include "bank_exporter.cpp"
 #include "preset_browser.cpp"

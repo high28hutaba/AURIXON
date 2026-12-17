@@ -56,7 +56,7 @@ namespace vital {
       output_map& getPolyModulations() override;
       ModulationConnectionBank& getModulationBank() { return modulation_bank_; }
       Wavetable* getWavetable(int index) { return producers_->getWavetable(index); }
-      Sample* getSample() { return producers_->getSample(); }
+      Sample* getSample(int index = 0) { return producers_->getSample(index); }
       LineGenerator* getLfoSource(int index) { return &lfo_sources_[index]; }
       Output* getDirectOutput() { return getAccumulatedOutput(direct_output_->output()); }
 

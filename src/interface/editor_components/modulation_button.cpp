@@ -24,7 +24,8 @@
 
 ModulationButton::ModulationButton(String name) : PlainShapeComponent(std::move(name)), parent_(nullptr),
                                                   mouse_state_(kNone), selected_(false), connect_right_(false),
-                                                  draw_border_(false), active_modulation_(false), font_size_(12.0f),
+                                                  draw_border_(false), active_modulation_(false),
+                                                  flat_plate_(false), font_size_(12.0f),
                                                   show_drag_drop_(false), drag_drop_alpha_(0.0f) {
   setWantsKeyboardFocus(true);
   Path shape = Paths::dragDropArrows();
@@ -52,16 +53,22 @@ bool ModulationButton::hasAnyModulation() {
 
 Rectangle<int> ModulationButton::getModulationAmountBounds(int index, int total) {
   int columns = kModulationKnobColumns;
+  int rows = std::max(1, (total + columns - 1) / columns);
+
+  Rectangle<int> area = getModulationAreaBounds();
+  // Pitch comes from the cell width, the knob from the room under the caption.
+  // 1.6.4 spaces its wheel knobs wider than the knobs themselves; sizing the
+  // pitch off the knob packed them shoulder to shoulder and the rims touched.
+  int pitch = std::max(4, area.getWidth() / columns);
+  int knob = std::max(4, std::min(pitch, area.getHeight() / rows));
 
   int row = index / columns;
   int column = index % columns;
-
-  Rectangle<int> all_bounds = getModulationAreaBounds();
-  int x = all_bounds.getX() + (all_bounds.getWidth() * column) / columns;
-  int right = all_bounds.getX() + (all_bounds.getWidth() * (column + 1)) / columns;
-  int width = right - x;
-  int y = all_bounds.getY() + all_bounds.getHeight() - width * (row + 1);
-  return Rectangle<int>(x, y, width, width);
+  int group_width = pitch * columns;
+  int group_height = knob * rows;
+  int x = area.getX() + (area.getWidth() - group_width) / 2 + column * pitch + (pitch - knob) / 2;
+  int y = area.getY() + (area.getHeight() - group_height) / 2 + row * knob;
+  return Rectangle<int>(x, y, knob, knob);
 }
 
 Rectangle<int> ModulationButton::getMeterBounds() {
@@ -73,9 +80,22 @@ Rectangle<int> ModulationButton::getMeterBounds() {
   return Rectangle<int>(1, 1, meter_width, meter_height);
 }
 
-Rectangle<int> ModulationButton::getModulationAreaBounds() {
-  static constexpr int kMaxWidthHeightRatio = 3;
+int ModulationButton::getLabelAreaHeight() {
+  // The caption band is a share of the cell width in 1.0.6, and on a wide, short
+  // cell -- the LFO list rows, the wheel captions -- that share is taller than
+  // the cell itself, so the amount knobs were placed over the name. 1.6.4 keeps
+  // the name in a top band and the knobs under it; cap the band at half the cell.
+  int width = getWidth() - getMeterBounds().getRight();
+  int label_height = (int)std::round(kFontAreaHeightRatio * width);
+  // The wheels sit on a 30 px cell, and a caption band plus the widget margin
+  // left four pixels for the connection markers under it. 1.6.4 fits the
+  // caption and a 13 px marker in that height, so the flat plate gives the
+  // caption 40% instead of half and the marker takes the rest.
+  float cap = flat_plate_ ? 0.4f : 0.5f;
+  return std::max(0, std::min(label_height, (int)(getHeight() * cap)));
+}
 
+Rectangle<int> ModulationButton::getModulationAreaBounds() {
   SynthSection* parent = findParentComponentOfClass<SynthSection>();
   int widget_margin = 0;
   if (parent)
@@ -83,29 +103,44 @@ Rectangle<int> ModulationButton::getModulationAreaBounds() {
 
   int width = getWidth() - getMeterBounds().getRight();
   int height = getHeight();
+  int label_height = getLabelAreaHeight();
 
-  int widget_width = width - 2 * widget_margin;
-  int knob_width = widget_width / kModulationKnobColumns;
-  widget_width = knob_width * kModulationKnobColumns;
+  if (flat_plate_)
+    widget_margin = 0;
+
+  // The band under the caption, spanning the full cell. The knob size is worked
+  // out per knob in getModulationAmountBounds, which needs the full width to
+  // keep the 1.6.4 pitch -- the three wheel knobs sit wider apart than they are
+  // tall, and deriving the width from the knob squeezed them together.
+  int widget_width = std::max(4, width - 2 * widget_margin);
   int widget_x = getMeterBounds().getRight() + (width - widget_width) / 2;
-  int min_y = kFontAreaHeightRatio * width;
-  int max_widget_height = ceilf(widget_width * 2.0f / 3.0f);
-  int widget_y = std::max(min_y, height - widget_margin - max_widget_height);
-  int widget_height = height - widget_y - widget_margin;
-  int center_y = widget_y + widget_height / 2;
-  widget_height = std::max(widget_height, (widget_width + kMaxWidthHeightRatio - 1) / kMaxWidthHeightRatio);
-  widget_y = center_y - widget_height / 2;
+  int widget_y = label_height;
+  int widget_height = std::max(4, height - label_height - widget_margin);
   return Rectangle<int>(widget_x, widget_y, widget_width, widget_height);
 }
 
 void ModulationButton::paintBackground(Graphics& g) {
   static constexpr float kShadowArea = 0.04f;
+  static constexpr float kHoverLighten = 0.10f;
 
   if (getWidth() == 0 || getHeight() == 0)
     return;
 
   if (selected_)
     g.setColour(findColour(Skin::kModulationButtonSelected, true));
+  else if (mouse_state_ == kHover) {
+    // A caption with a live connection never shows the drag-drop highlight, so
+    // hovering it changed nothing at all. Lift the plate itself instead; the
+    // button is clickable (it opens the source's connections) and looked inert.
+    g.setColour(findColour(Skin::kModulationButtonUnselected, true).brighter(kHoverLighten));
+  }
+  else if (flat_plate_) {
+    // 1.6.4 puts the two wheels straight on the column background, so their
+    // captions read as extra macros instead of as another pair of plates. The
+    // knobs and the connection marks carry the whole surface, and a lighter
+    // plate behind them only boxed the row in.
+    g.setColour(findColour(Skin::kBackground, true));
+  }
   else
     g.setColour(findColour(Skin::kModulationButtonUnselected, true));
 
@@ -132,14 +167,28 @@ void ModulationButton::paintBackground(Graphics& g) {
 
   int height = getHeight();
   g.setColour(findColour(Skin::kBodyText, true));
-  g.setFont(Fonts::instance()->proportional_regular().withPointHeight(font_size_));
   String text = text_override_;
   if (text.isEmpty())
     text = ModulationMatrix::getUiSourceDisplayName(getName());
 
-  int font_area_height = kFontAreaHeightRatio * width;
-  g.drawText(text, meter_bounds.getRight(), 0, width - meter_bounds.getRight(),
-             font_area_height, Justification::centred);
+  int label_left = meter_bounds.getRight();
+  int label_width = jmax(1, width - label_left);
+  int font_area_height = getLabelAreaHeight();
+
+  // The wheels sit side by side, so each button is half as wide as it used to
+  // be and "PITCH WHL" no longer fits at the stock size. Shrink the label until
+  // it does instead of letting it truncate.
+  float font_size = jmin(font_size_, font_area_height * 0.8f);
+  const Font& base_font = Fonts::instance()->proportional_regular();
+  float text_width = base_font.withPointHeight(font_size).getStringWidthFloat(text);
+  while (font_size > 6.0f && text_width > label_width - 4) {
+    font_size -= 0.5f;
+    text_width = base_font.withPointHeight(font_size).getStringWidthFloat(text);
+  }
+
+  g.setFont(base_font.withPointHeight(font_size));
+  g.drawFittedText(text, label_left, 0, label_width, font_area_height,
+                   Justification::centred, 1, 0.5f);
 
   if (connect_right_ && !selected_) {
     int shadow_width = width * kShadowArea;
@@ -164,13 +213,18 @@ void ModulationButton::resized() {
   Rectangle<float> meter_bounds = getMeterBounds().toFloat();
   int left = meter_bounds.getRight();
   int width = getWidth() - left;
-  int font_area_height = kFontAreaHeightRatio * width;
+  int font_area_height = getLabelAreaHeight();
   int top = font_area_height - (font_area_height - font_size_) * 0.5f;
   int height = getHeight() - top;
 
   float size_mult = 1.0f - 2.0f * kBorder;
   drag_drop_area_.setBounds(left + width * kBorder, top + height * kBorder,
                             width * size_mult, height * size_mult);
+
+  // The button paints itself into a cached image. setBounds fires resized, but
+  // the cache keeps the old size unless it is rebuilt here, which left the
+  // wheels drawn at their previous height after the layout changed.
+  redrawImage(true);
 }
 
 void ModulationButton::render(OpenGlWrapper& open_gl, bool animate) {
@@ -272,11 +326,19 @@ void ModulationButton::mouseEnter(const MouseEvent& e) {
   show_drag_drop_ = parent_->getSynth()->getSourceConnections(getName().toStdString()).empty();
   setActive(show_drag_drop_);
   redrawImage(true);
+  // The plate itself is painted into the interface's cached background image,
+  // not into the OpenGL texture, so the hover tint needs a background repaint
+  // as well as the image redraw.
+  repaintBackground();
 }
 
 void ModulationButton::mouseExit(const MouseEvent& e) {
   mouse_state_ = kNone;
   show_drag_drop_ = false;
+  // The plate colour depends on mouse_state_, and the button paints into a
+  // cached image, so leaving without a redraw kept the hover tint on screen.
+  redrawImage(true);
+  repaintBackground();
 }
 
 void ModulationButton::mouseWheelMove(const MouseEvent& e, const MouseWheelDetails& wheel) {

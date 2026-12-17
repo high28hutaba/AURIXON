@@ -22,6 +22,8 @@
 namespace {
   constexpr float kLoopWidth = 2.001f;
   constexpr float kDefaultLineWidth = 7.0f;
+  constexpr int kDefaultGlowRadius = 4;
+  // Nine taps, sum 256. Filtering a continuous mask avoids seams at ribbon joins.
 
   force_inline float inverseSqrt(float value) {
     static constexpr float kThreeHalves = 1.5f;
@@ -45,10 +47,12 @@ namespace {
   force_inline Point<float> normalize(Point<float> point) {
     return point * inverseMagnitudeOfPoint(point);
   }
+
 }
 
 OpenGlLineRenderer::OpenGlLineRenderer(int num_points, bool loop) :
     num_points_(num_points), boost_(0.0f), fill_(false), fill_center_(0.0f), fit_(false),
+    glow_amount_(0.58f),
     boost_amount_(0.0f), fill_boost_amount_(0.0f), enable_backward_boost_(true),
     index_(0), dirty_(false), last_drawn_left_(false), loop_(loop), any_boost_value_(false),
     shader_(nullptr), fill_shader_(nullptr) {
@@ -117,6 +121,10 @@ void OpenGlLineRenderer::init(OpenGlWrapper& open_gl) {
   shader_ = open_gl.shaders->getShaderProgram(Shaders::kLineVertex, Shaders::kLineFragment);
   shader_->use();
   color_uniform_ = getUniform(open_gl, *shader_, "color");
+  stroke_gradient_uniform_ = getUniform(open_gl, *shader_, "stroke_gradient");
+  constexpr const char* stroke_names[] = { "stroke_tl", "stroke_tr", "stroke_bl", "stroke_br" };
+  for (int i = 0; i < 4; ++i)
+    stroke_corner_uniforms_[i] = getUniform(open_gl, *shader_, stroke_names[i]);
   scale_uniform_ = getUniform(open_gl, *shader_, "scale");
   boost_uniform_ = getUniform(open_gl, *shader_, "boost");
   line_width_uniform_ = getUniform(open_gl, *shader_, "line_width");
@@ -127,6 +135,10 @@ void OpenGlLineRenderer::init(OpenGlWrapper& open_gl) {
   fill_color_from_uniform_ = getUniform(open_gl, *fill_shader_, "color_from");
   fill_color_to_uniform_ = getUniform(open_gl, *fill_shader_, "color_to");
   fill_center_uniform_ = getUniform(open_gl, *fill_shader_, "center_position");
+  fill_gradient_uniform_ = getUniform(open_gl, *fill_shader_, "theme_gradient");
+  const char* corner_names[] = { "top_left", "top_right", "bottom_left", "bottom_right" };
+  for (int i = 0; i < 4; ++i)
+    fill_corner_uniforms_[i] = getUniform(open_gl, *fill_shader_, corner_names[i]);
   fill_boost_amount_uniform_ = getUniform(open_gl, *fill_shader_, "boost_amount");
   fill_scale_uniform_ = getUniform(open_gl, *fill_shader_, "scale");
   fill_position_ = getAttribute(open_gl, *fill_shader_, "position");
@@ -374,7 +386,6 @@ void OpenGlLineRenderer::setLineVertices(bool left) {
 
     memcpy(line_data_.get(), line_data_.get() + end_copy_source, padding_copy_size);
     memcpy(line_data_.get() + begin_copy_dest, line_data_.get() + begin_copy_source, padding_copy_size);
-
     for (int i = 0; i < num_padding_ * kLineVerticesPerPoint; ++i) {
       line_data_[i * kLineFloatsPerVertex] -= kLoopWidth;
       line_data_[begin_copy_dest + i * kLineFloatsPerVertex] += kLoopWidth;
@@ -446,6 +457,21 @@ void OpenGlLineRenderer::drawLines(OpenGlWrapper& open_gl, bool left) {
                                   fill_color_from_.getFloatBlue(), fill_color_from_.getFloatAlpha());
     fill_color_to_uniform_->set(fill_color_to_.getFloatRed(), fill_color_to_.getFloatGreen(),
                                 fill_color_to_.getFloatBlue(), fill_color_to_.getFloatAlpha());
+    if (fill_gradient_uniform_ != nullptr) {
+      bool has_gradient = false;
+      if (use_theme_fill_gradient_ && !fill_color_to_.isTransparent()) {
+        const Skin::ColorId slots[] = { Skin::kCurveFillTopLeft, Skin::kCurveFillTopRight,
+                                       Skin::kCurveFillBottomLeft, Skin::kCurveFillBottomRight };
+        for (int i = 0; i < 4; ++i) {
+          const auto color = findColour(slots[i], true);
+          has_gradient |= !color.isTransparent();
+          if (fill_corner_uniforms_[i] != nullptr)
+            fill_corner_uniforms_[i]->set(color.getFloatRed(), color.getFloatGreen(),
+                                          color.getFloatBlue(), color.getFloatAlpha());
+        }
+      }
+      fill_gradient_uniform_->set(has_gradient ? 1.0f : 0.0f);
+    }
     fill_center_uniform_->set(fill_center_);
     fill_boost_amount_uniform_->set(fill_boost_amount_);
     fill_scale_uniform_->set(x_shrink, y_shrink);
@@ -454,6 +480,17 @@ void OpenGlLineRenderer::drawLines(OpenGlWrapper& open_gl, bool left) {
                                                      GL_FALSE, kFillFloatsPerVertex * sizeof(float), nullptr);
     open_gl.context.extensions.glEnableVertexAttribArray(fill_position_->attributeID);
     glDrawElements(GL_TRIANGLE_STRIP, num_fill_vertices_, GL_UNSIGNED_INT, nullptr);
+
+  }
+
+  const bool themed = !findColour(Skin::kThemeLighting, true).isTransparent();
+  const float glow = jlimit(0.0f, 1.0f, color_.getFloatAlpha() * glow_amount_);
+  if ((fill_ || stroke_glow_) && glow > 0.0f) {
+    drawGlow(open_gl, glow, x_shrink, y_shrink, themed);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_SCISSOR_TEST);
+    open_gl.context.extensions.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices_buffer_);
   }
 
   open_gl.context.extensions.glBindBuffer(GL_ARRAY_BUFFER, line_buffer_);
@@ -461,11 +498,30 @@ void OpenGlLineRenderer::drawLines(OpenGlWrapper& open_gl, bool left) {
   open_gl.context.extensions.glVertexAttribPointer(position_->attributeID, kLineFloatsPerVertex, GL_FLOAT,
                                                   GL_FALSE, kLineFloatsPerVertex * sizeof(float), nullptr);
   open_gl.context.extensions.glEnableVertexAttribArray(position_->attributeID);
-  color_uniform_->set(color_.getFloatRed(), color_.getFloatGreen(), color_.getFloatBlue(), color_.getFloatAlpha());
 
+  if (stroke_gradient_uniform_ != nullptr) {
+    const bool spatial_stroke = themed && use_theme_fill_gradient_;
+    if (spatial_stroke) {
+      for (int i = 0; i < 4; ++i) {
+        const auto id = static_cast<Skin::ColorId>(Skin::kCurveStrokeTopLeft + i);
+        const Colour color = findColour(id, true);
+        if (stroke_corner_uniforms_[i] != nullptr)
+          stroke_corner_uniforms_[i]->set(color.getFloatRed(), color.getFloatGreen(),
+                                           color.getFloatBlue(), color.getFloatAlpha());
+      }
+    }
+    stroke_gradient_uniform_->set(spatial_stroke ? 1.0f : 0.0f);
+  }
   scale_uniform_->set(x_shrink, y_shrink);
   boost_uniform_->set(boost_);
-  line_width_uniform_->set(line_width_);
+  // The fragment shader turns the width into coverage: alpha = width * depth / 2.
+  // 1.5 keeps the same ribbon but feeds the shader several times the configured
+  // width, so a LineWidth of 2.0 paints three rows with a saturated core --
+  // measured 0.7 / 1.0 / 0.55 on 1.6.4 against 0.17 / 0.5 / 0.17 in 1.0.6, which
+  // is why every curve used to read one shade too dim.
+  line_width_uniform_->set(line_width_ * 3.5f);
+
+  color_uniform_->set(color_.getFloatRed(), color_.getFloatGreen(), color_.getFloatBlue(), color_.getFloatAlpha());
 
   glDrawElements(GL_TRIANGLE_STRIP, num_line_vertices_, GL_UNSIGNED_INT, nullptr);
 
@@ -481,11 +537,22 @@ void OpenGlLineRenderer::render(OpenGlWrapper& open_gl, bool animate) {
 }
 
 void OpenGlLineRenderer::destroy(OpenGlWrapper& open_gl) {
+  if (glow_image_) {
+    open_gl.context.extensions.glBindVertexArray(vertex_array_object_);
+    glow_image_->destroy(open_gl);
+    glow_image_.reset();
+    glow_dirty_ = true;
+  }
+
   OpenGlComponent::destroy(open_gl);
+  open_gl.context.extensions.glDeleteVertexArrays(1, &vertex_array_object_);
 
   shader_ = nullptr;
   position_ = nullptr;
   color_uniform_ = nullptr;
+  stroke_gradient_uniform_ = nullptr;
+  for (auto& corner : stroke_corner_uniforms_)
+    corner = nullptr;
   scale_uniform_ = nullptr;
   boost_uniform_ = nullptr;
   line_width_uniform_ = nullptr;
@@ -494,6 +561,9 @@ void OpenGlLineRenderer::destroy(OpenGlWrapper& open_gl) {
   fill_color_from_uniform_ = nullptr;
   fill_color_to_uniform_ = nullptr;
   fill_center_uniform_ = nullptr;
+  fill_gradient_uniform_ = nullptr;
+  for (auto& corner : fill_corner_uniforms_)
+    corner = nullptr;
   fill_boost_amount_uniform_ = nullptr;
   fill_scale_uniform_ = nullptr;
   fill_position_ = nullptr;
@@ -506,4 +576,152 @@ void OpenGlLineRenderer::destroy(OpenGlWrapper& open_gl) {
   line_buffer_ = 0;
   fill_buffer_ = 0;
   indices_buffer_ = 0;
+}
+
+void OpenGlLineRenderer::drawGlow(OpenGlWrapper& open_gl, float amount, float x_scale, float y_scale, bool themed) {
+  std::array<Colour, 4> emission;
+  if (themed) {
+    for (int i = 0; i < 4; ++i) {
+      const auto id = static_cast<Skin::ColorId>(Skin::kCurveGlowTopLeft + i);
+      emission[i] = findColour(id, true);
+    }
+    if (std::all_of(emission.begin(), emission.end(), [](Colour c) { return c.isTransparent(); }))
+      return;
+  }
+  else {
+    emission.fill(Colours::white);
+  }
+
+  if (glow_colors_ != emission) {
+    glow_colors_ = emission;
+    glow_dirty_ = true;
+  }
+
+  if (!glow_image_) {
+    glow_image_ = std::make_unique<OpenGlImage>();
+    glow_image_->init(open_gl);
+    glow_image_->setScissor(true);
+  }
+
+  const int width = (getWidth() + 1) / 2;
+  const int height = (getHeight() + 1) / 2;
+  const float theme_size = themed ? findValue(Skin::kThemeBloomSize) : 0.0f;
+  const int radius = theme_size > 0.0f ? jlimit(1, 12, int(std::round(theme_size * kDefaultGlowRadius / 30.0f)))
+                                      : kDefaultGlowRadius;
+  if (glow_dirty_ || glow_mask_.getWidth() != width + 2 * radius ||
+      glow_mask_.getHeight() != height + 2 * radius ||
+      x_scale != glow_x_scale_ || y_scale != glow_y_scale_) {
+    updateGlowMask(width, height, x_scale, y_scale, radius);
+    glow_image_->setImage(&glow_pixels_);
+  }
+
+  const Colour tint = themed ? Colours::white : color_;
+  glow_image_->setColor(Colour::fromFloatRGBA(amount * tint.getFloatRed(), amount * tint.getFloatGreen(),
+                                             amount * tint.getFloatBlue(), amount));
+  open_gl.context.extensions.glActiveTexture(GL_TEXTURE0);
+  glow_image_->drawImage(open_gl);
+}
+
+void OpenGlLineRenderer::updateGlowMask(int width, int height, float x_scale, float y_scale, int radius) {
+  const int padded_width = width + 2 * radius;
+  const int padded_height = height + 2 * radius;
+  const int taps = 2 * radius + 1;
+  std::array<float, 25> kernel {};
+  float total = 0.0f;
+  for (int i = 0; i < taps; ++i) {
+    const float distance = 2.75f * (i - radius) / radius;
+    kernel[i] = std::exp(-0.5f * distance * distance);
+    total += kernel[i];
+  }
+  for (int i = 0; i < taps; ++i)
+    kernel[i] /= total;
+  if (glow_mask_.getWidth() != padded_width || glow_mask_.getHeight() != padded_height) {
+    glow_mask_ = Image(Image::SingleChannel, padded_width, padded_height, true);
+    glow_pixels_ = Image(Image::ARGB, vital::utils::nextPowerOfTwo(width),
+                        vital::utils::nextPowerOfTwo(height), true);
+    glow_row_buffer_.resize(width * padded_height);
+
+    const float right = 2.0f * glow_pixels_.getWidth() / width - 1.0f;
+    const float bottom = 1.0f - 2.0f * glow_pixels_.getHeight() / height;
+    glow_image_->setTopLeft(-1.0f, 1.0f);
+    glow_image_->setTopRight(right, 1.0f);
+    glow_image_->setBottomLeft(-1.0f, bottom);
+    glow_image_->setBottomRight(right, bottom);
+  }
+  else {
+    glow_mask_.clear(glow_mask_.getBounds());
+  }
+
+  Path curve;
+  bool started = false;
+  for (int i = 0; i < num_points_; ++i) {
+    if (!std::isfinite(x_[i]) || !std::isfinite(y_[i])) {
+      started = false;
+      continue;
+    }
+    const float x = jlimit(-32768.0f, 32768.0f, x_[i]);
+    const float y = jlimit(-32768.0f, 32768.0f, y_[i]);
+    if (started)
+      curve.lineTo(x, y);
+    else
+      curve.startNewSubPath(x, y);
+    started = true;
+  }
+
+  // Rasterize the stroke into a padded half-resolution mask, then blur its
+  // coverage separably. Nearby segments contribute to a single mask.
+  const auto transform = AffineTransform::scale(width * x_scale / getWidth(), height * y_scale / getHeight())
+      .translated(radius + 0.5f * width * (1.0f - x_scale), radius + 0.5f * height * (1.0f - y_scale));
+  {
+    Graphics g(glow_mask_);
+    g.setColour(Colours::white);
+    g.strokePath(curve, PathStrokeType(1.5f, PathStrokeType::curved, PathStrokeType::rounded), transform);
+  }
+
+  const Image::BitmapData coverage(glow_mask_, Image::BitmapData::readOnly);
+  const Image::BitmapData pixels(glow_pixels_, Image::BitmapData::readWrite);
+  for (int y = 0; y < padded_height; ++y) {
+    const auto* mask_row = coverage.getLinePointer(y);
+    auto* blurred_row = glow_row_buffer_.data() + y * width;
+    for (int x = 0; x < width; ++x) {
+      float sum = 0.0f;
+      for (int tap = 0; tap < taps; ++tap)
+        sum += kernel[tap] * mask_row[x + tap];
+      blurred_row[x] = static_cast<uint16>(jlimit(0.0f, 65535.0f, std::round(sum * 257.0f)));
+    }
+  }
+
+  using Channels = std::array<float, 4>;
+  std::array<Channels, 4> corners;
+  for (int i = 0; i < 4; ++i) {
+    const auto color = glow_colors_[i];
+    const float alpha = color.getFloatAlpha();
+    corners[i] = { alpha, alpha * color.getFloatRed(), alpha * color.getFloatGreen(), alpha * color.getFloatBlue() };
+  }
+
+  for (int y = 0; y < height; ++y) {
+    const float v = (y + 0.5f) / height;
+    Channels left;
+    Channels right;
+    for (int c = 0; c < 4; ++c) {
+      left[c] = vital::utils::interpolate(corners[0][c], corners[2][c], v);
+      right[c] = vital::utils::interpolate(corners[1][c], corners[3][c], v);
+    }
+    auto* row = reinterpret_cast<PixelARGB*>(pixels.getLinePointer(y));
+    for (int x = 0; x < width; ++x) {
+      float sum = 0.0f;
+      for (int tap = 0; tap < taps; ++tap)
+        sum += kernel[tap] * glow_row_buffer_[(y + tap) * width + x];
+      const float mask = sum * (255.0f / 65535.0f);
+      const float u = (x + 0.5f) / width;
+      const auto channel = [&](int c) {
+        return static_cast<uint8>(0.5f + mask * vital::utils::interpolate(left[c], right[c], u));
+      };
+      row[x].setARGB(channel(0), channel(1), channel(2), channel(3));
+    }
+  }
+
+  glow_dirty_ = false;
+  glow_x_scale_ = x_scale;
+  glow_y_scale_ = y_scale;
 }

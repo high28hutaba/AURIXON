@@ -24,6 +24,10 @@ namespace vital {
 
   class StereoMemory;
 
+  // Holds every effect instance the rack can use. The chain itself is an ordered
+  // list of slots stored in the effect_slot_N controls; a slot holds one instance
+  // of one effect type, and each instance has its own parameter set, so any
+  // number of copies of the same effect can run side by side.
   class ReorderableEffectChain : public SynthModule {
     public:
       enum {
@@ -41,21 +45,28 @@ namespace vital {
 
       virtual void correctToTime(double seconds) override;
 
-      SynthModule* getEffect(constants::Effect effect) { return effects_[effect]; }
-      const StereoMemory* getEqualizerMemory() { return equalizer_memory_; }
+      SynthModule* getEffect(constants::Effect effect, int instance = 0) {
+        return effects_[instance * constants::kNumEffects + effect];
+      }
+      const StereoMemory* getEqualizerMemory(int instance = 0) {
+        return equalizer_memory_[instance];
+      }
+
+      static std::string effectName(int index);
+      static std::string effectOnControl(int index, int instance);
 
     protected:
-      SynthModule* createEffectModule(int index);
+      SynthModule* createEffectModule(int index, int instance);
 
-      const StereoMemory* equalizer_memory_;
+      const StereoMemory* equalizer_memory_[constants::kMaxEffectInstances];
       const Output* beats_per_second_;
       const Output* keytrack_;
-      SynthModule* effects_[constants::kNumEffects];
-      Value* effects_on_[constants::kNumEffects];
-      int effect_order_[constants::kNumEffects];
-      float last_order_;
+      SynthModule* effects_[constants::kMaxEffectSlots];
+      Value* effects_on_[constants::kMaxEffectSlots];
+      Value* chain_slots_[constants::kMaxEffectSlots];
+      Value* chain_mix_;
+      Value* chain_bypass_;
 
       JUCE_LEAK_DETECTOR(ReorderableEffectChain)
   };
 } // namespace vital
-

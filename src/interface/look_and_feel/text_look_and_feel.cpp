@@ -52,7 +52,10 @@ void TextLookAndFeel::drawRotarySlider(Graphics& g, int x, int y, int width, int
 
   g.setColour(text_color);
   g.setFont(Fonts::instance()->proportional_light().withPointHeight(font_size));
-  g.drawText(text, x, y + std::round(offset), width, height, Justification::centred, false);
+  // Long indexed names ("Center Drop 12") used to run past the slot and get
+  // clipped on the last glyph. Fit them instead of trashing the tail.
+  g.drawFittedText(text, x, y + std::round(offset), width, height,
+                   Justification::centred, 1, 0.7f);
 }
 
 void TextLookAndFeel::drawToggleButton(Graphics& g, ToggleButton& button, bool hover, bool is_down) {

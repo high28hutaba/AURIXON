@@ -38,6 +38,9 @@ class OpenGlShapeButtonComponent : public OpenGlComponent {
     }
 
     void setColors() {
+      // Icon Button Off already resolves to Text Button Text Off now, so the
+      // header's save / menu / chevron glyphs land on the same #3E4A59 grey
+      // Vital 1.6.4 uses, and light up on hover.
       off_normal_color_ = button_->findColour(Skin::kIconButtonOff, true);
       off_hover_color_ = button_->findColour(Skin::kIconButtonOffHover, true);
       off_down_color_ = button_->findColour(Skin::kIconButtonOffPressed, true);
@@ -139,16 +142,33 @@ class OpenGlButtonComponent : public OpenGlComponent {
       kPowerButton,
       kUiButton,
       kLightenButton,
+      kToggleBodyButton,
+      kWhiteKeyButton,
+      kBlackKeyButton,
       kNumButtonStyles
     };
 
     OpenGlButtonComponent(Button* button) : style_(kTextButton), button_(button),
                                             show_on_colors_(true), primary_ui_button_(false),
                                             down_(false), hover_(false), hover_amount_(0.0f),
-                                            background_(Shaders::kRoundedRectangleFragment), text_("text", "") {
+                                            play_glow_(0.0f),
+                                            background_(Shaders::kRoundedRectangleFragment),
+                                            glow_(Shaders::kPowerGlowFragment), text_("text", ""),
+                                            use_background_colour_id_(false),
+                                            background_colour_id_(Skin::kTextComponentBackground),
+                                            text_off_colour_id_(Skin::kRotaryArcUnselected),
+                                            use_text_off_colour_id_(false) {
       background_.setTargetComponent(button);
       background_.setColor(Colours::orange);
       background_.setQuad(0, -1.0f, -1.0f, 2.0f, 2.0f);
+
+      // The halo is additive so it adds light to the panel instead of greying it
+      // out, which is the whole difference between a lit indicator and a pastel
+      // disc. It stays inactive until a power button turns on.
+      glow_.setTargetComponent(button);
+      glow_.setAdditive(true);
+      glow_.setActive(false);
+      glow_.setQuad(0, -1.0f, -1.0f, 2.0f, 2.0f);
 
       addChildComponent(text_);
       text_.setActive(false);
@@ -162,6 +182,7 @@ class OpenGlButtonComponent : public OpenGlComponent {
         background_.setFragmentShader(Shaders::kCircleFragment);
 
       background_.init(open_gl);
+      glow_.init(open_gl);
       text_.init(open_gl);
 
       setColors();
@@ -173,6 +194,7 @@ class OpenGlButtonComponent : public OpenGlComponent {
     void renderPowerButton(OpenGlWrapper& open_gl, bool animate);
     void renderUiButton(OpenGlWrapper& open_gl, bool animate);
     void renderLightenButton(OpenGlWrapper& open_gl, bool animate);
+    void renderToggleBodyButton(OpenGlWrapper& open_gl, bool animate);
     void incrementHover();
 
     virtual void render(OpenGlWrapper& open_gl, bool animate) override {
@@ -184,6 +206,8 @@ class OpenGlButtonComponent : public OpenGlComponent {
         renderUiButton(open_gl, animate);
       else if (style_ == kLightenButton)
         renderLightenButton(open_gl, animate);
+      else if (style_ == kToggleBodyButton || style_ == kWhiteKeyButton || style_ == kBlackKeyButton)
+        renderToggleBodyButton(open_gl, animate);
     }
 
     void setText() {
@@ -197,15 +221,39 @@ class OpenGlButtonComponent : public OpenGlComponent {
     void setDown(bool down) { down_ = down; }
     void setHover(bool hover) { hover_ = hover; }
 
+    // Lights a key that is currently sounding. It tints the key's own face
+    // rather than drawing over it, so the caption and the rounded corner survive
+    // and a black key lights up the same way a white one does.
+    void setPlayGlow(float amount) { play_glow_ = amount; }
+
     virtual void destroy(OpenGlWrapper& open_gl) override {
       background_.destroy(open_gl);
+      glow_.destroy(open_gl);
       text_.destroy(open_gl);
     }
 
     void setJustification(Justification justification) { text_.setJustification(justification); }
+    void setTextOffsetPercent(float offset_percent) { text_.setTextOffsetPercent(offset_percent); }
     void setStyle(ButtonStyle style) { style_ = style; }
     void setShowOnColors(bool show) { show_on_colors_ = show; }
     void setPrimaryUiButton(bool primary) { primary_ui_button_ = primary; }
+
+    // Some buttons need an off colour that differs from the skin's text
+    // component background. Resolved by id so it follows skin changes.
+    void setBackgroundColourId(Skin::ColorId id) {
+      background_colour_id_ = id;
+      use_background_colour_id_ = true;
+      setColors();
+    }
+
+    // The chord row prints the twelve note names on what reads as a keyboard,
+    // so the caption has to stay legible while the row is off. Resolved by id
+    // for the same reason as the background above.
+    void setTextOffColourId(Skin::ColorId id) {
+      text_off_colour_id_ = id;
+      use_text_off_colour_id_ = true;
+      setColors();
+    }
 
     void paintBackground(Graphics& g) override { }
 
@@ -221,7 +269,9 @@ class OpenGlButtonComponent : public OpenGlComponent {
     bool down_;
     bool hover_;
     float hover_amount_;
+    float play_glow_;
     OpenGlQuad background_;
+    OpenGlQuad glow_;
     PlainTextComponent text_;
 
     Colour on_color_;
@@ -232,6 +282,18 @@ class OpenGlButtonComponent : public OpenGlComponent {
     Colour off_hover_color_;
     Colour background_color_;
     Colour body_color_;
+    // The power lamp's halo is the raw skin slot, not the boosted lamp colour:
+    // 1.6.4 with the default teal bleeds the unsaturated 52,98,115 around a
+    // C1FFFF disc, and with Acidic it bleeds lime around a yellow-white one.
+    Colour power_raw_color_;
+    Colour play_color_;
+    Colour play_text_color_;
+    Colour text_on_color_;
+    Colour text_off_color_;
+    Skin::ColorId background_colour_id_;
+    bool use_background_colour_id_;
+    Skin::ColorId text_off_colour_id_;
+    bool use_text_off_colour_id_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenGlButtonComponent)
 };
@@ -264,8 +326,16 @@ class OpenGlToggleButton : public ToggleButton {
       button_component_.setJustification(justification);
     }
 
+    void setTextOffsetPercent(float offset_percent) {
+      button_component_.setTextOffsetPercent(offset_percent);
+    }
+
     void setLightenButton() {
       button_component_.setStyle(OpenGlButtonComponent::kLightenButton);
+    }
+
+    void setTextOffColourId(Skin::ColorId id) {
+      button_component_.setTextOffColourId(id);
     }
 
     void setShowOnColors(bool show) {
@@ -275,6 +345,28 @@ class OpenGlToggleButton : public ToggleButton {
     void setUiButton(bool primary) {
       button_component_.setStyle(OpenGlButtonComponent::kUiButton);
       button_component_.setPrimaryUiButton(primary);
+    }
+
+    // Filled body that switches between the body colour and the accent colour,
+    // so the on/off state is readable at a glance instead of only through text.
+    void setToggleBodyButton() {
+      button_component_.setStyle(OpenGlButtonComponent::kToggleBodyButton);
+    }
+
+    // The arp and chord rows are keyboards, so their keys carry a face even when
+    // they are off: the white key takes the panel body, the black key the section
+    // background, and the lit state fills with the section accent. Without the
+    // face an off row was twelve floating captions on nothing.
+    void setWhiteKeyButton() {
+      button_component_.setStyle(OpenGlButtonComponent::kWhiteKeyButton);
+    }
+
+    void setBlackKeyButton() {
+      button_component_.setStyle(OpenGlButtonComponent::kBlackKeyButton);
+    }
+
+    void setPlayGlow(float amount) {
+      button_component_.setPlayGlow(amount);
     }
   
     virtual void enablementChanged() override {

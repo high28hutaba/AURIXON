@@ -54,13 +54,15 @@ void LineMapEditor::render(OpenGlWrapper& open_gl, bool animate) {
   Colour envelope_graph_fill = findColour(Skin::kWidgetSecondary1, true);
   Colour envelope_graph_fill_stereo = findColour(Skin::kWidgetSecondary2, true);
 
-  float fill_fade = findValue(Skin::kWidgetFillFade);
+  float fill_fade = findValue(Skin::kWidgetFillFadeEdge);
+  if (fill_fade <= 0.0f)
+    fill_fade = Skin::kFillCurveLift;
   if (!active_) {
     envelope_graph_fill = findColour(Skin::kWidgetSecondaryDisabled, true);
     envelope_graph_fill_stereo = envelope_graph_fill;
   }
-  Colour envelope_graph_fill_fade = envelope_graph_fill.withMultipliedAlpha(1.0f - fill_fade);
-  Colour envelope_graph_fill_stereo_fade = envelope_graph_fill_stereo.withMultipliedAlpha(1.0f - fill_fade);
+  Colour envelope_graph_fill_fade = envelope_graph_fill.withMultipliedAlpha(1.0f - fill_fade + Skin::kFillCurveLift);
+  Colour envelope_graph_fill_stereo_fade = envelope_graph_fill_stereo.withMultipliedAlpha(1.0f - fill_fade + Skin::kFillCurveLift);
 
   Colour position_color = findColour(Skin::kWidgetPrimary1, true);
   Colour position_color_stereo = findColour(Skin::kWidgetPrimary2, true);

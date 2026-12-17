@@ -100,12 +100,21 @@ class Skin {
       kWidgetLineBoost,
       kWidgetFillCenter,
       kWidgetFillFade,
+      // How far an envelope or LFO fill thins out at the baseline. Separate from
+      // kWidgetFillFade because the graph fills add kFillCurveLift back before
+      // use and every other component does not.
+      kWidgetFillFadeEdge,
       kWidgetFillBoost,
+      // 1.6.4 sizes the header tab text from its own slot instead of a fraction
+      // of the header height, and the palettes set it (Acidic 20, Dark Minimal
+      // 14). Without it every theme's tabs came out at one size.
+      kHeaderFontSize,
       kWavetableHorizontalAngle,
       kWavetableVerticalAngle,
       kWavetableDrawWidth,
       kWavetableWaveHeight,
       kWavetableYOffset,
+      kThemeBloomSize,
       kNumSkinValueIds,
       kFrequencyDisplay = kNumSkinValueIds,
       kNumAllValueIds,
@@ -190,11 +199,58 @@ class Skin {
       kTextEditorCaret,
       kTextEditorSelection,
 
+      // 1.6.4 keeps the header's own colours apart from the widget ones: the tab
+      // strip has three slots (selected text, unselected text, the bar that runs
+      // along the top), the preset button its own background, the volume its own
+      // thumb and the logo its ring and letter colours. 1.0.6 reused Widget
+      // Primary 1 and Text Component Text for all of them, so an imported theme
+      // painted the selected tab olive instead of the palette's lime.
+      kTabSelectorPrimary,
+      kTabSelectorSecondary,
+      kTabSelectorUnselected,
+      kHeaderPresetBackground,
+      kVolumeThumb,
+      kLogoColor1,
+      kLogoColor2,
+      // 1.6.4 keeps a plain "Bar Color" for the header volume strip; the bar is
+      // the theme's accent, not the linear slider's fill colour.
+      kBar,
+      kCurveFillTopLeft,
+      kCurveFillTopRight,
+      kCurveFillBottomLeft,
+      kCurveFillBottomRight,
+      kCurveStrokeTopLeft,
+      kCurveStrokeTopRight,
+      kCurveStrokeBottomLeft,
+      kCurveStrokeBottomRight,
+      kCurveGlowTopLeft,
+      kCurveGlowTopRight,
+      kCurveGlowBottomLeft,
+      kCurveGlowBottomRight,
+      kThemeLighting,
+      kPowerGlow,
+      kRotaryGlow,
+      kTabGlow,
+
       kFinalColor
     };
 
     static constexpr int kNumColors = kFinalColor - kInitialColor;
+
+    // Vital 1.6.4 fills under a curve with the palette colour at the bottom and a
+    // slightly hotter version of it right under the line (#24253D -> #29284B in
+    // Neo Minimal). 1.0.6 only ever darkens the far end through "Widget Fill
+    // Fade", so the near end is lifted by this much instead and the far end keeps
+    // the palette alpha.
+    static constexpr float kFillCurveLift = 0.45f;
+
     static bool shouldScaleValue(ValueId value_id);
+
+    // The accent each effect carries. Vital gives every effect its own colour and
+    // the rack uses the same table so a row's dot, its selection frame and the
+    // knobs inside its panel all agree. Defined once here instead of being
+    // re-derived in the interface.
+    static Colour effectAccentColor(int effect_type);
 
     Skin();
 
@@ -229,12 +285,16 @@ class Skin {
     bool loadFromFile(File source);
     void loadDefaultSkin();
     void clearSkin();
+    void applyEffectPalette();
 
   protected:
     Colour colors_[kNumColors];
     float values_[kNumSkinValueIds];
     std::map<ColorId, Colour> color_overrides_[kNumSectionOverrides];
     std::map<ValueId, float> value_overrides_[kNumSectionOverrides];
+    // A .vitaltheme carries its own per-effect accents, so the rack palette must
+    // not stomp them. True while the current skin came from a Vital theme file.
+    bool vital_theme_ = false;
 };
 
 class SkinDesigner : public DocumentWindow {

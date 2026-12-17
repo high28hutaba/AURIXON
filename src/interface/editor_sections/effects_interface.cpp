@@ -21,15 +21,66 @@
 #include "delay_section.h"
 #include "distortion_section.h"
 #include "equalizer_section.h"
+#include "fonts.h"
 #include "full_interface.h"
 #include "filter_section.h"
 #include "flanger_section.h"
 #include "phaser_section.h"
 #include "reverb_section.h"
+#include "synth_gui_interface.h"
+#include "synth_strings.h"
+
+namespace {
+  // The panels look their modulation readouts up under unnumbered names, so a
+  // copy is handed a map where its own numbered entries have been folded down.
+  // That keeps every effect section unaware that copies exist.
+  void foldInstanceModulations(const vital::output_map& source, int instance,
+                               vital::output_map& destination) {
+    destination = source;
+    if (instance <= 0)
+      return;
+
+    std::string token = "_" + std::to_string(instance + 1) + "_";
+    for (auto& entry : source) {
+      size_t position = entry.first.find(token);
+      if (position == std::string::npos)
+        continue;
+
+      std::string base = entry.first.substr(0, position) + "_" +
+                         entry.first.substr(position + token.size());
+      destination[base] = entry.second;
+    }
+  }
+
+  String panelName(int type, int instance) {
+    String name;
+    switch (type) {
+      case vital::constants::kChorus: name = "CHORUS"; break;
+      case vital::constants::kCompressor: name = "COMPRESSOR"; break;
+      case vital::constants::kDelay: name = "DELAY"; break;
+      case vital::constants::kDistortion: name = "DISTORTION"; break;
+      case vital::constants::kEq: name = "EQ"; break;
+      case vital::constants::kFilterFx: name = "FILTER"; break;
+      case vital::constants::kFlanger: name = "FLANGER"; break;
+      case vital::constants::kPhaser: name = "PHASER"; break;
+      case vital::constants::kReverb: name = "REVERB"; break;
+      default: name = "EFFECT"; break;
+    }
+
+    if (instance > 0)
+      name += " " + String(instance + 1);
+    return name;
+  }
+}
 
 class EffectsContainer : public SynthSection {
   public:
-    EffectsContainer(String name) : SynthSection(name) { }
+    EffectsContainer(String name) : SynthSection(name) {
+      // Sub sections do not inherit the parent's skin override, so the scroll
+      // area states it explicitly. Without this the panels float on the default
+      // skin's black instead of the rack's background.
+      setSkinOverride(Skin::kAllEffects);
+    }
     void paintBackground(Graphics& g) override {
       g.fillAll(findColour(Skin::kBackground, true));
       paintChildrenShadows(g);
@@ -38,6 +89,13 @@ class EffectsContainer : public SynthSection {
 };
 
 EffectsInterface::EffectsInterface(const vital::output_map& mono_modulations) : SynthSection("effects") {
+  // One map per instance, built before any panel asks for a readout.
+  instance_modulations_.reserve(vital::constants::kMaxEffectInstances);
+  for (int instance = 0; instance < vital::constants::kMaxEffectInstances; ++instance) {
+    instance_modulations_.push_back(std::make_unique<vital::output_map>());
+    foldInstanceModulations(mono_modulations, instance, *instance_modulations_.back());
+  }
+
   container_ = std::make_unique<EffectsContainer>("container");
 
   addAndMakeVisible(viewport_);
@@ -45,48 +103,31 @@ EffectsInterface::EffectsInterface(const vital::output_map& mono_modulations) : 
   viewport_.addListener(this);
   viewport_.setScrollBarsShown(false, false, true, false);
 
-  chorus_section_ = std::make_unique<ChorusSection>("CHORUS", mono_modulations);
-  container_->addSubSection(chorus_section_.get());
-
-  compressor_section_ = std::make_unique<CompressorSection>("COMPRESSOR");
-  container_->addSubSection(compressor_section_.get());
-
-  delay_section_ = std::make_unique<DelaySection>("DELAY", mono_modulations);
-  container_->addSubSection(delay_section_.get());
-
-  distortion_section_ = std::make_unique<DistortionSection>("DISTORTION", mono_modulations);
-  container_->addSubSection(distortion_section_.get());
-
-  equalizer_section_ = std::make_unique<EqualizerSection>("EQ", mono_modulations);
-  container_->addSubSection(equalizer_section_.get());
-
-  flanger_section_ = std::make_unique<FlangerSection>("FLANGER", mono_modulations);
-  container_->addSubSection(flanger_section_.get());
-
-  phaser_section_ = std::make_unique<PhaserSection>("PHASER", mono_modulations);
-  container_->addSubSection(phaser_section_.get());
-
-  reverb_section_ = std::make_unique<ReverbSection>("REVERB", mono_modulations);
-  container_->addSubSection(reverb_section_.get());
-
-  filter_section_ = std::make_unique<FilterSection>("fx", mono_modulations);
-  container_->addSubSection(filter_section_.get());
+  // Every slot gets a panel up front. The parameter table is static so the host
+  // can automate any copy, and building them once keeps the audio thread out of
+  // component allocation entirely.
+  panels_.reserve(vital::constants::kMaxEffectSlots);
+  panel_on_.assign(vital::constants::kMaxEffectSlots, false);
+  for (int instance = 0; instance < vital::constants::kMaxEffectInstances; ++instance) {
+    for (int type = 0; type < vital::constants::kNumEffects; ++type) {
+      int slot = instance * vital::constants::kNumEffects + type;
+      panels_.push_back(std::unique_ptr<SynthSection>(createPanel(type, instance)));
+      SynthSection* panel = panels_.back().get();
+      panel->setVisible(false);
+      container_->addSubSection(panel, false);
+      // addSubSection only records the section and links its parent pointer; the
+      // component still has to enter the JUCE hierarchy, otherwise its sliders
+      // cannot resolve FullInterface and the OpenGL viewport setup dereferences
+      // a null top level the first time the panel is drawn.
+      container_->addChildComponent(panel);
+    }
+  }
 
   effect_order_ = std::make_unique<DragDropEffectOrder>("effect_chain_order");
   addSubSection(effect_order_.get());
   effect_order_->addListener(this);
 
   addSubSection(container_.get(), false);
-
-  effects_list_[0] = chorus_section_.get();
-  effects_list_[1] = compressor_section_.get();
-  effects_list_[2] = delay_section_.get();
-  effects_list_[3] = distortion_section_.get();
-  effects_list_[4] = equalizer_section_.get();
-  effects_list_[5] = filter_section_.get();
-  effects_list_[6] = flanger_section_.get();
-  effects_list_[7] = phaser_section_.get();
-  effects_list_[8] = reverb_section_.get();
 
   scroll_bar_ = std::make_unique<OpenGlScrollBar>();
   scroll_bar_->setShrinkLeft(true);
@@ -96,18 +137,170 @@ EffectsInterface::EffectsInterface(const vital::output_map& mono_modulations) : 
 
   setOpaque(false);
   setSkinOverride(Skin::kAllEffects);
+
+  // Panels and the rack swallow their own mouse events, so listening to
+  // children is the only way this interface can see a click outside the add
+  // menu and close it.
+  addMouseListener(this, true);
+
+  // The rack pushes changes as they happen; the timer only exists to catch the
+  // panel's own power button, which writes the parameter directly.
+  startTimerHz(8);
 }
 
 EffectsInterface::~EffectsInterface() {
-  chorus_section_ = nullptr;
-  compressor_section_ = nullptr;
-  delay_section_ = nullptr;
-  distortion_section_ = nullptr;
-  equalizer_section_ = nullptr;
-  flanger_section_ = nullptr;
-  phaser_section_ = nullptr;
-  reverb_section_ = nullptr;
+  stopTimer();
+  panels_.clear();
+  instance_modulations_.clear();
   effect_order_ = nullptr;
+}
+
+SynthSection* EffectsInterface::createPanel(int type, int instance) {
+  const vital::output_map& modulations = *instance_modulations_[instance];
+  String name = panelName(type, instance);
+
+  switch (type) {
+    case vital::constants::kChorus:
+      return new ChorusSection(name, modulations, instance);
+    case vital::constants::kCompressor:
+      return new CompressorSection(name, instance);
+    case vital::constants::kDelay:
+      return new DelaySection(name, modulations, instance);
+    case vital::constants::kDistortion:
+      return new DistortionSection(name, modulations, instance);
+    case vital::constants::kEq:
+      return new EqualizerSection(name, modulations, instance);
+    case vital::constants::kFlanger:
+      return new FlangerSection(name, modulations, instance);
+    case vital::constants::kPhaser:
+      return new PhaserSection(name, modulations, instance);
+    case vital::constants::kReverb:
+      return new ReverbSection(name, modulations, instance);
+    case vital::constants::kFilterFx: {
+      // The filter names its controls after the suffix it is handed.
+      String suffix = instance == 0 ? "fx" : "fx_" + String(instance + 1);
+      return new FilterSection(suffix, modulations);
+    }
+    default:
+      return new SynthSection(name);
+  }
+}
+
+SynthSection* EffectsInterface::panelForSlot(int slot_id) const {
+  if (slot_id <= 0 || slot_id > vital::constants::kMaxEffectSlots)
+    return nullptr;
+  return panels_[slot_id - 1].get();
+}
+
+int EffectsInterface::slotEnabled(int slot_id) const {
+  if (slot_id <= 0 || slot_id > vital::constants::kMaxEffectSlots)
+    return false;
+
+  SynthGuiInterface* parent = const_cast<EffectsInterface*>(this)
+                                  ->findParentComponentOfClass<SynthGuiInterface>();
+  if (parent == nullptr)
+    return false;
+
+  int type = vital::constants::effectSlotType(slot_id);
+  int instance = vital::constants::effectSlotInstance(slot_id);
+  std::string name = vital::controlInstanceName(
+      strings::kEffectOrder[type] + "_on", instance);
+  vital::control_map& controls = parent->getSynth()->getControls();
+  auto control = controls.find(name);
+  if (control == controls.end())
+    return false;
+  return control->second->value() > 0.5f;
+}
+
+void EffectsInterface::timerCallback() {
+  // The rack is baked into this interface's background image, and that image is
+  // produced during paint. When the window grows after the first paint the rack
+  // gets taller while the image keeps the old footer, so the "+ ADD EFFECT" pill
+  // was drawn tens of pixels above the rect its own mouse handler tests and the
+  // footer went dead. Watch the height and ask for a rebake once it settles.
+  if (effect_order_ && effect_order_->getHeight() != baked_rack_height_) {
+    baked_rack_height_ = effect_order_->getHeight();
+    repaintBackground();
+  }
+
+  syncPanelActivation();
+}
+
+void EffectsInterface::mouseDown(const MouseEvent& e) {
+  if (effect_order_ == nullptr)
+    return;
+
+  if (!effect_order_->isAddMenuOpen()) {
+    // The empty state draws a "+ ADD EFFECT" button straight into the baked
+    // background, so there is no component to click. Catch the press by rect and
+    // route it to the same menu the rack footer opens.
+    Component* source = e.eventComponent ? e.eventComponent : this;
+    if (effect_order_->chainEmpty()) {
+      Point<int> local = getLocalPoint(source, e.getPosition());
+      if (emptyStateButtonBounds().contains(local))
+        effect_order_->showAddMenu();
+      return;
+    }
+
+    // The rack footer button sits below the row viewport, and on a short window
+    // the press lands on the interface instead of the rack, which left the add
+    // menu unreachable once a chain existed. Test the pill by rect as well.
+    Point<int> in_rack = effect_order_->getLocalPoint(source, e.getPosition());
+    if (effect_order_->addButtonBounds().contains(in_rack))
+      effect_order_->showAddMenu();
+    return;
+  }
+
+  // The browser is parented to this interface, so a click outside it arrives
+  // here with eventComponent pointing at whatever was under the pointer. The
+  // panels swallow their own clicks, which is why this listener is registered
+  // for children as well.
+  Component* source = e.eventComponent;
+  if (source) {
+    // The rack handles its own presses: its footer opens the menu and its body
+    // closes it. Reacting here as well would shut the menu on the very click
+    // that opened it.
+    for (Component* parent = source; parent; parent = parent->getParentComponent()) {
+      if (parent == effect_order_.get())
+        return;
+    }
+
+    Point<int> local = getLocalPoint(source, e.getPosition());
+    if (effect_order_->addMenuBounds().contains(local))
+      return;
+  }
+
+  effect_order_->closeAddMenu();
+}
+
+void EffectsInterface::syncPanelActivation() {
+  bool changed = false;
+  for (int index = 0; index < effect_order_->slotCount(); ++index) {
+    int slot_id = effect_order_->slotAt(index);
+    int slot = slot_id - 1;
+    if (slot < 0 || slot >= vital::constants::kMaxEffectSlots)
+      continue;
+
+    bool on = slotEnabled(slot_id);
+    SynthSection* panel = panels_[slot].get();
+    // The cached flag goes stale when a slot is re-pointed at a different
+    // effect while the panel behind it is rebuilt, and the rebuilt panel can
+    // also be activated by its own activator before the timer runs. Compare
+    // against the panel itself so a dimmed panel always gets corrected.
+    if (on == panel_on_[slot] && on == panel->isActive())
+      continue;
+
+    panel_on_[slot] = on;
+    if (panel->activator())
+      panel->activator()->setToggleState(on, dontSendNotification);
+    panel->setActive(on);
+    changed = true;
+  }
+
+  if (changed) {
+    setEffectPositions();
+    effect_order_->repaint();
+  }
 }
 
 void EffectsInterface::paintBackground(Graphics& g) {
@@ -116,15 +309,93 @@ void EffectsInterface::paintBackground(Graphics& g) {
   g.fillRect(getLocalBounds().withRight(getWidth() - findValue(Skin::kLargePadding) / 2));
   paintChildBackground(g, effect_order_.get());
 
+  if (effect_order_ && effect_order_->chainEmpty())
+    paintEmptyState(g);
+
   redoBackgroundImage();
+  redoAddMenuImage();
+}
+
+void EffectsInterface::redoAddMenuImage() {
+  Rectangle<int> area = effect_order_ ? effect_order_->addMenuBounds() : Rectangle<int>();
+  if (area.isEmpty()) {
+    add_menu_image_.setOwnImage(Image());
+    repaint();
+    return;
+  }
+
+  int mult = getPixelMultiple();
+  Image menu_image = Image(Image::ARGB, area.getWidth() * mult, area.getHeight() * mult, true);
+
+  Graphics menu_graphics(menu_image);
+  menu_graphics.addTransform(AffineTransform::scale(mult));
+  // The menu paints in its own local coordinates and the image is exactly the
+  // menu's bounds, so the two origins already line up.
+  effect_order_->paintAddMenu(menu_graphics);
+  add_menu_image_.setOwnImage(menu_image);
+  // The image lives outside the JUCE paint tree, so nothing would ask for a new
+  // frame on its own; the menu would stay invisible until something else moved.
+  repaint();
+}
+
+void EffectsInterface::paintEmptyState(Graphics& g) {
+  Rectangle<int> area = viewport_.getBounds();
+  if (area.getWidth() <= 0 || area.getHeight() <= 0)
+    return;
+
+  Rectangle<int> block = area.reduced(findValue(Skin::kLargePadding) * 2);
+  int center_y = block.getCentreY();
+
+  g.setColour(findColour(Skin::kBodyText, true).withAlpha(0.55f));
+  g.setFont(Fonts::instance()->proportional_light().withPointHeight(size_ratio_ * 20.0f));
+  g.drawText("No Effects Added", block.getX(), center_y - 34, block.getWidth(), 30,
+             Justification::centred);
+
+  g.setColour(findColour(Skin::kBodyText, true).withAlpha(0.35f));
+  g.setFont(Fonts::instance()->proportional_light().withPointHeight(size_ratio_ * 12.0f));
+  g.drawText("Use + ADD EFFECT on the left to build a chain.",
+             block.getX(), center_y, block.getWidth(), 22, Justification::centred);
+
+  Rectangle<int> button = emptyStateButtonBounds();
+  // The palette slots behind kWidgetSecondary1/kWidgetAccent1 are unused in this
+  // theme and resolve to the placeholder red, which put a bright red plate in the
+  // middle of the rack. Body/border/text are the same three the rest of the rack
+  // is built from, so the empty state reads as part of the instrument.
+  g.setColour(findColour(Skin::kBody, true));
+  g.fillRoundedRectangle(button.toFloat(), 5.0f);
+  g.setColour(findColour(Skin::kBorder, true));
+  g.drawRoundedRectangle(button.toFloat().reduced(0.5f), 5.0f, 1.2f);
+  g.setColour(findColour(Skin::kBodyText, true).withAlpha(0.95f));
+  g.setFont(Fonts::instance()->proportional_regular().withPointHeight(size_ratio_ * 11.0f));
+  g.drawText("+  ADD EFFECT", button, Justification::centred);
+}
+
+Rectangle<int> EffectsInterface::emptyStateButtonBounds() const {
+  Rectangle<int> area = viewport_.getBounds();
+  if (area.getWidth() <= 0 || area.getHeight() <= 0)
+    return Rectangle<int>();
+
+  Rectangle<int> block = area.reduced(findValue(Skin::kLargePadding) * 2);
+  int center_y = block.getCentreY();
+
+  Rectangle<int> button(0, center_y + 30, 168, 34);
+  button.setX(block.getCentreX() - button.getWidth() / 2);
+  return button;
 }
 
 void EffectsInterface::redoBackgroundImage() {
   Colour background = findColour(Skin::kBackground, true);
 
-  int height = std::max(container_->getHeight(), getHeight());
+  int container_width = container_->getWidth();
+  int container_height = container_->getHeight();
+  if (container_width <= 0 || container_height <= 0) {
+    background_.setOwnImage(Image());
+    return;
+  }
+
+  int height = std::max(container_height, getHeight());
   int mult = getPixelMultiple();
-  Image background_image = Image(Image::ARGB, container_->getWidth() * mult, height * mult, true);
+  Image background_image = Image(Image::ARGB, container_width * mult, height * mult, true);
 
   Graphics background_graphics(background_image);
   background_graphics.addTransform(AffineTransform::scale(mult));
@@ -138,36 +409,121 @@ void EffectsInterface::resized() {
 
   ScopedLock lock(open_gl_critical_section_);
 
-  int order_width = getWidth() * kEffectOrderWidthPercent;
-  effect_order_->setBounds(0, 0, order_width, getHeight());
-  effect_order_->setSizeRatio(size_ratio_);
   int large_padding = findValue(Skin::kLargePadding);
   int shadow_width = getComponentShadowWidth();
-  int viewport_x = order_width + large_padding - shadow_width;
-  int viewport_width = getWidth() - viewport_x - large_padding + 2 * shadow_width;
-  viewport_.setBounds(viewport_x, 0, viewport_width, getHeight());
+
+  if (expanded_panel_) {
+    // The rack and the scroll bar step aside so the graph gets the whole tab.
+    effect_order_->setVisible(false);
+    scroll_bar_->setVisible(false);
+    scroll_bar_->getGlComponent()->setVisible(false);
+    viewport_.setBounds(0, 0, getWidth(), getHeight());
+  }
+  else {
+    effect_order_->setVisible(true);
+    scroll_bar_->setVisible(true);
+    scroll_bar_->getGlComponent()->setVisible(true);
+
+    int order_width = getWidth() * kEffectOrderWidthPercent;
+    effect_order_->setSizeRatio(size_ratio_);
+    effect_order_->setBounds(0, 0, order_width, getHeight());
+    int viewport_x = order_width + large_padding - shadow_width;
+    int viewport_width = getWidth() - viewport_x - large_padding + 2 * shadow_width;
+    viewport_.setBounds(viewport_x, 0, viewport_width, getHeight());
+
+    scroll_bar_->setBounds(getWidth() - large_padding + 1, 0, large_padding - 2, getHeight());
+    scroll_bar_->setColor(findColour(Skin::kBodyText, true).withAlpha(0.45f));
+    scroll_bar_->getGlComponent()->setBounds(scroll_bar_->getBounds());
+  }
+
   setEffectPositions();
 
-  scroll_bar_->setBounds(getWidth() - large_padding + 1, 0, large_padding - 2, getHeight());
-  scroll_bar_->setColor(findColour(Skin::kLightenScreen, true));
+  // The viewport is placed from its left padding minus the shadow width, which
+  // can reach back over the rack column. It paints nothing there but it would
+  // still swallow the rack's clicks, so the rack stays in front.
+  effect_order_->toFront(false);
+  effect_order_->raiseAddMenu();
 
   SynthSection::resized();
+
+  // The rack is not painted by JUCE: it is baked into this interface's
+  // background image by paintBackground. That bake captured the rack's footer at
+  // whatever height it had the last time the image was made, so after a layout
+  // change the "+ ADD EFFECT" pill stayed drawn tens of pixels above the rect the
+  // mouse actually tests, and the footer could not be clicked. Rebake here so the
+  // pill and its hit area always come from the same layout pass.
+  repaintBackground();
 }
 
-void EffectsInterface::orderChanged(DragDropEffectOrder* order) {
+void EffectsInterface::rackChanged() {
   ScopedLock lock(open_gl_critical_section_);
 
+  syncPanelActivation();
   setEffectPositions();
   repaintBackground();
 }
 
-void EffectsInterface::effectEnabledChanged(int order_index, bool enabled) {
+void EffectsInterface::addMenuChanged() {
+  ScopedLock lock(open_gl_critical_section_);
+  redoAddMenuImage();
+}
+
+void EffectsInterface::rackControlsReset() {
   ScopedLock lock(open_gl_critical_section_);
 
-  if (enabled)
-    effects_list_[order_index]->activator()->setToggleState(true, sendNotification);
+  SynthGuiInterface* parent = findParentComponentOfClass<SynthGuiInterface>();
+  if (parent) {
+    vital::control_map& controls = parent->getSynth()->getControls();
+    SynthSection::setAllValues(controls);
+  }
 
+  syncPanelActivation();
   setEffectPositions();
+  repaintBackground();
+}
+
+bool EffectsInterface::expandedPanelInChain() const {
+  if (expanded_panel_ == nullptr)
+    return false;
+
+  for (int index = 0; index < effect_order_->slotCount(); ++index) {
+    int slot_id = effect_order_->slotAt(index);
+    if (panelForSlot(slot_id) != expanded_panel_)
+      continue;
+    if (slotEnabled(slot_id) && !effect_order_->slotFolded(slot_id))
+      return true;
+  }
+  return false;
+}
+
+void EffectsInterface::collapseExpandedPanel() {
+  if (expanded_panel_ == nullptr)
+    return;
+
+  expanded_panel_->setGraphExpanded(false);
+  expanded_panel_ = nullptr;
+}
+
+void EffectsInterface::toggleExpandedPanel(SynthSection* panel) {
+  if (panel == nullptr)
+    return;
+
+  ScopedLock lock(open_gl_critical_section_);
+
+  if (expanded_panel_ == panel) {
+    collapseExpandedPanel();
+    resized();
+    viewport_.setViewPosition(expanded_return_position_);
+    repaintBackground();
+    return;
+  }
+
+  expanded_return_position_ = viewport_.getViewPosition();
+  collapseExpandedPanel();
+  expanded_panel_ = panel;
+  expanded_panel_->setGraphExpanded(true);
+
+  resized();
   repaintBackground();
 }
 
@@ -178,64 +534,126 @@ void EffectsInterface::setEffectPositions() {
   int padding = getPadding();
   int large_padding = findValue(Skin::kLargePadding);
   int shadow_width = getComponentShadowWidth();
-  int start_x = effect_order_->getRight() + large_padding;
-  int effect_width = getWidth() - start_x - large_padding;
-  int knob_section_height = getKnobSectionHeight();
-  int widget_margin = findValue(Skin::kWidgetMargin);
-  int effect_height = 2 * knob_section_height - widget_margin;
-  int y = 0;
-
   Point<int> position = viewport_.getViewPosition();
 
-  for (int i = 0; i < vital::constants::kNumEffects; ++i) {
-    bool enabled = effect_order_->effectEnabled(i);
-    effects_list_[effect_order_->getEffectIndex(i)]->setVisible(enabled);
-    if (enabled) {
-      effects_list_[effect_order_->getEffectIndex(i)]->setBounds(shadow_width, y, effect_width, effect_height);
+  // Panels that just left the chain keep their bounds otherwise and land on top
+  // of whichever effect moved up into their place.
+  for (auto& panel : panels_)
+    panel->setVisible(false);
+
+  // A panel removed from the chain while it was blown up has nowhere to live.
+  if (expanded_panel_ && !expandedPanelInChain())
+    collapseExpandedPanel();
+
+  int y = 0;
+  if (expanded_panel_) {
+    expanded_panel_->setVisible(true);
+    expanded_panel_->setBounds(0, 0, viewport_.getWidth(), viewport_.getHeight());
+    y = viewport_.getHeight();
+  }
+  else {
+    int start_x = effect_order_->getRight() + large_padding;
+    int effect_width = getWidth() - start_x - large_padding;
+    int knob_section_height = getKnobSectionHeight();
+    int widget_margin = findValue(Skin::kWidgetMargin);
+    int effect_height = 2 * knob_section_height - widget_margin;
+
+    for (int index = 0; index < effect_order_->slotCount(); ++index) {
+      int slot_id = effect_order_->slotAt(index);
+      SynthSection* panel = panelForSlot(slot_id);
+      if (panel == nullptr)
+        continue;
+
+      bool folded = effect_order_->slotFolded(slot_id);
+      bool enabled = slotEnabled(slot_id);
+      if (folded || !enabled)
+        continue;
+
+      panel->setVisible(true);
+      panel->setBounds(shadow_width, y, effect_width, effect_height);
       y += effect_height + padding;
     }
   }
 
-  container_->setBounds(0, 0, viewport_.getWidth(), y - padding);
-  viewport_.setViewPosition(position);
+  if (expanded_panel_) {
+    container_->setBounds(0, 0, viewport_.getWidth(), std::max(0, y));
+    viewport_.setViewPosition(Point<int>(0, 0));
+  }
+  else {
+    container_->setBounds(0, 0, viewport_.getWidth(), std::max(0, y - padding));
+    viewport_.setViewPosition(position);
+  }
 
   for (Listener* listener : listeners_)
     listener->effectsMoved();
 
-  container_->setScrollWheelEnabled(container_->getHeight() <= viewport_.getHeight());
+  container_->setScrollWheelEnabled(false);
   setScrollBarRange();
   repaintBackground();
 }
 
 void EffectsInterface::initOpenGlComponents(OpenGlWrapper& open_gl) {
   background_.init(open_gl);
+  add_menu_image_.init(open_gl);
   SynthSection::initOpenGlComponents(open_gl);
 }
 
 void EffectsInterface::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) {
   ScopedLock lock(open_gl_critical_section_);
 
-  OpenGlComponent::setViewPort(&viewport_, open_gl);
+  // An empty chain gives the container no height, so there is no background
+  // texture to draw. That must not short-circuit the rest of the pass: the add
+  // menu is exactly the thing that gets used while the chain is empty.
+  bool has_background = background_.getImageWidth() > 0 && background_.getImageHeight() > 0;
+  if (has_background) {
+    OpenGlComponent::setViewPort(&viewport_, open_gl);
 
-  float image_width = vital::utils::nextPowerOfTwo(background_.getImageWidth());
-  float image_height = vital::utils::nextPowerOfTwo(background_.getImageHeight());
-  int mult = getPixelMultiple();
-  float width_ratio = image_width / (container_->getWidth() * mult);
-  float height_ratio = image_height / (viewport_.getHeight() * mult);
-  float y_offset = (2.0f * viewport_.getViewPositionY()) / getHeight();
+    float image_width = vital::utils::nextPowerOfTwo(background_.getImageWidth());
+    float image_height = vital::utils::nextPowerOfTwo(background_.getImageHeight());
+    int mult = getPixelMultiple();
+    float width_ratio = image_width / (container_->getWidth() * mult);
+    float height_ratio = image_height / (viewport_.getHeight() * mult);
+    float y_offset = (2.0f * viewport_.getViewPositionY()) / getHeight();
 
-  background_.setTopLeft(-1.0f, 1.0f + y_offset);
-  background_.setTopRight(-1.0 + 2.0f * width_ratio, 1.0f + y_offset);
-  background_.setBottomLeft(-1.0f, 1.0f - 2.0f * height_ratio + y_offset);
-  background_.setBottomRight(-1.0 + 2.0f * width_ratio, 1.0f - 2.0f * height_ratio + y_offset);
+    background_.setTopLeft(-1.0f, 1.0f + y_offset);
+    background_.setTopRight(-1.0 + 2.0f * width_ratio, 1.0f + y_offset);
+    background_.setBottomLeft(-1.0f, 1.0f - 2.0f * height_ratio + y_offset);
+    background_.setBottomRight(-1.0 + 2.0f * width_ratio, 1.0f - 2.0f * height_ratio + y_offset);
 
-  background_.setColor(Colours::white);
-  background_.drawImage(open_gl);
+    background_.setColor(Colours::white);
+    background_.drawImage(open_gl);
+  }
+
   SynthSection::renderOpenGlComponents(open_gl, animate);
+
+  Rectangle<int> menu_area = effect_order_ ? effect_order_->addMenuBounds() : Rectangle<int>();
+  if (menu_area.isEmpty() || add_menu_image_.getImageWidth() <= 0)
+    return;
+
+  if (!OpenGlComponent::setViewPort(this, menu_area, open_gl))
+    return;
+
+  // The texture is uploaded padded to the next power of two (512x512 for the
+  // 372x452 menu), so texture coordinates 0..1 span the padding as well and the
+  // menu would draw at 372/512 of its real width. Oversize the quad by the pad
+  // ratio instead and let the viewport clip the padding -- same trick the
+  // background layer above uses.
+  float width_ratio = vital::utils::nextPowerOfTwo(add_menu_image_.getImageWidth()) /
+                      (1.0f * add_menu_image_.getImageWidth());
+  float height_ratio = vital::utils::nextPowerOfTwo(add_menu_image_.getImageHeight()) /
+                       (1.0f * add_menu_image_.getImageHeight());
+
+  add_menu_image_.setTopLeft(-1.0f, 1.0f);
+  add_menu_image_.setBottomLeft(-1.0f, 1.0f - 2.0f * height_ratio);
+  add_menu_image_.setBottomRight(-1.0f + 2.0f * width_ratio, 1.0f - 2.0f * height_ratio);
+  add_menu_image_.setTopRight(-1.0f + 2.0f * width_ratio, 1.0f);
+  add_menu_image_.setColor(Colours::white);
+  add_menu_image_.drawImage(open_gl);
 }
 
 void EffectsInterface::destroyOpenGlComponents(OpenGlWrapper& open_gl) {
   background_.destroy(open_gl);
+  add_menu_image_.destroy(open_gl);
   SynthSection::destroyOpenGlComponents(open_gl);
 }
 
@@ -245,5 +663,6 @@ void EffectsInterface::scrollBarMoved(ScrollBar* scroll_bar, double range_start)
 
 void EffectsInterface::setScrollBarRange() {
   scroll_bar_->setRangeLimits(0.0, container_->getHeight());
-  scroll_bar_->setCurrentRange(scroll_bar_->getCurrentRangeStart(), viewport_.getHeight(), dontSendNotification);
+  scroll_bar_->setCurrentRange(scroll_bar_->getCurrentRangeStart(), viewport_.getHeight(),
+                               dontSendNotification);
 }

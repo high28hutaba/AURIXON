@@ -73,6 +73,18 @@ void SynthGuiInterface::updateFullGui() {
 
   gui_->setAllValues(synth_->getControls());
   gui_->reset();
+
+  // ARP and CHORD are exclusive in the UI, but a preset saved before that rule
+  // (or hand-edited json) can carry both switched on. Clearing the chord here
+  // keeps the loaded state matching what the panels allow.
+  auto arp = synth_->getControls().find("arp_1_on");
+  auto chord = synth_->getControls().find("chord_1_on");
+  if (arp != synth_->getControls().end() && chord != synth_->getControls().end() &&
+      arp->second && chord->second &&
+      arp->second->value() >= 0.5f && chord->second->value() >= 0.5f) {
+    synth_->valueChanged("chord_1_on", 0.0f);
+    gui_->setValue("chord_1_on", 0.0f, NotificationType::dontSendNotification);
+  }
 }
 
 void SynthGuiInterface::updateGuiControl(const std::string& name, vital::mono_float value) {

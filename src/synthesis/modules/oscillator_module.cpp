@@ -60,6 +60,7 @@ namespace vital {
     Output* distortion_amount = createPolyModControl(prefix_ + "_distortion_amount");
     Output* spectral_morph_spread = createPolyModControl(prefix_ + "_spectral_morph_spread");
     Value* spectral_morph_type = createBaseControl(prefix_ + "_spectral_morph_type");
+    Value* random_amplitude_pattern = createBaseControl(prefix_ + "_random_amplitude_pattern");
     Output* spectral_morph_amount = createPolyModControl(prefix_ + "_spectral_morph_amount");
 
     oscillator_->useInput(input(kReset), SynthOscillator::kReset);
@@ -91,6 +92,7 @@ namespace vital {
     oscillator_->plug(distortion_amount, SynthOscillator::kDistortionAmount);
     oscillator_->plug(spectral_morph_spread, SynthOscillator::kUnisonSpectralMorphSpread);
     oscillator_->plug(spectral_morph_type, SynthOscillator::kSpectralMorphType);
+    oscillator_->plug(random_amplitude_pattern, SynthOscillator::kRandomAmplitudePattern);
     oscillator_->plug(spectral_morph_amount, SynthOscillator::kSpectralMorphAmount);
     oscillator_->useOutput(output(kRaw), SynthOscillator::kRaw);
     oscillator_->useOutput(output(kLevelled), SynthOscillator::kLevelled);

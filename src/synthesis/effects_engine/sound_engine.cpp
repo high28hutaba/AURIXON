@@ -79,25 +79,38 @@ namespace vital {
     addSubmodule(effect_chain_);
     addProcessor(effect_chain_);
     effect_chain_->plug(upsampler_, ReorderableEffectChain::kAudio);
-    effect_chain_->plug(effect_chain_order, ReorderableEffectChain::kOrder);
+    // effect_chain_order is kept as a control so older presets still load, but the
+    // chain itself now reads its order from the effect_slot_* list.
+    (void)effect_chain_order;
 
-    SynthModule* compressor = effect_chain_->getEffect(constants::kCompressor);
-    createStatusOutput("compressor_low_input", compressor->output(CompressorModule::kLowInputMeanSquared));
-    createStatusOutput("compressor_band_input", compressor->output(CompressorModule::kBandInputMeanSquared));
-    createStatusOutput("compressor_high_input", compressor->output(CompressorModule::kHighInputMeanSquared));
-    createStatusOutput("compressor_low_output", compressor->output(CompressorModule::kLowOutputMeanSquared));
-    createStatusOutput("compressor_band_output", compressor->output(CompressorModule::kBandOutputMeanSquared));
-    createStatusOutput("compressor_high_output", compressor->output(CompressorModule::kHighOutputMeanSquared));
+    for (int instance = 0; instance < constants::kMaxEffectInstances; ++instance) {
+      std::string suffix = instance == 0 ? "" : "_" + std::to_string(instance + 1);
 
-    SynthModule* chorus = effect_chain_->getEffect(constants::kChorus);
-    for (int i = 0; i < ChorusModule::kMaxDelayPairs; ++i)
-      createStatusOutput("chorus_delays" + std::to_string(i + 1), chorus->output(i + 1));
+      SynthModule* compressor = effect_chain_->getEffect(constants::kCompressor, instance);
+      createStatusOutput("compressor" + suffix + "_low_input",
+                         compressor->output(CompressorModule::kLowInputMeanSquared));
+      createStatusOutput("compressor" + suffix + "_band_input",
+                         compressor->output(CompressorModule::kBandInputMeanSquared));
+      createStatusOutput("compressor" + suffix + "_high_input",
+                         compressor->output(CompressorModule::kHighInputMeanSquared));
+      createStatusOutput("compressor" + suffix + "_low_output",
+                         compressor->output(CompressorModule::kLowOutputMeanSquared));
+      createStatusOutput("compressor" + suffix + "_band_output",
+                         compressor->output(CompressorModule::kBandOutputMeanSquared));
+      createStatusOutput("compressor" + suffix + "_high_output",
+                         compressor->output(CompressorModule::kHighOutputMeanSquared));
 
-    SynthModule* phaser = effect_chain_->getEffect(constants::kPhaser);
-    createStatusOutput("phaser_cutoff", phaser->output(PhaserModule::kCutoffOutput));
+      SynthModule* chorus = effect_chain_->getEffect(constants::kChorus, instance);
+      for (int i = 0; i < ChorusModule::kMaxDelayPairs; ++i)
+        createStatusOutput("chorus" + suffix + "_delays" + std::to_string(i + 1), chorus->output(i + 1));
 
-    SynthModule* flanger = effect_chain_->getEffect(constants::kFlanger);
-    createStatusOutput("flanger_delay_frequency", flanger->output(FlangerModule::kFrequencyOutput));
+      SynthModule* phaser = effect_chain_->getEffect(constants::kPhaser, instance);
+      createStatusOutput("phaser" + suffix + "_cutoff", phaser->output(PhaserModule::kCutoffOutput));
+
+      SynthModule* flanger = effect_chain_->getEffect(constants::kFlanger, instance);
+      createStatusOutput("flanger" + suffix + "_delay_frequency",
+                         flanger->output(FlangerModule::kFrequencyOutput));
+    }
 
     Decimator* decimator = new Decimator(3);
     decimator->plug(effect_chain_);
@@ -301,8 +314,8 @@ namespace vital {
     return getModulationSource(source)->owner->enabled();
   }
 
-  const StereoMemory* SoundEngine::getEqualizerMemory() {
-    return effect_chain_->getEqualizerMemory();
+  const StereoMemory* SoundEngine::getEqualizerMemory(int instance) {
+    return effect_chain_->getEqualizerMemory(instance);
   }
 
   void SoundEngine::setAftertouch(mono_float note, mono_float value, int sample, int channel) {

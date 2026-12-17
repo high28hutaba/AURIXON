@@ -70,6 +70,12 @@ void OpenGlImage::init(OpenGlWrapper& open_gl) {
 }
 
 void OpenGlImage::drawImage(OpenGlWrapper& open_gl) {
+  if (image_shader_ == nullptr || image_color_ == nullptr ||
+      image_position_ == nullptr || texture_coordinates_ == nullptr) {
+    return;
+  }
+
+  open_gl.context.extensions.glActiveTexture(GL_TEXTURE0);
   mutex_.lock();
   if (image_) {
     texture_.loadImage(*image_);
@@ -90,9 +96,6 @@ void OpenGlImage::drawImage(OpenGlWrapper& open_gl) {
   else
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
   open_gl.context.extensions.glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer_);
   GLsizeiptr vert_size = static_cast<GLsizeiptr>(static_cast<size_t>(kNumPositions * sizeof(float)));
 
@@ -103,12 +106,15 @@ void OpenGlImage::drawImage(OpenGlWrapper& open_gl) {
 
   open_gl.context.extensions.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, triangle_buffer_);
   texture_.bind();
-  open_gl.context.extensions.glActiveTexture(GL_TEXTURE0);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
   mutex_.unlock();
 
   image_shader_->use();
 
-  image_color_->set(color_.getFloatRed(), color_.getFloatGreen(), color_.getFloatBlue(), color_.getFloatAlpha());
+  const float rgb_opacity = use_alpha_ ? 1.0f : open_gl.opacity;
+  image_color_->set(color_.getFloatRed() * rgb_opacity, color_.getFloatGreen() * rgb_opacity,
+                    color_.getFloatBlue() * rgb_opacity, color_.getFloatAlpha() * open_gl.opacity);
   open_gl.context.extensions.glVertexAttribPointer(image_position_->attributeID, 2, GL_FLOAT,
                                                    GL_FALSE, 4 * sizeof(float), nullptr);
   open_gl.context.extensions.glEnableVertexAttribArray(image_position_->attributeID);

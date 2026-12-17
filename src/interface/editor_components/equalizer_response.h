@@ -52,6 +52,7 @@ class EqualizerResponse : public OpenGlLineRenderer, SynthSlider::SliderListener
                                float unselected_x1, float unselected_y1,
                                float unselected_x2, float unselected_y2);
     void drawControlPoints(OpenGlWrapper& open_gl);
+    void drawBandBars(OpenGlWrapper& open_gl);
     void drawResponse(OpenGlWrapper& open_gl, int index);
 
     void computeFilterCoefficients();
@@ -72,6 +73,7 @@ class EqualizerResponse : public OpenGlLineRenderer, SynthSlider::SliderListener
       unselected_points_.setBounds(getLocalBounds());
       selected_point_.setBounds(getLocalBounds());
       dragging_point_.setBounds(getLocalBounds());
+      band_bars_.setBounds(getLocalBounds());
     }
 
     void paintBackground(Graphics& g) override;
@@ -80,6 +82,7 @@ class EqualizerResponse : public OpenGlLineRenderer, SynthSlider::SliderListener
     void mouseDrag(const MouseEvent& e) override;
     void mouseUp(const MouseEvent& e) override;
     void mouseExit(const MouseEvent& e) override;
+    void mouseDoubleClick(const MouseEvent& e) override;
 
     int getHoveredBand(const MouseEvent& e);
 
@@ -89,6 +92,8 @@ class EqualizerResponse : public OpenGlLineRenderer, SynthSlider::SliderListener
     void setLowPass(bool high_pass);
     void setDbBufferRatio(float ratio) { db_buffer_ratio_ = ratio; }
     void setDrawFrequencyLines(bool draw_lines) { draw_frequency_lines_ = draw_lines; }
+    float minDb() const { return min_db_; }
+    float maxDb() const { return max_db_; }
 
     void addListener(Listener* listener) { listeners_.push_back(listener); }
 
@@ -110,6 +115,8 @@ class EqualizerResponse : public OpenGlLineRenderer, SynthSlider::SliderListener
     OpenGlMultiQuad unselected_points_;
     OpenGlQuad selected_point_;
     OpenGlQuad dragging_point_;
+    // Horizontal span under each band showing the width its Q actually covers.
+    OpenGlMultiQuad band_bars_;
 
     vital::DigitalSvf low_filter_;
     vital::DigitalSvf band_filter_;

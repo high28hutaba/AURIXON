@@ -34,6 +34,7 @@ namespace vital {
   class RandomValues {
     public:
       static constexpr int kSeed = 0x4;
+      static constexpr int kNumPatterns = 64;
 
       static RandomValues* instance() {
         int size = (kRandomAmplitudeStages + 1) * (Wavetable::kNumHarmonics + 1) / poly_float::kSize;
@@ -41,17 +42,24 @@ namespace vital {
         return &instance;
       }
 
-      const poly_float* buffer() { return data_.get(); }
-
-    private:
-      RandomValues(int num_poly_floats) {
-        data_ = std::make_unique<poly_float[]>(num_poly_floats);
-        utils::RandomGenerator generator(-1.0f, 1.0f);
-        generator.seed(kSeed);
-        for (int i = 0; i < num_poly_floats; ++i)
-          data_[i] = generator.polyNext();
+      const poly_float* buffer(int pattern = 0) const {
+        return data_.get() + utils::iclamp(pattern, 0, kNumPatterns - 1) * pattern_size_;
       }
 
+    private:
+      explicit RandomValues(int pattern_size) : pattern_size_(pattern_size) {
+        // Prepare the shared tables once so switching patterns needs no
+        // allocation or random-number generation on the audio thread.
+        data_ = std::make_unique<poly_float[]>(pattern_size_ * kNumPatterns);
+        utils::RandomGenerator generator(-1.0f, 1.0f);
+        for (int pattern = 0; pattern < kNumPatterns; ++pattern) {
+          generator.seed(kSeed + pattern);
+          for (int i = 0; i < pattern_size_; ++i)
+            data_[pattern * pattern_size_ + i] = generator.polyNext();
+        }
+      }
+
+      const int pattern_size_;
       std::unique_ptr<poly_float[]> data_;
   };
 
@@ -88,6 +96,7 @@ namespace vital {
         kActiveVoices,
         kReset,
         kRetrigger,
+        kRandomAmplitudePattern,
         kNumInputs
       };
 
@@ -186,6 +195,7 @@ namespace vital {
 
         bool smoothing_enabled;
         SpectralMorph spectral_morph;
+        int random_amplitude_pattern = 0;
         const poly_float* modulation_buffer;
         const poly_float* phase_inc_buffer;
         const poly_int* phase_buffer;
@@ -199,7 +209,8 @@ namespace vital {
                                          poly_float* values, int num_values, bool spread);
       static void runSpectralMorph(SpectralMorph morph_type, float morph_amount,
                                    const Wavetable::WavetableData* wavetable_data,
-                                   int wavetable_index, poly_float* dest, FourierTransform* transform);
+                                   int wavetable_index, poly_float* dest, FourierTransform* transform,
+                                   int random_amplitude_pattern = 0);
       static vital::poly_int adjustPhase(DistortionType distortion_type, poly_int phase,
                                          poly_float distortion_amount, poly_int distortion_phase);
       static vital::poly_float getPhaseWindow(DistortionType distortion_type, poly_int phase,
@@ -216,9 +227,9 @@ namespace vital {
       void process(int num_samples) override;
       Processor* clone() const override { return new SynthOscillator(*this); }
 
-      void setFirstOscillatorOutput(Output* oscillator) { first_mod_oscillator_ = oscillator; }
+      void setFirstOscillatorOutput(Output* oscillator) { *first_mod_oscillator_ = oscillator; }
       void setSecondOscillatorOutput(Output* oscillator) { second_mod_oscillator_ = oscillator; }
-      void setSampleOutput(Output* sample) { sample_ = sample; }
+      void setSampleOutput(Output* sample) { *sample_ = sample; }
 
       virtual void setOversampleAmount(int oversample) override {
         Processor::setOversampleAmount(oversample);
@@ -305,9 +316,10 @@ namespace vital {
       int active_oscillators_;
       Wavetable* wavetable_;
       int wavetable_version_;
-      Output* first_mod_oscillator_;
+      // The source can change while several cloned voice processors are active.
+      std::shared_ptr<Output*> first_mod_oscillator_;
       Output* second_mod_oscillator_;
-      Output* sample_;
+      std::shared_ptr<Output*> sample_;
     
       poly_float fourier_frames1_[kNumBuffers + 1][kSpectralBufferSize];
       poly_float fourier_frames2_[kNumBuffers + 1][kSpectralBufferSize];

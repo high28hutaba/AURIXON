@@ -53,6 +53,16 @@ namespace vital {
 
       void loadDefaultWavetable();
       void setNumFrames(int num_frames);
+      // A table can be rendered again without changing its frame count: loading
+      // a second wavetable that happens to have 257 frames, or editing a
+      // keyframe. setNumFrames() returns early in that case and never moves the
+      // version, so the audio thread keeps the buffers it cached for the old
+      // contents and the edit is silently dropped. Call this once the samples
+      // are written.
+      force_inline void bumpVersion() {
+        if (data_)
+          data_->version++;
+      }
       void setFrequencyRatio(float frequency_ratio);
       void setSampleRate(float rate);
       std::string getName() { return name_; }

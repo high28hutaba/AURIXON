@@ -104,6 +104,8 @@ class LfoSection : public SynthSection, public PresetSelector::Listener, public 
     void setSmoothModeSelected(int result);
 
   private:
+    void applyStair(int steps);
+
     File current_file_;
 
     std::unique_ptr<LfoEditor> editor_;
@@ -127,6 +129,7 @@ class LfoSection : public SynthSection, public PresetSelector::Listener, public 
     std::unique_ptr<TextSelector> sync_type_;
 
     std::unique_ptr<PaintPatternSelector> paint_pattern_;
+    std::unique_ptr<TextSelector> stair_steps_;
     std::unique_ptr<OpenGlQuad> transpose_tune_divider_;
 
     std::unique_ptr<SynthSlider> grid_size_x_;

@@ -26,11 +26,11 @@
 ModulationMeter::ModulationMeter(const vital::Output* mono_total, const vital::Output* poly_total,
                                  const SynthSlider* slider, OpenGlMultiQuad* quads, int index) :
         mono_total_(mono_total), poly_total_(poly_total), destination_(slider),
-        quads_(quads), index_(index), current_value_(0.0), mod_percent_(0.0) {
+        quads_(quads), index_(index), mod_percent_(0.0), modulated_(false),
+        rotary_(slider->isRotary() && !slider->isTextOrCurve()),
+        vertical_(!rotary_ && (slider->getSliderStyle() == Slider::LinearBarVertical || slider->isTextOrCurve())) {
 
-  rotary_ = destination_->isRotary() && !destination_->isTextOrCurve();
-
-  if (destination_->getSliderStyle() == Slider::LinearBarVertical || destination_->isTextOrCurve())
+  if (vertical_)
     quads->setRotatedCoordinates(index, -1.0f, -1.0f, 2.0f, 2.0f);
 
   setInterceptsMouseClicks(false, false);
@@ -42,8 +42,11 @@ ModulationMeter::~ModulationMeter() { }
 void ModulationMeter::resized() {
   SynthGuiInterface* parent = findParentComponentOfClass<SynthGuiInterface>();
   if (parent) {
+    // The meter is named after its destination slider, so the connection list that
+    // decides whether it draws is the destination one. Asking for the source list
+    // left every ring permanently collapsed.
     std::vector<vital::ModulationConnection*> connections;
-    connections = parent->getSynth()->getSourceConnections(getName().toStdString());
+    connections = parent->getSynth()->getDestinationConnections(getName().toStdString());
     setModulated(!connections.empty());
   }
 
@@ -60,66 +63,57 @@ void ModulationMeter::setActive(bool active) {
     collapseVertices();
 }
 
-Rectangle<float> ModulationMeter::getMeterBounds() {
-  float width = getWidth();
-  float height = getHeight();
-  if (!destination_->isRotary() && !destination_->isTextOrCurve()) {
-    SynthSection* parent = findParentComponentOfClass<SynthSection>();
-    int widget_margin = parent->getWidgetMargin();
-
-    int total_width = destination_->isHorizontal() ? destination_->getHeight() : destination_->getWidth();
-    int extra = total_width % 2;
-    int slider_width = std::floor(SynthSlider::kLinearWidthPercent * total_width * 0.5f) * 2.0f + extra;
-
-    int inner_area = (total_width - slider_width) / 2;
-    int outer_area = inner_area - widget_margin;
-    int meter_width = SynthSlider::kLinearModulationPercent * total_width;
-    int border = std::max<int>(1, (widget_margin - meter_width) * 0.5f);
-
-    if (destination_->isHorizontal())
-      return Rectangle<float>(0.0f, outer_area + border, width, inner_area - outer_area - 2.0f * border);
-    return Rectangle<float>(outer_area + border, 0.0f, inner_area - outer_area - 2.0f * border, height);
-  }
-  else if (!destination_->isTextOrCurve()) {
-    float knob_scale = destination_->getKnobSizeScale();
-    float meter_width = destination_->findValue(Skin::kKnobModMeterArcSize) * knob_scale;
-    meter_width += destination_->findValue(Skin::kKnobModMeterArcThickness) * (1.0f - knob_scale);
-    float offset = destination_->findValue(Skin::kKnobOffset);
-
-    float center_x = getWidth() * 0.5f;
-    float center_y = getHeight() * 0.5f;
-    return Rectangle<float>(center_x - meter_width * 0.5f, center_y - meter_width * 0.5f + offset,
-                            meter_width, meter_width);
+Rectangle<float> ModulationMeter::getMeterBounds(Rectangle<float> bounds) const {
+  if (rotary_) {
+    const float scale = destination_->getKnobSizeScale();
+    const float diameter = destination_->findValue(Skin::kKnobModMeterArcSize) * scale +
+                           destination_->findValue(Skin::kKnobModMeterArcThickness) * (1.0f - scale);
+    return bounds.withSizeKeepingCentre(diameter, diameter)
+                 .translated(0.0f, destination_->findValue(Skin::kKnobOffset));
   }
 
-  return getLocalBounds().toFloat();
+  if (destination_->isTextOrCurve())
+    return bounds;
+
+  const float cross_size = vertical_ ? bounds.getWidth() : bounds.getHeight();
+  const float meter_width = std::min(cross_size, jlimit(1.0f, 3.0f, cross_size * 0.26f));
+  const float slider_width = std::max<float>(SynthSlider::kMinimumLinearWidth,
+                                            SynthSlider::kLinearWidthPercent * cross_size);
+  const float side_room = (cross_size - slider_width) * 0.5f;
+  // Narrow controls can share the slider track when there is no room beside it.
+  const float inset = side_room >= meter_width + 1.0f ? side_room - meter_width - 1.0f
+                                                     : (cross_size - meter_width) * 0.5f;
+  if (vertical_)
+    return bounds.withX(bounds.getX() + inset).withWidth(meter_width);
+  return bounds.withY(bounds.getY() + inset).withHeight(meter_width);
 }
 
 void ModulationMeter::setVertices() {
-  Rectangle<int> parent_bounds = getParentComponent()->getBounds();
-  Rectangle<int> bounds = getBounds();
-  Rectangle<float> meter_bounds = getMeterBounds();
-  float left = bounds.getX() + meter_bounds.getX();
-  float right = bounds.getX() + meter_bounds.getRight();
-  float top = parent_bounds.getHeight() - (bounds.getY() + meter_bounds.getY());
-  float bottom = parent_bounds.getHeight() - (bounds.getY() + meter_bounds.getBottom());
+  Component* parent = getParentComponent();
+  if (parent == nullptr || parent->getWidth() <= 0 || parent->getHeight() <= 0)
+    return;
 
-  left_ = 2.0f * left / parent_bounds.getWidth() - 1.0f;
-  right_ = 2.0f * right / parent_bounds.getWidth() - 1.0f;
-  top_ = 2.0f * top / parent_bounds.getHeight() - 1.0f;
-  bottom_ = 2.0f * bottom / parent_bounds.getHeight() - 1.0f;
-  quads_->setQuad(index_, left_, bottom_, right_ - left_, top_ - bottom_);
+  // Resolve the position again after a viewport scroll or an EQ band switch.
+  const auto bounds = parent->getLocalArea(destination_, destination_->getModulationMeterBounds()).toFloat();
+  if (bounds.isEmpty()) {
+    collapseVertices();
+    return;
+  }
+
+  const auto meter = getMeterBounds(bounds);
+  const float x_scale = 2.0f / parent->getWidth();
+  const float y_scale = 2.0f / parent->getHeight();
+  quads_->setQuad(index_, meter.getX() * x_scale - 1.0f, 1.0f - meter.getBottom() * y_scale,
+                 meter.getWidth() * x_scale, meter.getHeight() * y_scale);
 }
 
 void ModulationMeter::collapseVertices() {
-  left_ = right_ = top_ = bottom_= 0.0f;
-
-  quads_->setQuad(index_, left_, bottom_, right_ - left_, top_ - bottom_);
+  quads_->setQuad(index_, 0.0f, 0.0f, 0.0f, 0.0f);
   mod_percent_ = 0.0f;
 }
 
 void ModulationMeter::setAmountQuadVertices(OpenGlQuad& quad) {
-  Rectangle<float> meter_bounds = getMeterBounds();
+  Rectangle<float> meter_bounds = getMeterBounds(getLocalBounds().toFloat());
   if (rotary_)
     meter_bounds.expand(2.0f, 2.0f);
 
@@ -148,38 +142,26 @@ void ModulationMeter::setAmountQuadVertices(OpenGlQuad& quad) {
 }
 
 void ModulationMeter::updateDrawing(bool use_poly) {
-  if (mono_total_) {
-    current_value_ = mono_total_->trigger_value;
-    if (poly_total_ && use_poly)
-      current_value_ += poly_total_->trigger_value;
+  const float minimum = destination_->getMinimum();
+  const float range = destination_->getMaximum() - minimum;
+  if (range <= 0.0f) {
+    collapseVertices();
+    return;
   }
 
-  float range = destination_->getMaximum() - destination_->getMinimum();
-  vital::poly_float value = (current_value_ - destination_->getMinimum()) * (1.0f / range);
-  mod_percent_ = vital::utils::clamp(value, 0.0f, 1.0f);
-  float knob_percent = (destination_->getValue() - destination_->getMinimum()) / range;
+  const float base = destination_->getValue();
+  vital::poly_float value = base;
+  if (mono_total_ && mono_total_->owner->enabled())
+    value = mono_total_->trigger_value;
+  if (use_poly && poly_total_ && poly_total_->owner->enabled())
+    value += poly_total_->trigger_value;
 
-  vital::poly_float min_percent = vital::utils::min(mod_percent_, knob_percent);
-  vital::poly_float max_percent = vital::utils::max(mod_percent_, knob_percent);
-
-  quads_->setQuad(index_, left_, bottom_, right_ - left_, top_ - bottom_);
-
-  if (rotary_) {
-    if (&destination_->getLookAndFeel() == TextLookAndFeel::instance()) {
-      min_percent = vital::utils::interpolate(-vital::kPi, 0.0f, min_percent);
-      max_percent = vital::utils::interpolate(-vital::kPi, 0.0f, max_percent);
-    }
-    else {
-      float angle = SynthSlider::kRotaryAngle;
-      min_percent = vital::utils::interpolate(-angle, angle, min_percent);
-      max_percent = vital::utils::interpolate(-angle, angle, max_percent);
-    }
-  }
-
-  quads_->setShaderValue(index_, min_percent[0], 0);
-  quads_->setShaderValue(index_, max_percent[0], 1);
-  quads_->setShaderValue(index_, min_percent[1], 2);
-  quads_->setShaderValue(index_, max_percent[1], 3);
+  setVertices();
+  mod_percent_ = vital::utils::clamp((value - minimum) * (1.0f / range), 0.0f, 1.0f);
+  quads_->setShaderValue(index_, jlimit(0.0f, 1.0f, (base - minimum) / range), 0);
+  quads_->setShaderValue(index_, mod_percent_[0], 1);
+  quads_->setShaderValue(index_, mod_percent_[1], 2);
+  quads_->setShaderValue(index_, vertical_ ? 1.0f : 0.0f, 3);
 }
 
 void ModulationMeter::setModulationAmountQuad(OpenGlQuad& quad, float amount, bool bipolar) {

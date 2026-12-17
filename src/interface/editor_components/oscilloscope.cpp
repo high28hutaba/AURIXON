@@ -51,14 +51,17 @@ void Oscilloscope::drawWaveform(OpenGlWrapper& open_gl, int index) {
 void Oscilloscope::render(OpenGlWrapper& open_gl, bool animate) {
   setLineWidth(findValue(Skin::kWidgetLineWidth));
   setFillCenter(findValue(Skin::kWidgetFillCenter));
+  // 1.6.4 draws the header scope as a bare stroke. 1.0.6 fills under the
+  // waveform, which is invisible at its own 0.3 fade but turns the whole strip
+  // into a solid block of the line colour once an imported theme sets the fade
+  // to zero for the envelope and LFO graphs.
+  setFill(false);
 
-  Colour color = findColour(Skin::kWidgetPrimary1, true);
-  Colour fill_color = findColour(Skin::kWidgetPrimary2, true);
-  setColor(color);
-  float fill_fade = 0.0f;
-  if (parent_)
-    fill_fade = parent_->findValue(Skin::kWidgetFillFade);
-  setFillColors(fill_color.withMultipliedAlpha(1.0f - fill_fade), fill_color);
+  const Colour grid = findColour(Skin::kLightenScreen, true);
+  Colour trace = findColour(Skin::kBar, true);
+  if (trace.isTransparent())
+    trace = findColour(Skin::kWidgetPrimary2, true);
+  setColor(grid.overlaidWith(trace.withMultipliedAlpha(0.58f)));
 
   drawWaveform(open_gl, 0);
   drawWaveform(open_gl, 1);
@@ -72,6 +75,7 @@ Spectrogram::Spectrogram() : OpenGlLineRenderer(kResolution), transform_buffer_(
   paint_background_lines_ = true;
   memory_ = nullptr;
   setFill(true);
+  setGlowAmount(0.0f);
   oversample_amount_ = 1;
   sample_rate_ = 44100;
   min_frequency_ = kDefaultMinFrequency;
@@ -182,19 +186,16 @@ void Spectrogram::render(OpenGlWrapper& open_gl, bool animate) {
 
   sample_rate_ = synth_interface->getSynth()->getSampleRate();
 
-  setLineWidth(2.0f);
+  setLineWidth(1.35f);
   setFillCenter(-1.0f);
 
   updateAmplitudes(0);
   updateAmplitudes(1);
 
-  Colour color = findColour(Skin::kWidgetPrimary1, true);
-  setColor(color);
-  Colour fill_color = findColour(Skin::kWidgetPrimary2, true);
-  float fill_fade = 0.0f;
-  if (parent_)
-    fill_fade = parent_->findValue(Skin::kWidgetFillFade);
-  setFillColors(fill_color.withMultipliedAlpha(1.0f - fill_fade), fill_color);
+  const Colour line = findColour(Skin::kWidgetPrimary1, true);
+  const Colour fill = findColour(Skin::kWidgetPrimary2, true);
+  setColor(line.withMultipliedAlpha(0.43f));
+  setFillColors(fill.withMultipliedAlpha(0.035f), fill.withMultipliedAlpha(0.16f));
   drawWaveform(open_gl, 0);
   drawWaveform(open_gl, 1);
   renderCorners(open_gl, animate);

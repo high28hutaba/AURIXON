@@ -15,6 +15,7 @@
  */
 
 #include "oscillator_section.h"
+#include "synthesis_interface.h"
 
 #include "bar_renderer.h"
 #include "curve_look_and_feel.h"
@@ -33,6 +34,9 @@
 #include "text_look_and_feel.h"
 #include "text_selector.h"
 #include "wavetable_3d.h"
+#include "wave_frame.h"
+#include "wavetable.h"
+#include "memory.h"
 
 namespace {
   const std::string kSpectralMorphTypes[vital::SynthOscillator::kNumSpectralMorphTypes] = {
@@ -140,6 +144,27 @@ namespace {
   constexpr int kTtwtId = INT_MAX;
   constexpr int kAddCustomFolderId = INT_MAX - 1;
   constexpr int kMaxTTWTLength = 100;
+
+  // Google Cloud TTS and Google Translate TTS use different language tags.
+  // Translate wants the short tag, with a few exceptions.
+  String googleTtsLanguage(const String& code) {
+    static const std::map<std::string, std::string> kLanguageMap = {
+      { "ar-XA", "ar" }, { "cs-CZ", "cs" }, { "da-DK", "da" }, { "nl-NL", "nl" },
+      { "en-AU", "en" }, { "en-GB", "en" }, { "en-US", "en" }, { "fil-PH", "tl" },
+      { "fi-FI", "fi" }, { "fr-CA", "fr" }, { "fr-FR", "fr" }, { "de-DE", "de" },
+      { "el-GR", "el" }, { "hi-IN", "hi" }, { "hu-HU", "hu" }, { "id-ID", "id" },
+      { "it-IT", "it" }, { "ja-JP", "ja" }, { "ko-KR", "ko" }, { "cmn-CN", "zh-CN" },
+      { "nb-NO", "no" }, { "pl-PL", "pl" }, { "pt-BR", "pt" }, { "pt-PT", "pt" },
+      { "ru-RU", "ru" }, { "sk-SK", "sk" }, { "es-ES", "es" }, { "sv-SE", "sv" },
+      { "tr-TR", "tr" }, { "uk-UA", "uk" }, { "vi-VN", "vi" }
+    };
+
+    auto location = kLanguageMap.find(code.toStdString());
+    if (location != kLanguageMap.end())
+      return location->second;
+
+    return code.upToFirstOccurrenceOf("-", false, true);
+  }
   constexpr int kShowErrorMs = 2000;
 
   String getDistortionSuffix(int type, int index) {
@@ -370,6 +395,7 @@ OscillatorSection::OscillatorSection(Authentication* auth,
   pan_->setBipolar();
 
   distortion_control_name_ = "osc_" + number + "_distortion_type";
+  modulation_source_name_ = "osc_" + number + "_mod_source";
   current_distortion_type_ = 0;
   distortion_type_text_ = std::make_unique<PlainTextComponent>("Distortion Text", "---");
   addOpenGlComponent(distortion_type_text_.get());
@@ -392,6 +418,27 @@ OscillatorSection::OscillatorSection(Authentication* auth,
   spectral_morph_amount_->setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
   spectral_morph_amount_->setKnobSizeScale(1.5f);
   spectral_morph_amount_->setPopupPrefix("Spectral Morph: ");
+
+  random_amplitude_pattern_ = std::make_unique<SynthSlider>("osc_" + number + "_random_amplitude_pattern");
+  addSlider(random_amplitude_pattern_.get(), false);
+  wavetable_->setRandomAmplitudePatternSlider(random_amplitude_pattern_.get());
+
+  random_amplitude_dice_ = std::make_unique<OpenGlShapeButton>("Randomize RAND AMP pattern");
+  random_amplitude_dice_->setTooltip("Randomize the RAND AMP pattern");
+  addChildComponent(random_amplitude_dice_.get());
+  addOpenGlComponent(random_amplitude_dice_->getGlComponent());
+  random_amplitude_dice_->getGlComponent()->setVisible(false);
+  random_amplitude_dice_->addListener(this);
+
+  Path die;
+  die.setUsingNonZeroWinding(false);
+  die.addRoundedRectangle(0.0f, 0.0f, 18.0f, 18.0f, 3.5f);
+  die.addRoundedRectangle(1.5f, 1.5f, 15.0f, 15.0f, 2.0f);
+  for (float x : { 4.0f, 11.0f }) {
+    for (float y : { 4.0f, 11.0f })
+      die.addEllipse(x, y, 3.0f, 3.0f);
+  }
+  random_amplitude_dice_->setShape(die);
 
   spectral_morph_type_selector_ = std::make_unique<ShapeButton>("Spectral Morph", Colour(0xff666666),
                                                                  Colour(0xffaaaaaa), Colour(0xff888888));
@@ -457,6 +504,15 @@ OscillatorSection::OscillatorSection(Authentication* auth,
   dimension_button_->setNoBackground();
   dimension_button_->setShowOnColors(false);
   dimension_button_->setLookAndFeel(TextLookAndFeel::instance());
+
+  // Grabs one period of what is currently coming out and drops it into the
+  // wavetable as frame zero.
+  capture_button_ = std::make_unique<SynthButton>("osc_" + number + "_capture");
+  addButton(capture_button_.get());
+  capture_button_->setButtonText("CAP");
+  capture_button_->setNoBackground();
+  capture_button_->setShowOnColors(false);
+  capture_button_->setLookAndFeel(TextLookAndFeel::instance());
 
   dimension_value_ = std::make_unique<SynthSlider>("osc_" + number + "_view_2d");
   addSlider(dimension_value_.get());
@@ -584,7 +640,7 @@ void OscillatorSection::paintBackground(Graphics& g) {
   int unison_x = section2_x;
 
   g.setColour(findColour(Skin::kTextComponentBackground, true));
-  int label_rounding = findValue(Skin::kLabelBackgroundRounding);
+  int label_rounding = (int)(findValue(Skin::kLabelBackgroundRounding) * 0.5f);
   int morph_y = getHeight() - knob_section_height + widget_margin;
   Rectangle<int> spectral_normal_bounds(spectral_morph_amount_->getX(), morph_y,
                                         spectral_morph_amount_->getWidth(), knob_section_height - 2 * widget_margin);
@@ -655,6 +711,11 @@ void OscillatorSection::resized() {
   dimension_button_->setBounds(wavetable_x, widget_margin + wave_section_height - text_height,
                                text_height, text_height);
 
+  int capture_width = jmax(text_height, (int)(text_height * 2.2f));
+  capture_button_->setBounds(wavetable_x + text_height + widget_margin,
+                             widget_margin + wave_section_height - text_height,
+                             capture_width, text_height);
+
   int wave_frame_height = wave_section_height + 2 * widget_margin;
   wave_frame_->setBounds(wave_frame_x, 0, slider_width, wave_frame_height);
   int edit_x = wavetable_->getRight() - text_height;
@@ -694,6 +755,9 @@ void OscillatorSection::resized() {
 
   spectral_morph_type_text_->setBounds(spectral_label_bounds);
   spectral_morph_type_text_->setTextSize(label_text_height);
+  const int dice_size = std::max(16, browse_width + widget_margin / 2);
+  random_amplitude_dice_->setBounds(spectral_morph_amount_->getRight() - dice_size - widget_margin,
+                                    browse_y - dice_size - widget_margin / 2, dice_size, dice_size);
   int spectral_menu_x = prev_spectral_->getRight();
   spectral_morph_type_selector_->setBounds(spectral_menu_x, prev_spectral_->getY(),
                                            next_spectral_->getX() - spectral_menu_x, prev_spectral_->getHeight());
@@ -746,6 +810,13 @@ void OscillatorSection::buttonClicked(Button* clicked_button) {
     if (parent)
       parent->showWavetableEditSection(index_);
   }
+  else if (clicked_button == random_amplitude_dice_.get()) {
+    const int previous = int(random_amplitude_pattern_->getValue());
+    int pattern = Random::getSystemRandom().nextInt(vital::RandomValues::kNumPatterns - 1);
+    if (pattern >= previous)
+      ++pattern;
+    random_amplitude_pattern_->setValue(pattern, sendNotificationSync);
+  }
   else if (clicked_button == spectral_morph_type_selector_.get()) {
     PopupItems options;
 
@@ -762,28 +833,73 @@ void OscillatorSection::buttonClicked(Button* clicked_button) {
   else if (clicked_button == distortion_type_selector_.get()) {
     PopupItems options;
     
-    for (int i = 0; i < vital::SynthOscillator::kNumDistortionTypes; ++i) {
+    using Osc = vital::SynthOscillator;
+    for (int i = 0; i < Osc::kFmOscillatorA; ++i) {
       if (isDistortionMenuSeparator(i))
         options.addItem(-1, "");
-
       options.addItem(i, getDistortionMenuString(i, index_).toStdString());
+    }
+    constexpr int source_count = vital::kNumOscillators + vital::kNumSamplers;
+    const auto* rack = findParentComponentOfClass<SynthesisInterface>();
+    for (int mode = 0; mode < 2; ++mode) {
+      bool first_source = true;
+      for (int source = 0; source < source_count; ++source) {
+        if (source == index_)
+          continue;
+        const bool oscillator = source < vital::kNumOscillators;
+        const int local = oscillator ? source : source - vital::kNumOscillators;
+        if (rack && !(oscillator ? rack->hasOscillator(local) : rack->hasSampler(local)))
+          continue;
+        if (first_source) {
+          options.addItem(-1, "");
+          first_source = false;
+        }
+        std::string label = mode ? "RM <- " : "FM <- ";
+        label += oscillator ? "OSC " : "SMP ";
+        label += std::to_string(local + 1);
+        options.addItem(Osc::kNumDistortionTypes + source + mode * source_count, label);
+      }
     }
 
     Point<int> position(distortion_type_selector_->getX(), distortion_type_selector_->getBottom());
-    showPopupSelector(this, position, options, [=](int selection) { setDistortionSelected(selection); });
+    showPopupSelector(this, position, options, [this, source_count](int selection) {
+      if (selection < Osc::kNumDistortionTypes) {
+        if (selection >= 0)
+          setDistortionSelected(selection);
+        return;
+      }
+      const int option = selection - Osc::kNumDistortionTypes;
+      const int source = option % source_count;
+      const bool ring = option >= source_count;
+      const bool sampler = source >= vital::kNumOscillators;
+      const int type = ring ? (sampler ? Osc::kRmSample : Osc::kRmOscillatorA)
+                            : (sampler ? Osc::kFmSample : Osc::kFmOscillatorA);
+      setDistortionSelected(type, source);
+    });
   }
   else if (clicked_button == destination_selector_.get()) {
     PopupItems options;
 
     int num_source_destinations = vital::constants::kNumSourceDestinations;
-    for (int i = 0; i < num_source_destinations; ++i)
-      options.addItem(i, strings::kDestinationMenuNames[i]);
+    for (int i = 0; i < num_source_destinations; ++i) {
+      if (i >= vital::constants::kEffects ||
+          (i == vital::constants::kDualFilters ? (filter_mask_ & 3) == 3 : (filter_mask_ & (1 << i))))
+        options.addItem(i, strings::kDestinationMenuNames[i]);
+    }
+    for (int filter = 2; filter < vital::kNumFilters; ++filter) {
+      if (filter_mask_ & (1 << filter)) {
+        int id = vital::constants::kFilter3Destination + filter - 2;
+        options.addItem(id, strings::kDestinationMenuNames[id]);
+      }
+    }
 
     Point<int> position(destination_selector_->getX(), destination_selector_->getBottom());
     showPopupSelector(this, position, options, [=](int selection) { setDestinationSelected(selection); });
   }
   else if (clicked_button == ttwt_settings_.get())
     showTtwtSettings();
+  else if (clicked_button == capture_button_.get())
+    captureToWavetable();
   else if (clicked_button == dimension_button_.get()) {
     int render_type = (wavetable_->getRenderType() + Wavetable3d::kNumRenderTypes - 1) % Wavetable3d::kNumRenderTypes;
     dimension_button_->setText(strings::kWavetableDimensionNames[render_type]);
@@ -791,12 +907,10 @@ void OscillatorSection::buttonClicked(Button* clicked_button) {
     wavetable_->setRenderType(static_cast<Wavetable3d::RenderType>(render_type));
   }
   else if (clicked_button == prev_destination_.get()) {
-    int new_destination = current_destination_ - 1 + vital::constants::kNumSourceDestinations;
-    setDestinationSelected(new_destination % vital::constants::kNumSourceDestinations);
+    setDestinationSelected(vital::constants::stepVoiceDestination(current_destination_, filter_mask_, -1));
   }
   else if (clicked_button == next_destination_.get()) {
-    int new_destination = (current_destination_ + 1) % vital::constants::kNumSourceDestinations;
-    setDestinationSelected(new_destination);
+    setDestinationSelected(vital::constants::stepVoiceDestination(current_destination_, filter_mask_, 1));
   }
   else if (clicked_button == prev_spectral_.get()) {
     int new_morph_type = current_spectral_morph_type_ - 1 + vital::SynthOscillator::kNumSpectralMorphTypes;
@@ -818,10 +932,122 @@ void OscillatorSection::buttonClicked(Button* clicked_button) {
     SynthSection::buttonClicked(clicked_button);
 }
 
+void OscillatorSection::captureToWavetable() {
+  SynthGuiInterface* parent = findParentComponentOfClass<SynthGuiInterface>();
+  vital::Wavetable* table = wavetable_ ? wavetable_->getWavetable() : nullptr;
+  if (parent == nullptr || parent->getSynth() == nullptr || table == nullptr)
+    return;
+
+  const vital::StereoMemory* memory = parent->getSynth()->getAudioMemory();
+  if (memory == nullptr)
+    return;
+
+  static constexpr int kSize = 8192;
+  static constexpr int kWindow = 4096;
+  static constexpr int kMinPeriod = 24;
+  static constexpr int kMaxPeriod = 2048;
+  static constexpr int kStep = 4;
+
+  std::vector<float> samples(kSize);
+  for (int i = 0; i < kSize; ++i)
+    samples[i] = memory->get(vital::poly_float((float)(kSize - i + 1)))[0];
+
+  // Pressing the button can land after the key was let go, so the window is
+  // picked by level rather than position: the last one still carrying at least
+  // a third of the loudest energy. That lands in the sustain, not the attack.
+  std::vector<float> levels;
+  float loudest = 0.0f;
+  for (int start = 0; start + kWindow <= kSize; start += kWindow / 2) {
+    float level = 0.0f;
+    for (int i = 0; i < kWindow; i += kStep)
+      level += samples[start + i] * samples[start + i];
+    levels.push_back(level);
+    loudest = std::max(loudest, level);
+  }
+
+  if (loudest <= 0.0f)
+    return;
+
+  int offset = -1;
+  for (int i = (int)levels.size() - 1; i >= 0; --i) {
+    if (levels[i] >= loudest * 0.35f) {
+      offset = i * (kWindow / 2);
+      break;
+    }
+  }
+
+  if (offset < 0)
+    return;
+
+  // A steady DC offset would show up as a tilted frame, so it is removed per
+  // window instead of once over the whole buffer.
+  float window_mean = 0.0f;
+  for (int i = 0; i < kWindow; ++i)
+    window_mean += samples[offset + i];
+  window_mean /= kWindow;
+  for (int i = 0; i < kWindow; ++i)
+    samples[offset + i] -= window_mean;
+
+  std::vector<float> scores(kMaxPeriod + 1, 0.0f);
+  float best_score = 0.0f;
+  for (int lag = kMinPeriod; lag <= kMaxPeriod; ++lag) {
+    float correlation = 0.0f;
+    float energy_a = 0.0f;
+    float energy_b = 0.0f;
+    for (int i = 0; i < kWindow - lag; i += kStep) {
+      float a = samples[offset + i];
+      float b = samples[offset + i + lag];
+      correlation += a * b;
+      energy_a += a * a;
+      energy_b += b * b;
+    }
+
+    float denominator = std::sqrt(energy_a * energy_b) + 1e-9f;
+    scores[lag] = correlation / denominator;
+    best_score = std::max(best_score, scores[lag]);
+  }
+
+  if (best_score < 0.4f)
+    return;
+
+  // The shortest lag that scores near the best is the fundamental. Taking the
+  // best outright tends to land on a multiple and stretches the frame.
+  int best_lag = 0;
+  for (int lag = kMinPeriod; lag <= kMaxPeriod; ++lag) {
+    if (scores[lag] >= best_score * 0.85f) {
+      best_lag = lag;
+      break;
+    }
+  }
+
+  if (best_lag <= 0)
+    return;
+
+  vital::WaveFrame frame;
+  int frame_size = vital::WaveFrame::kWaveformSize;
+  for (int i = 0; i < frame_size; ++i) {
+    float position = (float)i * best_lag / frame_size;
+    int index = offset + (int)position;
+    float fraction = position - (float)(int)position;
+    int next = jmin(index + 1, kSize - 1);
+    frame.time_domain[i] = samples[index] * (1.0f - fraction) + samples[next] * fraction;
+  }
+
+  frame.index = 0;
+  frame.normalize(true);
+  frame.toFrequencyDomain();
+
+  table->loadWaveFrame(&frame, 0);
+  table->postProcess(2.0f);
+  wavetable_->setDirty();
+  repaint();
+}
+
 void OscillatorSection::setAllValues(vital::control_map& controls) {
   SynthSection::setAllValues(controls);
   current_spectral_morph_type_ = controls[spectral_morph_control_name_]->value();
   current_distortion_type_ = controls[distortion_control_name_]->value();
+  modulation_source_ = controls[modulation_source_name_]->value();
   current_destination_ = controls[destination_control_name_]->value();
   transpose_quantize_button_->setValue(static_cast<int>(controls[quantize_control_name_]->value()));
   setupSpectralMorph();
@@ -899,24 +1125,32 @@ void OscillatorSection::showTtwtSettings() {
 
 std::string OscillatorSection::loadWavetableFromText(const String& text) {
   String clamped_text = text.substring(0, kMaxTTWTLength);
-  String language_query = String(kLanguageUrlQuery) + URL::addEscapeChars(kLanguageCodes[ttwt_language_], true);
-  std::string token = auth_->token();
-  String token_query = String(kTokenUrlQuery) + URL::addEscapeChars(token, true);
-  URL ttwt_url(String(kUrlPrefix) + URL::addEscapeChars(clamped_text, true) + language_query + token_query);
+  if (clamped_text.trim().isEmpty())
+    return "Type some text first.";
+
+  String language = kLanguageCodes[ttwt_language_];
+  String url_text = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=";
+  url_text += URL::addEscapeChars(googleTtsLanguage(language), true);
+  url_text += "&q=";
+  url_text += URL::addEscapeChars(clamped_text, true);
+
+  URL tts_url(url_text);
 
   try {
-    String result = ttwt_url.readEntireTextStream(false);
-    json data = json::parse(result.toStdString());
+    std::unique_ptr<InputStream> stream = tts_url.createInputStream(
+        false, nullptr, nullptr, "User-Agent: Mozilla/5.0\r\n", 10000);
 
-    if (data.count("error"))
-      return data["error"];
+    if (stream == nullptr)
+      return "Error rendering speech. Check internet connection";
 
-    std::string hex_encoded_buffer = data["buffer"];
     MemoryBlock audio_memory;
-    audio_memory.loadFromHexString(hex_encoded_buffer);
-    MemoryInputStream* audio_stream = new MemoryInputStream(audio_memory, false);
+    stream->readIntoMemoryBlock(audio_memory);
 
-    bool succeeded = loadAudioAsWavetable("TTWT", audio_stream, WavetableCreator::kTtwt);
+    if (audio_memory.getSize() == 0)
+      return "Google TTS returned no audio.";
+
+    MemoryInputStream* audio_stream = new MemoryInputStream(audio_memory, false);
+    bool succeeded = loadAudioAsWavetable("TTWT", audio_stream, WavetableCreator::kPitched);
     if (succeeded)
       return "";
     return "Error converting speech to wavetable.";
@@ -930,8 +1164,15 @@ Slider* OscillatorSection::getWaveFrameSlider() {
   return wave_frame_.get();
 }
 
-void OscillatorSection::setDistortionSelected(int selection) {
+int OscillatorSection::getFirstModulationSource() const {
+  if (modulation_source_ >= 0 && modulation_source_ < vital::kNumOscillators && modulation_source_ != index_)
+    return modulation_source_;
+  return vital::ProducersModule::getFirstModulationIndex(index_);
+}
+
+void OscillatorSection::setDistortionSelected(int selection, int source) {
   current_distortion_type_ = selection;
+  modulation_source_ = source;
   wavetable_->setDistortionType(selection);
   vital::SynthOscillator::DistortionType type = (vital::SynthOscillator::DistortionType)current_distortion_type_;
   setDistortionPhaseVisible(vital::SynthOscillator::usesDistortionPhase(type));
@@ -950,12 +1191,7 @@ void OscillatorSection::setDestinationSelected(int selection) {
 }
 
 void OscillatorSection::toggleFilterInput(int filter_index, bool on) {
-  vital::constants::SourceDestination current_destination = (vital::constants::SourceDestination)current_destination_;
-  if (filter_index == 0)
-    current_destination_ = vital::constants::toggleFilter1(current_destination, on);
-  else
-    current_destination_ = vital::constants::toggleFilter2(current_destination, on);
-  notifyDestinationChange();
+  setDestinationSelected(vital::constants::changeVoiceFilterRoute(current_destination_, filter_index, on));
 }
 
 void OscillatorSection::loadBrowserState() {
@@ -1026,6 +1262,7 @@ void OscillatorSection::resetOscillatorModulationDistortionType() {
   if (vital::SynthOscillator::isFirstModulation(current_distortion_type_) ||
       vital::SynthOscillator::isSecondModulation(current_distortion_type_)) {
     current_distortion_type_ = vital::SynthOscillator::kNone;
+    modulation_source_ = -1;
     notifyDistortionTypeChange();
   }
 }
@@ -1101,7 +1338,13 @@ void OscillatorSection::loadFile(const File& wavetable_file) {
     return;
 
   current_file_ = wavetable_file;
-  if (wavetable_file.getFileExtension() == String(".") + vital::kWavetableExtension) {
+  // Both the AURIXON extension and the legacy Vital one carry the same JSON, so
+  // either has to reach the JSON loader. Only real audio files go down the
+  // splice path; a .vitaltable falling through there produced silence.
+  String extension = wavetable_file.getFileExtension().toLowerCase();
+  bool is_wavetable = extension == "." + String(vital::kWavetableExtension) ||
+                      extension == "." + String(vital::kLegacyWavetableExtension);
+  if (is_wavetable) {
     wavetable_->setLoadingWavetable(true);
     parent->loadWavetableFile(index_, wavetable_file);
     wavetable_->setLoadingWavetable(false);
@@ -1124,6 +1367,9 @@ Rectangle<float> OscillatorSection::getWavetableRelativeBounds() {
 }
 
 void OscillatorSection::setupSpectralMorph() {
+  const bool show_dice = current_spectral_morph_type_ == vital::SynthOscillator::kRandomAmplitudes;
+  random_amplitude_dice_->setVisible(show_dice);
+  random_amplitude_dice_->getGlComponent()->setVisible(show_dice);
   bool bipolar = isBipolarSpectralMorphType(current_spectral_morph_type_);
   spectral_morph_amount_->setBipolar(bipolar);
   spectral_morph_amount_->setDoubleClickReturnValue(true, bipolar ? 0.5f : 0.0f);
@@ -1139,7 +1385,15 @@ void OscillatorSection::setupDistortion() {
   distortion_amount_->setDoubleClickReturnValue(true, bipolar ? 0.5f : 0.0f);
   distortion_amount_->setActive(isActive() && current_distortion_type_ != vital::SynthOscillator::kNone);
   distortion_amount_->redoImage();
-  distortion_type_text_->setText(getDistortionString(current_distortion_type_, index_));
+  if (modulation_source_ >= 0) {
+    using Osc = vital::SynthOscillator;
+    const bool ring = current_distortion_type_ == Osc::kRmSample || current_distortion_type_ == Osc::kRmOscillatorA;
+    const bool sampler = modulation_source_ >= vital::kNumOscillators;
+    const int index = sampler ? modulation_source_ - vital::kNumOscillators : modulation_source_;
+    distortion_type_text_->setText(String(ring ? "RM  " : "FM  ") + (sampler ? "SMP " : "OSC ") + String(index + 1));
+  }
+  else
+    distortion_type_text_->setText(getDistortionString(current_distortion_type_, index_));
 }
 
 void OscillatorSection::setupDestination() {
@@ -1172,8 +1426,10 @@ void OscillatorSection::notifyDistortionTypeChange() {
     listener->distortionTypeChanged(this, current_distortion_type_);
 
   SynthGuiInterface* parent = findParentComponentOfClass<SynthGuiInterface>();
-  if (parent)
+  if (parent) {
+    parent->getSynth()->valueChangedInternal(modulation_source_name_, modulation_source_);
     parent->getSynth()->valueChangedInternal(distortion_control_name_, current_distortion_type_);
+  }
 }
 
 void OscillatorSection::notifyDestinationChange() {

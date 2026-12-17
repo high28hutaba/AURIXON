@@ -1,4 +1,4 @@
-/*
+﻿/*
 
     IMPORTANT! This file is auto-generated each time you save your
     project - if you alter its contents, your changes may be overwritten!
@@ -49,7 +49,7 @@
 #if ! JUCE_DONT_DECLARE_PROJECTINFO
 namespace ProjectInfo
 {
-    const char* const  projectName    = "Vial";
+    const char* const  projectName    = "AURIXON";
     const char* const  companyName    = "Vial Audio";
     const char* const  versionString  = "1.0.6";
     const int          versionNumber  = 0x10006;

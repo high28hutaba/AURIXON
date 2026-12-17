@@ -17,11 +17,29 @@
 #include "compressor_editor.h"
 
 #include "skin.h"
+#include "fonts.h"
 #include "shaders.h"
 #include "synth_gui_interface.h"
 #include "utils.h"
 
 namespace {
+  constexpr int kBallisticsBoxX = 3;
+  constexpr int kBallisticsBoxY = 3;
+  constexpr int kBallisticsBoxWidth = 74;
+  constexpr int kBallisticsBoxHeight = 24;
+  constexpr int kBallisticsLabelWidth = 13;
+  constexpr int kBallisticsBarHeight = 3;
+  constexpr float kBallisticsTrackFraction = 0.62f;
+
+  int ballisticsTrackX() { return kBallisticsBoxX + kBallisticsLabelWidth; }
+
+  int ballisticsTrackWidth(int width) {
+    int box_width = std::min(kBallisticsBoxWidth, width - 6);
+    return roundToInt((box_width - 17) * kBallisticsTrackFraction);
+  }
+
+  int ballisticsRowY(int index) { return kBallisticsBoxY + 6 + index * 8; }
+
   float getOpenGlYForDb(float db) {
     float t = (db - CompressorEditor::kMinDb) / (CompressorEditor::kMaxDb - CompressorEditor::kMinDb);
     return 2.0f * t - 1.0f;
@@ -62,14 +80,18 @@ namespace {
 } // namespace
 
 CompressorEditor::CompressorEditor() : hover_quad_(Shaders::kColorFragment),
+                                       ballistics_(2, Shaders::kColorFragment),
                                        input_dbs_(kNumChannels, Shaders::kColorFragment),
                                        output_dbs_(kNumChannels, Shaders::kRoundedRectangleFragment),
+                                       reduction_dbs_(kNumChannels, Shaders::kColorFragment),
                                        thresholds_(kNumChannels, Shaders::kColorFragment),
                                        ratio_lines_(kTotalRatioLines, Shaders::kFadeSquareFragment) {
   addRoundedCorners();
   addAndMakeVisible(hover_quad_);
+  addAndMakeVisible(ballistics_);
   addAndMakeVisible(input_dbs_);
   addAndMakeVisible(output_dbs_);
+  addAndMakeVisible(reduction_dbs_);
   addAndMakeVisible(thresholds_);
   addAndMakeVisible(ratio_lines_);
 
@@ -105,6 +127,28 @@ CompressorEditor::CompressorEditor() : hover_quad_(Shaders::kColorFragment),
 }
 
 CompressorEditor::~CompressorEditor() { }
+
+void CompressorEditor::getBandDivisions(int width, bool low_active, bool high_active,
+                                        int& low_start, int& low_end, int& band_start,
+                                        int& band_end, int& high_start, int& high_end) {
+  float active_section_width = (1.0f - 4.0f * kCompressorAreaBuffer) / kMaxBands;
+
+  low_start = std::round(kCompressorAreaBuffer * width);
+  low_end = std::round((kCompressorAreaBuffer + active_section_width) * width);
+  band_start = std::round((2.0f * kCompressorAreaBuffer + active_section_width) * width);
+  band_end = width - band_start;
+  high_start = width - low_end;
+  high_end = width - low_start;
+
+  if (!low_active) {
+    band_start = low_start;
+    low_start = low_end = -width;
+  }
+  if (!high_active) {
+    band_end = high_end;
+    high_start = high_end = -width;
+  }
+}
 
 CompressorEditor::DragPoint CompressorEditor::getHoverPoint(const MouseEvent& e) {
   float low_band_high_position = 3.0f * e.position.x / ((1.0f - kCompressorAreaBuffer) * getWidth());
@@ -148,6 +192,12 @@ void CompressorEditor::mouseDown(const MouseEvent& e) {
 }
 
 void CompressorEditor::mouseDoubleClick(const MouseEvent& e) {
+  if (hover_ == kNone) {
+    if (SynthSection* section = findParentComponentOfClass<SynthSection>())
+      section->toggleGraphExpanded();
+    return;
+  }
+
   if (isRatio(hover_)) {
     switch (hover_) {
       case kLowUpperRatio:
@@ -260,19 +310,68 @@ void CompressorEditor::mouseExit(const MouseEvent& e) {
 void CompressorEditor::paintBackground(Graphics& g) {
   OpenGlComponent::paintBackground(g);
 
-  g.setColour(findColour(Skin::kLightenScreen, true));
-  for (int i = 1; i < kDbLineSections; ++i) {
-    float t = (i * 1.0f) / kDbLineSections;
-    int y = getHeight() * t;
-    g.fillRect(0, y, getWidth(), 1);
+  // Attack and release on the same time scale, so the pair reads as the shape
+  // of the envelope the compressor is running. Boxed in the corner so the band
+  // level bars never sit underneath it. The filled part is drawn in OpenGL so
+  // it follows the sliders without rebuilding this background.
+  int width = getWidth();
+  int height = getHeight();
+  if (width < 60 || height < 60)
+    return;
+
+  Rectangle<int> box(kBallisticsBoxX, kBallisticsBoxY, std::min(kBallisticsBoxWidth, width - 6),
+                     kBallisticsBoxHeight);
+  g.setColour(findColour(Skin::kBackground, true).withMultipliedAlpha(0.72f));
+  g.fillRoundedRectangle(box.toFloat(), 2.0f);
+
+  int label_x = box.getX() + 3;
+  int track_x = ballisticsTrackX();
+  int track_width = ballisticsTrackWidth(width);
+
+  g.setFont(Fonts::instance()->monospace().withPointHeight(9.0f));
+  for (int i = 0; i < 2; ++i) {
+    int y = ballisticsRowY(i);
+
+    g.setColour(findColour(Skin::kLightenScreen, true));
+    g.fillRect(track_x, y, track_width, kBallisticsBarHeight);
+
+    g.setColour(findColour(Skin::kBodyText, true).withMultipliedAlpha(0.6f));
+    g.drawText(i == 0 ? "A" : "R", label_x, y - 4, 10, 11,
+               Justification::centredLeft, false);
   }
+}
+
+void CompressorEditor::renderBallistics(OpenGlWrapper& open_gl, bool animate) {
+  int width = getWidth();
+  int height = getHeight();
+  if (width < 60 || height < 60)
+    return;
+
+  int track_x = ballisticsTrackX();
+  int track_width = ballisticsTrackWidth(width);
+  Slider* sliders[2] = { attack_slider_, release_slider_ };
+
+  for (int i = 0; i < 2; ++i) {
+    float amount = sliders[i] ? vital::utils::clamp(sliders[i]->getValue(), 0.0f, 1.0f) : 0.0f;
+    float x = 2.0f * track_x / width - 1.0f;
+    float quad_width = 2.0f * track_width * amount / width;
+    int y = ballisticsRowY(i);
+    float gl_y = 1.0f - 2.0f * (y + kBallisticsBarHeight) / height;
+    float gl_height = 2.0f * kBallisticsBarHeight / height;
+    ballistics_.setQuad(i, x, gl_y, quad_width, gl_height);
+  }
+
+  ballistics_.setColor(findColour(Skin::kWidgetPrimary1, true).withMultipliedAlpha(0.9f));
+  ballistics_.render(open_gl, animate);
 }
 
 void CompressorEditor::resized() {
   OpenGlComponent::resized();
   hover_quad_.setBounds(getLocalBounds());
+  ballistics_.setBounds(getLocalBounds());
   input_dbs_.setBounds(getLocalBounds());
   output_dbs_.setBounds(getLocalBounds());
+  reduction_dbs_.setBounds(getLocalBounds());
   thresholds_.setBounds(getLocalBounds());
   ratio_lines_.setBounds(getLocalBounds());
 }
@@ -280,14 +379,17 @@ void CompressorEditor::resized() {
 void CompressorEditor::init(OpenGlWrapper& open_gl) {
   OpenGlComponent::init(open_gl);
   hover_quad_.init(open_gl);
+  ballistics_.init(open_gl);
   input_dbs_.init(open_gl);
   output_dbs_.init(open_gl);
+  reduction_dbs_.init(open_gl);
   thresholds_.init(open_gl);
   ratio_lines_.init(open_gl);
 }
 
 void CompressorEditor::render(OpenGlWrapper& open_gl, bool animate) {
   renderCompressor(open_gl, animate);
+  renderBallistics(open_gl, animate);
   renderCorners(open_gl, animate);
 }
 
@@ -303,18 +405,30 @@ void CompressorEditor::setThresholdPositions(int low_start, int low_end, int ban
   float high_start_x = high_start * 2.0f / width - 1.0f;
   float high_width = (high_end - high_start) * 2.0f / width;
 
-  setQuadIfRatioMatch(thresholds_, -low_lower_ratio_, ratio_match, 0,
-                      low_start_x, -1.0f, low_width, getOpenGlYForDb(low_lower_threshold_) + 1.0f);
-  setQuadIfRatioMatch(thresholds_, low_upper_ratio_, ratio_match, 1,
-                      low_start_x, 1.0f, low_width, getOpenGlYForDb(low_upper_threshold_) - 1.0f);
-  setQuadIfRatioMatch(thresholds_, -band_lower_ratio_, ratio_match, 2,
-                      band_start_x, -1.0f, band_width, getOpenGlYForDb(band_lower_threshold_) + 1.0f);
-  setQuadIfRatioMatch(thresholds_, band_upper_ratio_, ratio_match, 3,
-                      band_start_x, 1.0f, band_width, getOpenGlYForDb(band_upper_threshold_) - 1.0f);
-  setQuadIfRatioMatch(thresholds_, -high_lower_ratio_, ratio_match, 4,
-                      high_start_x, -1.0f, high_width, getOpenGlYForDb(high_lower_threshold_) + 1.0f);
-  setQuadIfRatioMatch(thresholds_, high_upper_ratio_, ratio_match, 5,
-                      high_start_x, 1.0f, high_width, getOpenGlYForDb(high_upper_threshold_) - 1.0f);
+  // A band at ratio 1.0 isn't compressing anything, so its region is left
+  // unshaded. Otherwise the default patch is a solid block of colour with no
+  // meaning behind it.
+  static constexpr float kMinShadedRatio = 1.01f;
+  auto place = [this, ratio_match](int index, float ratio, float x, float y, float w, float h) {
+    if (fabsf(ratio) <= kMinShadedRatio) {
+      thresholds_.setQuad(index, -2.0f, -2.0f, 0.0f, 0.0f);
+      return;
+    }
+    setQuadIfRatioMatch(thresholds_, ratio, ratio_match, index, x, y, w, h);
+  };
+
+  place(0, -low_lower_ratio_, low_start_x, -1.0f, low_width,
+        getOpenGlYForDb(low_lower_threshold_) + 1.0f);
+  place(1, low_upper_ratio_, low_start_x, 1.0f, low_width,
+        getOpenGlYForDb(low_upper_threshold_) - 1.0f);
+  place(2, -band_lower_ratio_, band_start_x, -1.0f, band_width,
+        getOpenGlYForDb(band_lower_threshold_) + 1.0f);
+  place(3, band_upper_ratio_, band_start_x, 1.0f, band_width,
+        getOpenGlYForDb(band_upper_threshold_) - 1.0f);
+  place(4, -high_lower_ratio_, high_start_x, -1.0f, high_width,
+        getOpenGlYForDb(high_lower_threshold_) + 1.0f);
+  place(5, high_upper_ratio_, high_start_x, 1.0f, high_width,
+        getOpenGlYForDb(high_upper_threshold_) - 1.0f);
 }
 
 void CompressorEditor::setRatioLines(int start_index, int start_x, int end_x,
@@ -331,13 +445,28 @@ void CompressorEditor::setRatioLines(int start_index, int start_x, int end_x,
   float width = getWidth();
   float x = start_x * 2.0f / width - 1.0f;
   float ratio_width = (end_x - start_x) * 2.0f / width;
-  float ratio_height = 4.0f / getHeight();
+  float ratio_height = 6.0f / getHeight();
 
   float mult = hover ? 5.0f : 2.5f;
 
   float db = db_index * (kMaxDb - kMinDb) / kDbLineSections + kMinDb;
   for (int i = 0; i < kRatioDbLines; ++i) {
+    // Lines outside the visible dB window clamp onto the frame edge and pile up
+    // as a solid band of stripes, so anything out of range is dropped instead.
+    if (db < kMinDb || db > kMaxDb) {
+      ratio_lines_.setQuad(start_index + i, -2.0f, -2.0f, 0.0f, 0.0f);
+      db += db_change;
+      continue;
+    }
+
     float adjusted_db = getCompressedDb(db, threshold, ratio, threshold, ratio);
+    // A line that sits exactly where it started isn't being compressed, so
+    // drawing it only adds noise across the band. Keep the ones that move.
+    if (fabsf(adjusted_db - db) < 0.25f || adjusted_db < kMinDb || adjusted_db > kMaxDb) {
+      ratio_lines_.setQuad(start_index + i, -2.0f, -2.0f, 0.0f, 0.0f);
+      db += db_change;
+      continue;
+    }
     ratio_lines_.setQuad(start_index + i, x, getOpenGlYForDb(adjusted_db) - ratio_height * 0.5f,
                          ratio_width, ratio_height);
     ratio_lines_.setShaderValue(start_index + i, (kRatioDbLines - i) * mult / kRatioDbLines);
@@ -415,7 +544,7 @@ void CompressorEditor::renderHover(OpenGlWrapper& open_gl, int low_start, int lo
 }
 
 void CompressorEditor::renderCompressor(OpenGlWrapper& open_gl, bool animate) {
-  static constexpr float kOutputBarHeight = 2.2f;
+  static constexpr float kOutputBarHeight = 3.0f;
   if (low_input_ms_ == nullptr || band_input_ms_ == nullptr || high_input_ms_ == nullptr ||
       low_output_ms_ == nullptr || band_output_ms_ == nullptr || high_output_ms_ == nullptr) {
     return;
@@ -443,21 +572,9 @@ void CompressorEditor::renderCompressor(OpenGlWrapper& open_gl, bool animate) {
   float active_area = 1.0f - 4.0f * kCompressorAreaBuffer;
   float active_section_width = active_area / kMaxBands;
 
-  int low_start = std::round(kCompressorAreaBuffer * width);
-  int low_end = std::round((kCompressorAreaBuffer + active_section_width) * width);
-  int band_start = std::round((2.0f * kCompressorAreaBuffer + active_section_width) * width);
-  int band_end = width - band_start;
-  int high_start = width - low_end;
-  int high_end = width - low_start;
-
-  if (!low_band_active_) {
-    band_start = low_start;
-    low_start = low_end = -width;
-  }
-  if (!high_band_active_) {
-    band_end = high_end;
-    high_start = high_end = -width;
-  }
+  int low_start, low_end, band_start, band_end, high_start, high_end;
+  getBandDivisions(width, low_band_active_, high_band_active_,
+                   low_start, low_end, band_start, band_end, high_start, high_end);
 
   setThresholdPositions(low_start, low_end, band_start, band_end, high_start, high_end, 1.0f);
   thresholds_.render(open_gl, true);
@@ -469,12 +586,14 @@ void CompressorEditor::renderCompressor(OpenGlWrapper& open_gl, bool animate) {
   thresholds_.render(open_gl, true);
 
   setRatioLinePositions(low_start, low_end, band_start, band_end, high_start, high_end);
-  ratio_lines_.setColor(findColour(Skin::kLightenScreen, true));
+  ratio_lines_.setColor(findColour(Skin::kWidgetPrimary1, true).withMultipliedAlpha(0.85f));
   ratio_lines_.render(open_gl, true);
 
   renderHover(open_gl, low_start, low_end, band_start, band_end, high_start, high_end);
 
-  int bar_width = kBarWidth * active_section_width * width;
+  // The bar is capped in pixels so the expanded view doesn't turn the meter
+  // into a slab that covers the ratio lines behind it.
+  int bar_width = std::min(26, roundToInt(kBarWidth * active_section_width * width));
   int low_middle = (low_start + low_end) * 0.5f;
   int band_middle = (band_start + band_end) * 0.5f;
   int high_middle = (high_start + high_end) * 0.5f;
@@ -504,15 +623,34 @@ void CompressorEditor::renderCompressor(OpenGlWrapper& open_gl, bool animate) {
   output_dbs_.setColor(findColour(Skin::kWidgetPrimary1, true));
   output_dbs_.render(open_gl, animate);
 
-  input_dbs_.setColor(findColour(Skin::kWidgetPrimary2, true));
+  // The band between the input level and the output level is exactly how much
+  // gain the compressor is pulling out right now.
+  reduction_dbs_.setQuad(0, low_left, std::min(low_output_y[0], low_input_y[0]),
+                         gl_bar_width, fabsf(low_input_y[0] - low_output_y[0]));
+  reduction_dbs_.setQuad(1, low_right, std::min(low_output_y[1], low_input_y[1]),
+                         gl_bar_width, fabsf(low_input_y[1] - low_output_y[1]));
+  reduction_dbs_.setQuad(2, band_left, std::min(band_output_y[0], band_input_y[0]),
+                         gl_bar_width, fabsf(band_input_y[0] - band_output_y[0]));
+  reduction_dbs_.setQuad(3, band_right, std::min(band_output_y[1], band_input_y[1]),
+                         gl_bar_width, fabsf(band_input_y[1] - band_output_y[1]));
+  reduction_dbs_.setQuad(4, high_left, std::min(high_output_y[0], high_input_y[0]),
+                         gl_bar_width, fabsf(high_input_y[0] - high_output_y[0]));
+  reduction_dbs_.setQuad(5, high_right, std::min(high_output_y[1], high_input_y[1]),
+                         gl_bar_width, fabsf(high_input_y[1] - high_output_y[1]));
+  reduction_dbs_.setColor(findColour(Skin::kWidgetSecondary1, true).withMultipliedAlpha(0.55f));
+  reduction_dbs_.render(open_gl, animate);
+
+  input_dbs_.setColor(findColour(Skin::kWidgetPrimary2, true).withMultipliedAlpha(0.72f));
   input_dbs_.render(open_gl, animate);
 }
 
 void CompressorEditor::destroy(OpenGlWrapper& open_gl) {
   OpenGlComponent::destroy(open_gl);
   hover_quad_.destroy(open_gl);
+  ballistics_.destroy(open_gl);
   input_dbs_.destroy(open_gl);
   output_dbs_.destroy(open_gl);
+  reduction_dbs_.destroy(open_gl);
   thresholds_.destroy(open_gl);
   ratio_lines_.destroy(open_gl);  
 }
@@ -683,17 +821,17 @@ void CompressorEditor::parentHierarchyChanged() {
     return;
 
   if (low_input_ms_ == nullptr)
-    low_input_ms_ = parent_->getSynth()->getStatusOutput("compressor_low_input");
+    low_input_ms_ = parent_->getSynth()->getStatusOutput(status_prefix_ + "_low_input");
   if (band_input_ms_ == nullptr)
-    band_input_ms_ = parent_->getSynth()->getStatusOutput("compressor_band_input");
+    band_input_ms_ = parent_->getSynth()->getStatusOutput(status_prefix_ + "_band_input");
   if (high_input_ms_ == nullptr)
-    high_input_ms_ = parent_->getSynth()->getStatusOutput("compressor_high_input");
+    high_input_ms_ = parent_->getSynth()->getStatusOutput(status_prefix_ + "_high_input");
   if (low_output_ms_ == nullptr)
-    low_output_ms_ = parent_->getSynth()->getStatusOutput("compressor_low_output");
+    low_output_ms_ = parent_->getSynth()->getStatusOutput(status_prefix_ + "_low_output");
   if (band_output_ms_ == nullptr)
-    band_output_ms_ = parent_->getSynth()->getStatusOutput("compressor_band_output");
+    band_output_ms_ = parent_->getSynth()->getStatusOutput(status_prefix_ + "_band_output");
   if (high_output_ms_ == nullptr)
-    high_output_ms_ = parent_->getSynth()->getStatusOutput("compressor_high_output");
+    high_output_ms_ = parent_->getSynth()->getStatusOutput(status_prefix_ + "_high_output");
 
   OpenGlComponent::parentHierarchyChanged();
 }
@@ -715,10 +853,12 @@ Colour CompressorEditor::getColorForRatio(float ratio) {
   if (!active_)
     return findColour(Skin::kWidgetSecondaryDisabled, true);
 
+  // These fills cover the whole compressed region, so they sit behind the ratio
+  // lines. At full widget alpha the lines vanished into the wash.
   if (ratio > 0.0f)
-    return findColour(Skin::kWidgetSecondary1, true);
+    return findColour(Skin::kWidgetSecondary1, true).withMultipliedAlpha(0.55f);
   if (ratio < 0.0f)
-    return findColour(Skin::kWidgetSecondary2, true);
+    return findColour(Skin::kWidgetSecondary2, true).withMultipliedAlpha(0.55f);
 
-  return findColour(Skin::kWidgetSecondaryDisabled, true);
+  return findColour(Skin::kWidgetSecondaryDisabled, true).withMultipliedAlpha(0.5f);
 }

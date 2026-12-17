@@ -19,10 +19,12 @@
 #include "synth_constants.h"
 #include "smooth_value.h"
 #include "value_switch.h"
+#include "operators.h"
 
 namespace vital {
 
   Value* SynthModule::createBaseControl(std::string name, bool audio_rate, bool smooth_value) {
+    name = instanceName(name);
     mono_float default_value = Parameters::getDetails(name).default_value;
 
     Value* val = nullptr;
@@ -53,6 +55,7 @@ namespace vital {
 
   Output* SynthModule::createBaseModControl(std::string name, bool audio_rate,
                                             bool smooth_value, Output* internal_modulation) {
+    name = instanceName(name);
     Processor* base_val = createBaseControl(name, audio_rate, smooth_value);
 
     Processor* mono_total = nullptr;
@@ -87,6 +90,7 @@ namespace vital {
 
   Output* SynthModule::createMonoModControl(std::string name, bool audio_rate,
                                             bool smooth_value, Output* internal_modulation) {
+    name = instanceName(name);
     ValueDetails details = Parameters::getDetails(name);
     Output* control_rate_total = createBaseModControl(name, audio_rate, smooth_value, internal_modulation);
     if (audio_rate)
@@ -145,6 +149,7 @@ namespace vital {
 
   Output* SynthModule::createPolyModControl(std::string name, bool audio_rate,
                                             bool smooth_value, Output* internal_modulation, Input* reset) {
+    name = instanceName(name);
     ValueDetails details = Parameters::getDetails(name);
     Output* base_control = createBaseModControl(name, audio_rate, smooth_value);
 
@@ -244,6 +249,7 @@ namespace vital {
 
   Output* SynthModule::createTempoSyncSwitch(std::string name, Processor* frequency,
                                              const Output* beats_per_second, bool poly, Input* midi) {
+    name = instanceName(name);
     Output* tempo = nullptr;
     if (poly)
       tempo = createPolyModControl(name + "_tempo");
@@ -286,7 +292,7 @@ namespace vital {
   }
 
   void SynthModule::createStatusOutput(std::string name, Output* source) {
-    data_->status_outputs[name] = std::make_unique<StatusOutput>(source);
+    data_->status_outputs[instanceName(name)] = std::make_unique<StatusOutput>(source);
   }
 
   control_map SynthModule::getControls() {
@@ -480,5 +486,37 @@ namespace vital {
 
   void SynthModule::addIdleMonoProcessor(Processor* processor) {
     getMonoRouter()->addIdleProcessor(processor);
+  }
+
+  Output* SynthModule::createAllMacroOffset(Output* macro_all) {
+    // ALL is applied in the editor: the knob writes the eight macro controls
+    // directly, so the macros already carry the turn and it is what gets saved
+    // with a preset. Mirroring that turn as an engine offset as well added it a
+    // second time and pinned the macros at the rail when ALL came back down.
+    // Subtracting the control from itself keeps a live input on the processor
+    // (a bare Value trips the mono router) and outputs a constant zero.
+    cr::Subtract* offset = new cr::Subtract();
+    offset->plug(macro_all, 0);
+    offset->plug(macro_all, 1);
+    addMonoProcessor(offset);
+
+    cr::Clamp* clamped = new cr::Clamp(-1.0f, 1.0f);
+    clamped->plug(offset);
+    addMonoProcessor(clamped);
+
+    return clamped->output();
+  }
+
+  Output* SynthModule::addAllMacroOffset(Output* macro, Output* all_offset) {
+    cr::Add* sum = new cr::Add();
+    sum->plug(macro, 0);
+    sum->plug(all_offset, 1);
+    addMonoProcessor(sum);
+
+    cr::Clamp* clamped = new cr::Clamp(0.0f, 1.0f);
+    clamped->plug(sum);
+    addMonoProcessor(clamped);
+
+    return clamped->output();
   }
 } // namespace vital

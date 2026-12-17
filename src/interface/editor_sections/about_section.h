@@ -50,16 +50,19 @@ class OpenGlDeviceSelector : public OpenGlAutoImageComponent<AudioDeviceSelector
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenGlDeviceSelector)
 };
 
-class AboutSection : public Overlay {
+class AboutSection : public Overlay, private Timer {
   public:
-    static constexpr int kInfoWidth = 430;
-    static constexpr int kBasicInfoHeight = 250;
+    static constexpr int kInfoWidth = 500;
+    static constexpr int kBasicInfoHeight = 280;
     static constexpr int kPaddingX = 25;
     static constexpr int kPaddingY = 15;
     static constexpr int kButtonHeight = 30;
     static constexpr int kLeftLogoBuffer = 95;
     static constexpr int kNameRightBuffer = 85;
     static constexpr int kLogoWidth = 96;
+    static constexpr int kLogoMarginX = 30;
+    static constexpr int kLogoMarginY = 24;
+    static constexpr float kWordmarkAspect = 259.0f / 900.0f;
 
     static constexpr float kMultExtraSmall = 0.5f;
     static constexpr float kMultSmall = 0.7f;
@@ -73,9 +76,10 @@ class AboutSection : public Overlay {
     void setLogoBounds();
     void resized() override;
 
-    void renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) override {
-      SynthSection::renderOpenGlComponents(open_gl, animate);
-    }
+    void initOpenGlComponents(OpenGlWrapper& open_gl) override;
+    void renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) override;
+    void destroyOpenGlComponents(OpenGlWrapper& open_gl) override;
+    bool keyPressed(const KeyPress& key) override;
 
     Rectangle<int> getInfoRect();
 
@@ -84,12 +88,14 @@ class AboutSection : public Overlay {
     void buttonClicked(Button* clicked_button) override;
 
   private:
+    void timerCallback() override;
+    void captureBlur();
+    OpenGlImage blurred_background_;
+    std::atomic<bool> capture_blur_ { false };
+    std::atomic<float> opacity_ { 0.0f };
+    bool closing_ = false;
     void setGuiSize(float multiplier);
     void fullScreen();
-
-    std::unique_ptr<OpenGlDeviceSelector> device_selector_;
-    std::unique_ptr<OpenGlToggleButton> check_for_updates_;
-    std::unique_ptr<PlainTextComponent> check_for_updates_text_;
 
     std::unique_ptr<OpenGlToggleButton> size_button_extra_small_;
     std::unique_ptr<OpenGlToggleButton> size_button_small_;
@@ -101,9 +107,8 @@ class AboutSection : public Overlay {
 
     OpenGlQuad body_;
     std::unique_ptr<AppLogo> logo_;
-    std::unique_ptr<PlainTextComponent> name_text_;
     std::unique_ptr<PlainTextComponent> version_text_;
-    std::unique_ptr<PlainTextComponent> check_updates_text_;
+    std::unique_ptr<PlainTextComponent> size_title_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AboutSection)
 };

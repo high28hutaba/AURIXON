@@ -32,6 +32,7 @@ class MacroKnobSection : public SynthSection {
     void resized() override;
 
   private:
+    std::unique_ptr<SynthSection> all_macro_;
     std::unique_ptr<SingleMacroSection> macros_[vital::kNumMacros];
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MacroKnobSection)

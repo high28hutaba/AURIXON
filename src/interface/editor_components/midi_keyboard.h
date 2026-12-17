@@ -20,6 +20,9 @@
 
 #include "open_gl_multi_quad.h"
 #include "synth_gui_interface.h"
+#include "note_handler.h"
+
+namespace vital { class SoundEngine; }
 
 class MidiKeyboard : public OpenGlComponent {
   public:
@@ -37,7 +40,7 @@ class MidiKeyboard : public OpenGlComponent {
       return kWhiteKeys[midi % vital::kNotesPerOctave];
     }
 
-    MidiKeyboard(MidiKeyboardState& state);
+    MidiKeyboard(MidiKeyboardState& state, const vital::SoundEngine& engine);
 
     void paintBackground(Graphics& g) override;
     void parentHierarchyChanged() override;
@@ -47,47 +50,26 @@ class MidiKeyboard : public OpenGlComponent {
     float getVelocityForNote(int midi, Point<float> position);
 
     void init(OpenGlWrapper& open_gl) override {
+      hidden_white_keys_.init(open_gl);
       black_notes_.init(open_gl);
-      white_pressed_notes_.init(open_gl);
-      black_pressed_notes_.init(open_gl);
+      white_highlights_.init(open_gl);
+      black_highlights_.init(open_gl);
     }
       
     void render(OpenGlWrapper& open_gl, bool animate) override;
-    void setPressedKeyPositions();
 
     void destroy(OpenGlWrapper& open_gl) override {
+      hidden_white_keys_.destroy(open_gl);
       black_notes_.destroy(open_gl);
-      white_pressed_notes_.destroy(open_gl);
-      black_pressed_notes_.destroy(open_gl);
+      white_highlights_.destroy(open_gl);
+      black_highlights_.destroy(open_gl);
     }
 
-    void mouseDown(const MouseEvent& e) override {
-      hover_note_ = getNoteAtPosition(e.position);
-      state_.noteOn(midi_channel_, hover_note_, getVelocityForNote(hover_note_, e.position));
-    }
-
-    void mouseUp(const MouseEvent& e) override {
-      state_.noteOff(midi_channel_, hover_note_, 0.0f);
-      hover_note_ = getNoteAtPosition(e.position);
-    }
-
-    void mouseEnter(const MouseEvent& e) override {
-      hover_note_ = getNoteAtPosition(e.position);
-    }
-
-    void mouseExit(const MouseEvent& e) override {
-      hover_note_ = -1;
-    }
-
-    void mouseDrag(const MouseEvent& e) override {
-      int note = getNoteAtPosition(e.position);
-      if (note == hover_note_)
-        return;
-
-      state_.noteOff(midi_channel_, hover_note_, 0.0f);
-      state_.noteOn(midi_channel_, note, getVelocityForNote(note, e.position));
-      hover_note_ = note;
-    }
+    void mouseDown(const MouseEvent& e) override;
+    void mouseUp(const MouseEvent& e) override;
+    void mouseEnter(const MouseEvent& e) override { mouseMove(e); }
+    void mouseExit(const MouseEvent&) override { hover_note_ = -1; }
+    void mouseDrag(const MouseEvent& e) override;
 
     void mouseMove(const MouseEvent& e) override {
       hover_note_ = getNoteAtPosition(e.position);
@@ -97,23 +79,38 @@ class MidiKeyboard : public OpenGlComponent {
     void setColors();
 
   private:
+    static bool isVisibleInScale(int note, unsigned int pitches);
+    void updateKeyVisibility();
+    void updateHighlights();
+    void playKey(int note, Point<float> position);
     void setWhiteKeyQuad(OpenGlMultiQuad* quads, int quad_index, int white_key_index);
     void setBlackKeyQuad(OpenGlMultiQuad* quads, int quad_index, int black_key_index);
 
     MidiKeyboardState& state_;
+    const vital::SoundEngine& engine_;
+    vital::KeyboardNoteState keyboard_notes_;
 
     int midi_channel_;
     int hover_note_;
 
+    int pressed_note_ = -1;
+    vital::KeyboardNoteState mouse_notes_;
+    unsigned int displayed_scale_ = 0;
+    bool key_layout_dirty_ = true;
+    Rectangle<float> black_key_bounds_[kNumBlackKeys];
+    OpenGlMultiQuad hidden_white_keys_;
     OpenGlMultiQuad black_notes_;
-    OpenGlMultiQuad white_pressed_notes_;
-    OpenGlMultiQuad black_pressed_notes_;
+    OpenGlMultiQuad white_highlights_;
+    OpenGlMultiQuad black_highlights_;
     OpenGlQuad hover_note_quad_;
 
-    Colour key_press_color_;
+    Colour empty_key_color_;
     Colour hover_color_;
-    Colour white_key_color_;
     Colour black_key_color_;
+    // 1.6.4 splits the white keys with a shade taken off the key face, not the
+    // black-key colour. Using the black key here left the seams at almost the
+    // same value as the gap behind the keys, so the boundaries disappeared.
+    Colour white_key_separator_color_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MidiKeyboard)
 };

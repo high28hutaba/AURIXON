@@ -111,7 +111,7 @@ class OverlayBackgroundRenderer : public OpenGlComponent {
 
       shader_->use();
       color_uniform_->set(color_.getFloatRed(), color_.getFloatGreen(),
-                          color_.getFloatBlue(), color_.getFloatAlpha());
+                          color_.getFloatBlue(), color_.getFloatAlpha() * open_gl.opacity);
 
       open_gl.context.extensions.glBindBuffer(GL_ARRAY_BUFFER, data_buffer_);
       open_gl.context.extensions.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices_buffer_);

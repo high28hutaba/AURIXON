@@ -26,7 +26,7 @@ class SynthSlider;
 
 class CompressorSection : public SynthSection {
   public:
-    CompressorSection(const String& name);
+    CompressorSection(const String& name, int instance = 0);
     ~CompressorSection();
 
     void paintBackground(Graphics& g) override;
@@ -35,11 +35,14 @@ class CompressorSection : public SynthSection {
     void setAllValues(vital::control_map& controls) override;
     void setActive(bool active) override;
     void sliderValueChanged(Slider* changed_slider) override;
+    void buttonClicked(Button* button) override;
 
   private:
     void setCompressorActiveBands();
+    void paintGraphChrome(Graphics& g);
 
     std::unique_ptr<SynthButton> on_;
+    std::unique_ptr<OpenGlShapeButton> expand_;
     std::unique_ptr<SynthSlider> mix_;
     std::unique_ptr<SynthSlider> attack_;
     std::unique_ptr<SynthSlider> release_;
@@ -48,6 +51,7 @@ class CompressorSection : public SynthSection {
     std::unique_ptr<SynthSlider> high_gain_;
     std::unique_ptr<TextSelector> enabled_bands_;
     std::unique_ptr<CompressorEditor> compressor_editor_;
+    Rectangle<int> graph_area_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CompressorSection)
 };

@@ -19,91 +19,78 @@
 
 namespace vital {
 
-  FiltersModule::FiltersModule() : SynthModule(kNumInputs, 1), filter_1_(nullptr), filter_2_(nullptr),
-                                   filter_1_filter_input_(nullptr), filter_2_filter_input_(nullptr) {
-    filter_1_input_ = std::make_shared<Output>();
-    filter_2_input_ = std::make_shared<Output>();
+  FiltersModule::FiltersModule() : SynthModule(kNumInputs, 1) {
+    for (auto& filter_input : filter_audio_inputs_)
+      filter_input = std::make_shared<Output>();
   }
 
   void FiltersModule::init() {
-    filter_1_filter_input_ = createBaseControl("filter_1_filter_input");
-    filter_1_ = new FilterModule("filter_1");
-    addSubmodule(filter_1_);
-    addProcessor(filter_1_);
+    for (int destination = 0; destination < kNumFilters; ++destination) {
+      auto* filter = new FilterModule("filter_" + std::to_string(destination + 1));
+      filters_[destination] = filter;
+      addSubmodule(filter);
+      addProcessor(filter);
+      filter->plug(filter_audio_inputs_[destination].get(), FilterModule::kAudio);
+      filter->useInput(input(kReset), FilterModule::kReset);
+      filter->useInput(input(kKeytrack), FilterModule::kKeytrack);
+      filter->useInput(input(kMidi), FilterModule::kMidi);
 
-    filter_1_->plug(filter_1_input_.get(), FilterModule::kAudio);
-    filter_1_->useInput(input(kReset), FilterModule::kReset);
-    filter_1_->useInput(input(kKeytrack), FilterModule::kKeytrack);
-    filter_1_->useInput(input(kMidi), FilterModule::kMidi);
-
-    filter_2_filter_input_ = createBaseControl("filter_2_filter_input");
-    filter_2_ = new FilterModule("filter_2");
-    addSubmodule(filter_2_);
-    addProcessor(filter_2_);
-
-    filter_2_->plug(filter_2_input_.get(), FilterModule::kAudio);
-    filter_2_->useInput(input(kReset), FilterModule::kReset);
-    filter_2_->useInput(input(kKeytrack), FilterModule::kKeytrack);
-    filter_2_->useInput(input(kMidi), FilterModule::kMidi);
-
+      for (int source = 0; source < kNumFilters; ++source) {
+        if (source != destination)
+          serial_inputs_[destination][source] = createBaseControl(voiceFilterInputControl(destination, source));
+      }
+    }
     SynthModule::init();
   }
 
-  void FiltersModule::processParallel(int num_samples) {
-    filter_1_input_->buffer = input(kFilter1Input)->source->buffer;
-    filter_2_input_->buffer = input(kFilter2Input)->source->buffer;
-
-    getLocalProcessor(filter_1_)->process(num_samples);
-    getLocalProcessor(filter_2_)->process(num_samples);
-
-    poly_float* output_buffer = output()->buffer;
-    const poly_float* filter_1_buffer = filter_1_->output()->buffer;
-    const poly_float* filter_2_buffer = filter_2_->output()->buffer;
-
-    for (int i = 0; i < num_samples; ++i)
-      output_buffer[i] = filter_1_buffer[i] + filter_2_buffer[i];
-  }
-
-  void FiltersModule::processSerialForward(int num_samples) {
-    filter_1_input_->buffer = input(kFilter1Input)->source->buffer;
-    filter_2_input_->buffer = filter_2_input_->owned_buffer.get();
-
-    getLocalProcessor(filter_1_)->process(num_samples);
-
-    poly_float* filter_2_input_buffer = filter_2_input_->buffer;
-    const poly_float* filter_1_output_buffer = filter_1_->output()->buffer;
-    const poly_float* filter_2_straight_input = input(kFilter2Input)->source->buffer;
-
-    for (int i = 0; i < num_samples; ++i)
-      filter_2_input_buffer[i] = filter_1_output_buffer[i] + filter_2_straight_input[i];
-
-    getLocalProcessor(filter_2_)->process(num_samples);
-    utils::copyBuffer(output()->buffer, filter_2_->output()->buffer, num_samples);
-  }
-
-  void FiltersModule::processSerialBackward(int num_samples) {
-    filter_1_input_->buffer = filter_1_input_->owned_buffer.get();
-    filter_2_input_->buffer = input(kFilter2Input)->source->buffer;
-
-    getLocalProcessor(filter_2_)->process(num_samples);
-
-    poly_float* filter_1_input_buffer = filter_1_input_->buffer;
-    const poly_float* filter_2_output_buffer = filter_2_->output()->buffer;
-    const poly_float* filter_1_straight_input = input(kFilter1Input)->source->buffer;
-
-    for (int i = 0; i < num_samples; ++i)
-      filter_1_input_buffer[i] = filter_2_output_buffer[i] + filter_1_straight_input[i];
-
-    getLocalProcessor(filter_1_)->process(num_samples);
-    utils::copyBuffer(output()->buffer, filter_1_->output()->buffer, num_samples);
-  }
-
   void FiltersModule::process(int num_samples) {
-    if (filter_1_filter_input_->value() && filter_1_->getOnValue()->value())
-      processSerialBackward(num_samples);
-    else if (filter_2_filter_input_->value() && filter_2_->getOnValue()->value())
-      processSerialForward(num_samples);
-    else
-      processParallel(num_samples);
+    constexpr int direct_inputs[] = { kFilter1Input, kFilter2Input, kFilter3Input, kFilter4Input };
+    VoiceFilterRouting routing;
+    bool active[kNumFilters];
+    for (int destination = 0; destination < kNumFilters; ++destination) {
+      active[destination] = filters_[destination]->getOnValue()->value() > 0.5f;
+      if (!active[destination])
+        continue;
+
+      for (int source = 0; source < kNumFilters; ++source) {
+        const auto* route = serial_inputs_[destination][source];
+        if (route && route->value() > 0.5f)
+          routing.connect(destination, source);
+      }
+    }
+
+    unsigned int processed = 0;
+    unsigned int used_as_input = 0;
+    for (int pass = 0; pass < kNumFilters && processed != (1u << kNumFilters) - 1; ++pass) {
+      for (int index = 0; index < kNumFilters; ++index) {
+        const unsigned int direct_bit = 1u << index;
+        const unsigned int dependencies = routing.inputs[index];
+        if ((processed & direct_bit) || (dependencies & ~processed))
+          continue;
+
+        const auto* direct = input(direct_inputs[index])->source;
+        auto* audio = filter_audio_inputs_[index].get();
+        audio->buffer = direct->buffer;
+        if (dependencies) {
+          audio->buffer = audio->owned_buffer.get();
+          utils::copyBuffer(audio->buffer, direct->buffer, num_samples);
+          for (int source = 0; source < kNumFilters; ++source) {
+            if (dependencies & (1u << source))
+              utils::addBuffers(audio->buffer, audio->buffer, filters_[source]->output()->buffer, num_samples);
+          }
+        }
+
+        getLocalProcessor(filters_[index])->process(num_samples);
+        processed |= direct_bit;
+        used_as_input |= dependencies;
+      }
+    }
+
+    auto* out = output()->buffer;
+    utils::zeroBuffer(out, num_samples);
+    for (int index = 0; index < kNumFilters; ++index) {
+      if (active[index] && !(used_as_input & (1u << index)))
+        utils::addBuffers(out, out, filters_[index]->output()->buffer, num_samples);
+    }
   }
 } // namespace vital

@@ -20,7 +20,8 @@
 #include "shaders.h"
 
 OpenGlMultiQuad::OpenGlMultiQuad(int max_quads, Shaders::FragmentShader shader) :
-    target_component_(nullptr), scissor_component_(nullptr), fragment_shader_(shader),
+    target_component_(nullptr), scissor_component_(nullptr), viewport_expansion_(0.0f),
+    fragment_shader_(shader),
     max_quads_(max_quads), num_quads_(max_quads), draw_when_not_visible_(false),
     active_(true), dirty_(false), max_arc_(2.0f), thumb_amount_(0.5f), start_pos_(0.0f), 
     current_alpha_mult_(1.0f), alpha_mult_(1.0f), additive_blending_(false),
@@ -64,6 +65,8 @@ void OpenGlMultiQuad::init(OpenGlWrapper& open_gl) {
   open_gl.context.extensions.glBufferData(GL_ELEMENT_ARRAY_BUFFER, bar_size, indices_.get(), GL_STATIC_DRAW);
 
   shader_ = open_gl.shaders->getShaderProgram(Shaders::kPassthroughVertex, fragment_shader_);
+  if (shader_ == nullptr)
+    return;
   shader_->use();
   color_uniform_ = getUniform(open_gl, *shader_, "color");
   alt_color_uniform_ = getUniform(open_gl, *shader_, "alt_color");
@@ -107,7 +110,19 @@ void OpenGlMultiQuad::destroy(OpenGlWrapper& open_gl) {
 
 void OpenGlMultiQuad::render(OpenGlWrapper& open_gl, bool animate) {
   Component* component = target_component_ ? target_component_ : this;
-  if (!active_ || (!draw_when_not_visible_ && !component->isVisible()) || !setViewPort(component, open_gl))
+
+  // glViewport is what actually clips a quad: anything outside the -1..1 range
+  // is never rasterised, no matter how far the quad coordinates reach or how
+  // wide the scissor is. A glow that has to spill past its component needs the
+  // viewport widened by the same ratio the quad is scaled by.
+  Rectangle<int> viewport_bounds = component->getLocalBounds();
+  if (viewport_expansion_ > 0.0f) {
+    int expand_x = (int)std::round(viewport_expansion_ * component->getWidth() * 0.5f);
+    int expand_y = (int)std::round(viewport_expansion_ * component->getHeight() * 0.5f);
+    viewport_bounds = viewport_bounds.expanded(expand_x, expand_y);
+  }
+  bool viewport_ok = setViewPort(component, viewport_bounds, open_gl);
+  if (!active_ || (!draw_when_not_visible_ && !component->isVisible()) || !viewport_ok)
     return;
 
   Component* scissor_component = scissor_component_;
@@ -120,6 +135,11 @@ void OpenGlMultiQuad::render(OpenGlWrapper& open_gl, bool animate) {
   if (shader_ == nullptr)
     init(open_gl);
 
+  // A shader that failed to build leaves the uniform and attribute handles null,
+  // and the draw below dereferences them without a check.
+  if (shader_ == nullptr || position_ == nullptr || data_ == nullptr || color_uniform_ == nullptr)
+    return;
+
   glEnable(GL_BLEND);
   glEnable(GL_SCISSOR_TEST);
   if (additive_blending_)
@@ -130,8 +150,12 @@ void OpenGlMultiQuad::render(OpenGlWrapper& open_gl, bool animate) {
   if (dirty_) {
     dirty_ = false;
     
-    for (int i = 0; i < num_quads_; ++i)
-      setDimensions(i, getQuadWidth(i), getQuadHeight(i), component->getWidth(), component->getHeight());
+    // The quad is rasterised through the (possibly widened) viewport, so the
+    // shader has to be told that same size or its distance maths runs in a
+    // different scale from the pixels it lands on.
+    for (int i = 0; i < std::min(num_quads_, max_quads_); ++i)
+      setDimensions(i, getQuadWidth(i), getQuadHeight(i),
+                    viewport_bounds.getWidth(), viewport_bounds.getHeight());
 
     open_gl.context.extensions.glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer_);
 
@@ -147,11 +171,13 @@ void OpenGlMultiQuad::render(OpenGlWrapper& open_gl, bool animate) {
   else
     current_alpha_mult_ = std::max(alpha_mult_, current_alpha_mult_ - kAlphaInc);
 
-  float alpha_color_mult = 1.0f;
-  if (alpha_mult_uniform_)
-    alpha_mult_uniform_->set(current_alpha_mult_);
+  float alpha_color_mult = open_gl.opacity;
+  if (alpha_mult_uniform_) {
+    alpha_mult_uniform_->set(current_alpha_mult_ * open_gl.opacity);
+    alpha_color_mult = 1.0f;
+  }
   else
-    alpha_color_mult = current_alpha_mult_;
+    alpha_color_mult *= current_alpha_mult_;
 
   color_uniform_->set(color_.getFloatRed(), color_.getFloatGreen(),
                       color_.getFloatBlue(), alpha_color_mult * color_.getFloatAlpha());
@@ -226,7 +252,8 @@ void OpenGlMultiQuad::render(OpenGlWrapper& open_gl, bool animate) {
     open_gl.context.extensions.glEnableVertexAttribArray(shader_values_->attributeID);
   }
 
-  glDrawElements(GL_TRIANGLES, num_quads_ * kNumIndicesPerQuad, GL_UNSIGNED_INT, nullptr);
+  int draw_quads = std::max(0, std::min(num_quads_, max_quads_));
+  glDrawElements(GL_TRIANGLES, draw_quads * kNumIndicesPerQuad, GL_UNSIGNED_INT, nullptr);
 
   open_gl.context.extensions.glDisableVertexAttribArray(position_->attributeID);
   if (dimensions_)

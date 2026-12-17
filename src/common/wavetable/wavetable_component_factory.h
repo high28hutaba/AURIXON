@@ -45,6 +45,11 @@ class WavetableComponentFactory {
 
     static WavetableComponent* createComponent(ComponentType type);
     static WavetableComponent* createComponent(const std::string& type);
+    // Tables written before 0.3.3 store the component as an index into this
+    // order instead of a name. WavetableCreator::updateJson rewrites those, but
+    // a file whose stored version string is newer than its contents skips that
+    // pass and arrives here with a bare integer.
+    static std::string getLegacyTypeName(int type_index);
     static std::string getComponentName(ComponentType type);
     static ComponentType getSourceType(int type) { return static_cast<ComponentType>(type); }
     static ComponentType getModifierType(int type) {

@@ -1,4 +1,4 @@
-/* Copyright 2013-2019 Matt Tytel
+﻿/* Copyright 2013-2019 Matt Tytel
  *
  * vital is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -87,6 +87,23 @@ LfoSection::LfoSection(String name, std::string value_prepend, LineGenerator* lf
   paint_pattern_->setTextHeightPercentage(0.45f);
   paint_pattern_->setActive(false);
   paint_pattern_->overrideValue(Skin::kTextComponentOffset, 0.0f);
+
+  // Stair generator. Not a synth parameter: picking a step count rewrites the
+  // LFO shape itself, so the preset carries the staircase like any other curve.
+  static const std::string kStairStepNames[] = {
+      "OFF", "2", "3", "4", "5", "6", "8", "12", "16", "32"
+  };
+  stair_steps_ = std::make_unique<TextSelector>("lfo_stair_steps");
+  addSlider(stair_steps_.get());
+  stair_steps_->setRange(0.0, (double)(sizeof(kStairStepNames) / sizeof(kStairStepNames[0]) - 1), 1.0);
+  stair_steps_->setValue(0.0, dontSendNotification);
+  stair_steps_->setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
+  stair_steps_->setStringLookup(kStairStepNames);
+  stair_steps_->setLongStringLookup(kStairStepNames);
+  stair_steps_->setLookAndFeel(TextLookAndFeel::instance());
+  stair_steps_->setTextHeightPercentage(0.45f);
+  stair_steps_->overrideValue(Skin::kTextComponentOffset, 0.0f);
+  stair_steps_->addListener(this);
 
   transpose_tune_divider_ = std::make_unique<OpenGlQuad>(Shaders::kColorFragment);
   addOpenGlComponent(transpose_tune_divider_.get());
@@ -206,7 +223,9 @@ void LfoSection::paintBackground(Graphics& g) {
 
   setLabelFont(g);
   drawLabel(g, TRANS("MODE"), sync_type_->getBounds(), true);
-  drawLabel(g, TRANS("FREQUENCY"), frequency_bounds, true);
+  // 1.6.4 labels this cell TEMPO. The value underneath is the sync rate when
+  // synced and the free rate when not, and TEMPO is what the release calls it.
+  drawLabel(g, TRANS("TEMPO"), frequency_bounds, true);
 
   drawLabelForComponent(g, "DELAY", delay_.get());
   drawLabelForComponent(g, "STEREO", stereo_.get());
@@ -288,9 +307,13 @@ void LfoSection::resized() {
   grid_size_x_->setBounds(grid_size_y_->getX() - title_width - widget_margin, widget_margin, title_width, top_height);
 
   paint_->setBounds(widget_margin, widget_margin, top_height, top_height);
-  int pattern_width = grid_size_x_->getX() - paint_->getRight() - widget_margin;
+  int pattern_area = grid_size_x_->getX() - paint_->getRight() - 2 * widget_margin;
+  int stair_width = jmax(40, (int)(pattern_area * 0.34f));
+  int pattern_width = jmax(1, pattern_area - stair_width);
   paint_pattern_->setPadding(getWidgetMargin());
   paint_pattern_->setBounds(paint_->getRight(), widget_margin, pattern_width, top_height);
+  stair_steps_->setBounds(paint_pattern_->getRight() + widget_margin, widget_margin,
+                          stair_width, top_height);
 
   SynthSection::resized();
   editor_->setSizeRatio(getSizeRatio());
@@ -320,10 +343,44 @@ void LfoSection::sliderValueChanged(Slider* changed_slider) {
     editor_->setGridSizeY(grid_size_y_->getValue());
   else if (changed_slider == paint_pattern_.get())
     editor_->setPaintPattern(getPaintPattern(paint_pattern_->getValue()));
+  else if (changed_slider == stair_steps_.get())
+    applyStair((int)std::round(stair_steps_->getValue()));
   else
     SynthSection::sliderValueChanged(changed_slider);
 
   transpose_tune_divider_->setVisible(sync_->isKeytrack());
+}
+
+void LfoSection::applyStair(int steps) {
+  LineGenerator* model = editor_->getModel();
+  if (model == nullptr || steps < 2)
+    return;
+
+  steps = vital::utils::iclamp(steps, 2, LineGenerator::kMaxPoints / 2);
+  int num_points = steps * 2;
+
+  // Flat segment then a hard jump. The x of the jump is pulled a hair inside
+  // the step boundary so no two points share an x, which the renderer divides
+  // by.
+  model->setSmooth(false);
+  model->setNumPoints(num_points);
+  for (int i = 0; i < steps; ++i) {
+    // Line y runs top to bottom, so the first step has to start at 1 to read as
+    // a rising staircase.
+    float level = 1.0f - (float)i / (steps - 1);
+    float x_start = (float)i / steps;
+    float x_end = (i == steps - 1) ? 1.0f : (float)(i + 1) / steps - 1.0f / (steps * 1000.0f);
+    int first = i * 2;
+    model->setPoint(first, { x_start, level });
+    model->setPoint(first + 1, { x_end, level });
+    model->setPower(first, 0.0f);
+    model->setPower(first + 1, 0.0f);
+  }
+
+  model->render();
+  editor_->resetPositions();
+  editor_->repaint();
+  lfo_smooth_->setToggleState(false, dontSendNotification);
 }
 
 void LfoSection::buttonClicked(Button* clicked_button) {
@@ -359,7 +416,7 @@ void LfoSection::togglePaintMode(bool enabled, bool temporary_switch) {
 }
 
 void LfoSection::importLfo() {
-  FileChooser import_box("Import LFO", LoadSave::getUserLfoDirectory(), String("*.") + vital::kLfoExtension);
+  FileChooser import_box("Import LFO", LoadSave::getUserLfoDirectory(), vital::kLfoExtensionsList);
   if (!import_box.browseForFileToOpen())
     return;
 
@@ -388,7 +445,7 @@ void LfoSection::fileLoaded() {
 }
 
 void LfoSection::prevClicked() {
-  File lfo_file = LoadSave::getShiftedFile(LoadSave::kLfoFolderName, String("*.") + vital::kLfoExtension,
+  File lfo_file = LoadSave::getShiftedFile(LoadSave::kLfoFolderName, vital::kLfoExtensionsList,
                                            "", getCurrentFile(), -1);
   if (lfo_file.exists())
     loadFile(lfo_file);
@@ -397,7 +454,7 @@ void LfoSection::prevClicked() {
 }
 
 void LfoSection::nextClicked() {
-  File lfo_file = LoadSave::getShiftedFile(LoadSave::kLfoFolderName, String("*.") + vital::kLfoExtension,
+  File lfo_file = LoadSave::getShiftedFile(LoadSave::kLfoFolderName, vital::kLfoExtensionsList,
                                            "", getCurrentFile(), 1);
   if (lfo_file.exists())
     loadFile(lfo_file);
@@ -414,7 +471,7 @@ void LfoSection::textMouseDown(const MouseEvent& e) {
   Rectangle<int> bounds(preset_selector_->getRight() - browser_width, -browser_height,
                         browser_width, browser_height);
   bounds = getLocalArea(this, bounds);
-  showPopupBrowser(this, bounds, LoadSave::getLfoDirectories(), String("*.") + vital::kLfoExtension,
+  showPopupBrowser(this, bounds, LoadSave::getLfoDirectories(), vital::kLfoExtensionsList,
                    LoadSave::kLfoFolderName, "");
 }
 

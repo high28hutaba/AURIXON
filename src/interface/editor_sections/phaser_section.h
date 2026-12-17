@@ -32,7 +32,7 @@ class PhaserResponse : public OpenGlLineRenderer {
     static constexpr int kResolution = 256;
     static constexpr int kDefaultVisualSampleRate = 200000;
 
-    PhaserResponse(const vital::output_map& mono_modulations);
+    PhaserResponse(const vital::output_map& mono_modulations, const std::string& cutoff_name);
     virtual ~PhaserResponse();
 
     void init(OpenGlWrapper& open_gl) override;
@@ -41,6 +41,11 @@ class PhaserResponse : public OpenGlLineRenderer {
 
     void mouseDown(const MouseEvent& e) override {
       last_mouse_position_ = e.getPosition();
+    }
+
+    void mouseDoubleClick(const MouseEvent& e) override {
+      if (SynthSection* section = findParentComponentOfClass<SynthSection>())
+        section->toggleGraphExpanded();
     }
 
     void mouseDrag(const MouseEvent& e) override {
@@ -100,6 +105,7 @@ class PhaserResponse : public OpenGlLineRenderer {
     SynthSlider* mix_slider_;
 
     const vital::StatusOutput* phaser_cutoff_;
+    std::string cutoff_name_;
     const vital::Output* filter_mix_output_;
     const vital::Output* resonance_output_;
     const vital::Output* blend_output_;
@@ -117,16 +123,20 @@ class PhaserResponse : public OpenGlLineRenderer {
 
 class PhaserSection : public SynthSection {
   public:
-    PhaserSection(String name, const vital::output_map& mono_modulations);
+    PhaserSection(String name, const vital::output_map& mono_modulations, int instance = 0);
     virtual ~PhaserSection();
 
     void paintBackground(Graphics& g) override;
     void paintBackgroundShadow(Graphics& g) override { if (isActive()) paintTabShadow(g); }
     void resized() override;
     void setActive(bool active) override;
+    void buttonClicked(Button* button) override;
 
   private:
+    void paintGraphChrome(Graphics& g);
+
     std::unique_ptr<SynthButton> on_;
+    std::unique_ptr<OpenGlShapeButton> expand_;
     std::unique_ptr<SynthSlider> frequency_;
     std::unique_ptr<SynthSlider> tempo_;
     std::unique_ptr<TempoSelector> sync_;
@@ -138,6 +148,7 @@ class PhaserSection : public SynthSection {
     std::unique_ptr<SynthSlider> blend_;
 
     std::unique_ptr<PhaserResponse> phaser_response_;
+    Rectangle<int> graph_area_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PhaserSection)
 };

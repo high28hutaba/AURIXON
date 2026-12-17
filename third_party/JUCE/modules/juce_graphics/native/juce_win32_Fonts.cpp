@@ -396,64 +396,96 @@ public:
         if (glyphNumber < 0)
             glyphNumber = defaultGlyph;
 
+        if (dc == nullptr || tm.tmHeight == 0)
+            return false;
+
         GLYPHMETRICS gm;
         // (although GetGlyphOutline returns a DWORD, it may be -1 on failure, so treat it as signed int..)
         auto bufSize = (int) GetGlyphOutline (dc, (UINT) glyphNumber, GGO_NATIVE | GGO_GLYPH_INDEX,
                                               &gm, 0, nullptr, &identityMatrix);
 
-        if (bufSize > 0)
+        if (bufSize <= 0)
+            return false;
+
+        HeapBlock<char> data (bufSize);
+        auto written = (int) GetGlyphOutline (dc, (UINT) glyphNumber, GGO_NATIVE | GGO_GLYPH_INDEX, &gm,
+                                              (DWORD) bufSize, data, &identityMatrix);
+
+        // The second call can fail and leave the buffer allocated but unfilled.
+        // Walking it then reads garbage contour and curve byte counts, which is
+        // how this used to dereference a bogus TTPOLYCURVE pointer.
+        if (written <= 0)
+            return false;
+
+        auto buffer = data.getData();
+        auto bufferEnd = buffer + (size_t) jmin (bufSize, written);
+
+        auto pheader = reinterpret_cast<const TTPOLYGONHEADER*> (buffer);
+
+        auto scaleX = 1.0f / tm.tmHeight;
+        auto scaleY = -scaleX;
+
+        while ((const char*) pheader + sizeof (TTPOLYGONHEADER) <= bufferEnd)
         {
-            HeapBlock<char> data (bufSize);
-            GetGlyphOutline (dc, (UINT) glyphNumber, GGO_NATIVE | GGO_GLYPH_INDEX, &gm,
-                             (DWORD) bufSize, data, &identityMatrix);
+            glyphPath.startNewSubPath (scaleX * pheader->pfxStart.x.value,
+                                       scaleY * pheader->pfxStart.y.value);
 
-            auto pheader = reinterpret_cast<const TTPOLYGONHEADER*> (data.getData());
+            // cb covers the whole contour, header included. Anything shorter is
+            // corrupt; anything longer is clamped so the walk stays in bounds.
+            auto contourSize = (size_t) pheader->cb;
+            if (contourSize < sizeof (TTPOLYGONHEADER))
+                break;
 
-            auto scaleX = 1.0f / tm.tmHeight;
-            auto scaleY = -scaleX;
+            auto curve = (const TTPOLYCURVE*) ((const char*) pheader + sizeof (TTPOLYGONHEADER));
+            auto curveEnd = (const char*) pheader + contourSize;
+            if (curveEnd > bufferEnd)
+                curveEnd = bufferEnd;
 
-            while ((char*) pheader < data + bufSize)
+            while ((const char*) curve + sizeof (TTPOLYCURVE) <= curveEnd)
             {
-                glyphPath.startNewSubPath (scaleX * pheader->pfxStart.x.value,
-                                           scaleY * pheader->pfxStart.y.value);
+                int points = (int) curve->cpfx;
+                // A zero count would advance the pointer by nothing and spin.
+                if (points <= 0)
+                    break;
 
-                auto curve = (const TTPOLYCURVE*) ((const char*) pheader + sizeof (TTPOLYGONHEADER));
-                auto curveEnd = ((const char*) pheader) + pheader->cb;
+                if ((const char*) &(curve->apfx [points]) > curveEnd)
+                    break;
 
-                while ((const char*) curve < curveEnd)
+                if (curve->wType == TT_PRIM_LINE)
                 {
-                    if (curve->wType == TT_PRIM_LINE)
+                    for (int i = 0; i < points; ++i)
+                        glyphPath.lineTo (scaleX * curve->apfx[i].x.value,
+                                          scaleY * curve->apfx[i].y.value);
+                }
+                else if (curve->wType == TT_PRIM_QSPLINE)
+                {
+                    for (int i = 0; i < points - 1; ++i)
                     {
-                        for (int i = 0; i < curve->cpfx; ++i)
-                            glyphPath.lineTo (scaleX * curve->apfx[i].x.value,
-                                              scaleY * curve->apfx[i].y.value);
-                    }
-                    else if (curve->wType == TT_PRIM_QSPLINE)
-                    {
-                        for (int i = 0; i < curve->cpfx - 1; ++i)
+                        auto x2 = scaleX * curve->apfx[i].x.value;
+                        auto y2 = scaleY * curve->apfx[i].y.value;
+                        auto x3 = scaleX * curve->apfx[i + 1].x.value;
+                        auto y3 = scaleY * curve->apfx[i + 1].y.value;
+
+                        if (i < points - 2)
                         {
-                            auto x2 = scaleX * curve->apfx[i].x.value;
-                            auto y2 = scaleY * curve->apfx[i].y.value;
-                            auto x3 = scaleX * curve->apfx[i + 1].x.value;
-                            auto y3 = scaleY * curve->apfx[i + 1].y.value;
-
-                            if (i < curve->cpfx - 2)
-                            {
-                                x3 = 0.5f * (x2 + x3);
-                                y3 = 0.5f * (y2 + y3);
-                            }
-
-                            glyphPath.quadraticTo (x2, y2, x3, y3);
+                            x3 = 0.5f * (x2 + x3);
+                            y3 = 0.5f * (y2 + y3);
                         }
-                    }
 
-                    curve = (const TTPOLYCURVE*) &(curve->apfx [curve->cpfx]);
+                        glyphPath.quadraticTo (x2, y2, x3, y3);
+                    }
                 }
 
-                pheader = (const TTPOLYGONHEADER*) curve;
-
-                glyphPath.closeSubPath();
+                curve = (const TTPOLYCURVE*) &(curve->apfx [points]);
             }
+
+            auto nextHeader = (const char*) pheader + contourSize;
+            if (nextHeader <= (const char*) pheader)
+                break;
+
+            pheader = (const TTPOLYGONHEADER*) nextHeader;
+
+            glyphPath.closeSubPath();
         }
 
         return true;

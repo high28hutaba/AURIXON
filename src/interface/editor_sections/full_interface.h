@@ -31,6 +31,10 @@
 #include "update_check_section.h"
 #include "wavetable_creator.h"
 
+namespace vital {
+  class SoundEngine;
+}
+
 class AboutSection;
 class BankExporter;
 class BendSection;
@@ -54,9 +58,12 @@ class VoiceSection;
 class FullInterface : public SynthSection, public AuthenticationSection::Listener, public HeaderSection::Listener,
                       public DownloadSection::Listener, public UpdateCheckSection::Listener,
                       public EffectsInterface::Listener, public ModulationMatrix::Listener,
-                      public OpenGLRenderer, DragAndDropContainer {
+                      public OpenGLRenderer, DragAndDropContainer, public Timer {
   public:
     static constexpr double kMinOpenGlVersion = 1.4;
+    static constexpr int kQwertyKeyCount = 17;
+    static constexpr int kQwertyBaseNote = 60;
+    static constexpr int kQwertyMidiChannel = 1;
 
     FullInterface(SynthGuiData* synth_gui_data);
 
@@ -70,11 +77,13 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
                                  const vital::output_map& poly_modulations);
 
     virtual void paintBackground(Graphics& g) override;
+    void renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) override;
     void copySkinValues(const Skin& skin);
     void reloadSkin(const Skin& skin);
 
     void repaintChildBackground(SynthSection* child);
     void repaintSynthesisSection();
+    void closePresetMenu();
     void repaintOpenGlBackground(OpenGlComponent* component);
     void redoBackground();
     void checkShouldReposition(bool resize = true);
@@ -101,11 +110,19 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
     void renderOpenGL() override;
     void openGLContextClosing() override;
 
+    bool keyStateChanged(bool is_key_down) override;
+    void timerCallback() override;
+    int getQwertyNote(int index) const;
+    bool pollQwertyOctave();
+    void shiftQwertyOctave(int octaves);
+    void releaseQwertyNotes();
+
     void showAboutSection() override;
     void deleteRequested(File preset) override;
     void tabSelected(int index) override;
     void clearTemporaryTab(int current_tab) override;
     void setPresetBrowserVisibility(bool visible, int current_tab) override;
+    void setLegacyPresetBrowserVisibility(bool visible, int current_tab) override;
     void setBankExporterVisibility(bool visible, int current_tab) override;
     void bankImported() override;
 
@@ -133,9 +150,11 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
     json getWavetableJson(int index);
     bool loadAudioAsWavetable(int index, const String& name, InputStream* audio_stream,
                               WavetableCreator::AudioFileLoadStyle style);
+    void showRackMenu(String title, const PopupItems& items, std::function<void(int)> callback);
     void popupBrowser(SynthSection* owner, Rectangle<int> bounds, std::vector<File> directories,
                       String extensions, std::string passthrough_name, std::string additional_folders_name);
     void popupBrowserUpdate(SynthSection* owner);
+    void popupPresetMenu(Component* source, Point<int> position, bool legacy);
     void popupSelector(Component* source, Point<int> position, const PopupItems& options,
                        std::function<void(int)> callback, std::function<void()> cancel);
     void dualPopupSelector(Component* source, Point<int> position, int width,
@@ -191,7 +210,11 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
     std::unique_ptr<PortamentoSection> portamento_section_;
     std::unique_ptr<VoiceSection> voice_section_;
     std::unique_ptr<PresetBrowser> preset_browser_;
+    std::unique_ptr<PresetBrowser> preset_browser_legacy_;
     std::unique_ptr<PopupBrowser> popup_browser_;
+    std::unique_ptr<class RackCardSelector> rack_card_selector_;
+    std::atomic<double> last_tab_change_ms_ { 0.0 };
+    std::unique_ptr<PresetMenu> preset_menu_;
     std::unique_ptr<SinglePopupSelector> popup_selector_;
     std::unique_ptr<DualPopupSelector> dual_popup_selector_;
     std::unique_ptr<PopupDisplay> popup_display_1_;
@@ -213,6 +236,12 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
     bool animate_;
     bool enable_redo_background_;
     bool needs_download_;
+    vital::SoundEngine* engine_;
+    MidiKeyboardState* keyboard_state_;
+    int qwerty_octave_;
+    bool qwerty_octave_down_;
+    bool qwerty_octave_up_;
+    bool qwerty_down_[kQwertyKeyCount];
     CriticalSection open_gl_critical_section_;
     OpenGLContext open_gl_context_;
     std::unique_ptr<Shaders> shaders_;

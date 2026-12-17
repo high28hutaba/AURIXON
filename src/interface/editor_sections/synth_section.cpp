@@ -17,18 +17,41 @@
 #include "synth_section.h"
 
 #include "skin.h"
+#include "effects_interface.h"
 #include "fonts.h"
 #include "full_interface.h"
 #include "modulation_button.h"
 #include "open_gl_component.h"
 #include "synth_gui_interface.h"
 #include "synth_slider.h"
+#include "synth_constants.h"
 
 SynthSection::SynthSection(const String& name) : Component(name), parent_(nullptr), activator_(nullptr),
                                                  preset_selector_(nullptr), preset_selector_half_width_(false),
                                                  skin_override_(Skin::kNone), size_ratio_(1.0f),
-                                                 active_(true), sideways_heading_(true) {
+                                                 active_(true), graph_expanded_(false),
+                                                 sideways_heading_(true),
+                                                 off_overlay_amount_(kDefaultOffOverlayAmount) {
   setWantsKeyboardFocus(true);
+}
+
+void SynthSection::setGraphExpanded(bool expanded) {
+  if (graph_expanded_ == expanded)
+    return;
+
+  graph_expanded_ = expanded;
+  resized();
+  repaintBackground();
+}
+
+void SynthSection::toggleGraphExpanded() {
+  EffectsInterface* effects = findParentComponentOfClass<EffectsInterface>();
+  if (effects)
+    effects->toggleExpandedPanel(this);
+}
+
+bool SynthSection::graphExpansionAvailable() {
+  return findParentComponentOfClass<EffectsInterface>() != nullptr;
 }
 
 float SynthSection::findValue(Skin::ValueId value_id) const {
@@ -52,7 +75,7 @@ void SynthSection::resized() {
   Component::resized();
   if (off_overlay_) {
     off_overlay_->setBounds(getLocalBounds());
-    off_overlay_->setColor(findColour(Skin::kBackground, true).withMultipliedAlpha(0.8f));
+    off_overlay_->setColor(findColour(Skin::kBackground, true).withMultipliedAlpha(off_overlay_amount_));
   }
   if (activator_)
     activator_->setBounds(getPowerButtonBounds());
@@ -67,7 +90,7 @@ void SynthSection::paint(Graphics& g) { }
 void SynthSection::paintSidewaysHeadingText(Graphics& g) {
   int title_width = findValue(Skin::kTitleWidth);
   g.setColour(findColour(Skin::kHeadingText, true));
-  g.setFont(Fonts::instance()->proportional_light().withPointHeight(size_ratio_ * 14.0f));
+  float font_height = size_ratio_ * 14.0f;
   g.saveState();
   g.setOrigin(Point<int>(0, getHeight()));
   g.addTransform(AffineTransform::rotation(-vital::kPi / 2.0f));
@@ -75,7 +98,15 @@ void SynthSection::paintSidewaysHeadingText(Graphics& g) {
   if (activator_)
     height = getHeight() - title_width / 2;
 
-  g.drawText(getName(), Rectangle<int>(0, 0, height, title_width), Justification::centred, false);
+  // The sideways heading has to fit the section's height, otherwise long names
+  // like "OSC 1 OPTIONS" get clipped at the top of a short row.
+  String name = getName();
+  int estimated_width = (int)(name.length() * font_height * 0.62f);
+  if (estimated_width > height && height > 0 && estimated_width > 0)
+    font_height *= (1.0f * height) / estimated_width;
+
+  g.setFont(Fonts::instance()->proportional_regular().withPointHeight(font_height * 0.80f));
+  g.drawText(name, Rectangle<int>(0, 0, height, title_width), Justification::centred, false);
   g.restoreState();
 }
 
@@ -86,7 +117,10 @@ void SynthSection::paintHeadingText(Graphics& g) {
   }
 
   g.setColour(findColour(Skin::kHeadingText, true));
-  g.setFont(Fonts::instance()->proportional_light().withPointHeight(size_ratio_ * 14.0f));
+  // Vital 1.6.4 sets section headings a touch smaller than the control labels
+  // ("ENV 1" measures 31 px against the label's 33 px); 0.80 of the same point
+  // height lands there once the JUCE point-to-pixel inflation is undone.
+  g.setFont(Fonts::instance()->proportional_regular().withPointHeight(size_ratio_ * 14.0f * 0.80f));
   g.drawText(TRANS(getName()), getTitleBounds(), Justification::centred, false);
 }
 
@@ -130,6 +164,12 @@ void SynthSection::updatePopupBrowser(SynthSection* owner) {
   FullInterface* parent = findParentComponentOfClass<FullInterface>();
   if (parent)
     parent->popupBrowserUpdate(owner);
+}
+
+void SynthSection::showPresetMenu(bool legacy, Point<int> position) {
+  FullInterface* parent = findParentComponentOfClass<FullInterface>();
+  if (parent)
+    parent->popupPresetMenu(this, position, legacy);
 }
 
 void SynthSection::showPopupSelector(Component* source, Point<int> position, const PopupItems& options,
@@ -342,7 +382,7 @@ void SynthSection::drawTextComponentBackground(Graphics& g, Rectangle<int> bound
 
   if (extend_to_label) {
     int label_bottom = bounds.getBottom() + findValue(Skin::kTextComponentLabelOffset);
-    rounding = findValue(Skin::kLabelBackgroundRounding);
+    rounding = findValue(Skin::kLabelBackgroundRounding) * 0.5f;
     g.fillRoundedRectangle(bounds.toFloat(), rounding);
 
     int extend_y = y + bounds.getHeight() / 2;
@@ -494,6 +534,48 @@ void SynthSection::removeSubSection(SynthSection* section) {
     sub_sections_.erase(location);
 }
 
+void SynthSection::setControlInstance(int instance) {
+  if (instance <= 0)
+    return;
+
+  control_instance_ = instance;
+
+  std::map<std::string, SynthSlider*> sliders;
+  for (auto& entry : all_sliders_) {
+    std::string mapped = vital::controlInstanceName(entry.first, instance);
+    entry.second->setName(mapped);
+    sliders[mapped] = entry.second;
+  }
+  all_sliders_ = sliders;
+
+  std::map<std::string, ToggleButton*> buttons;
+  for (auto& entry : all_buttons_) {
+    std::string mapped = vital::controlInstanceName(entry.first, instance);
+    entry.second->setName(mapped);
+    buttons[mapped] = entry.second;
+  }
+  all_buttons_ = buttons;
+
+  std::map<std::string, SynthSlider*> slider_lookup;
+  for (auto& entry : slider_lookup_) {
+    std::string mapped = vital::controlInstanceName(entry.first, instance);
+    entry.second->setName(mapped);
+    slider_lookup[mapped] = entry.second;
+  }
+  slider_lookup_ = slider_lookup;
+
+  std::map<std::string, Button*> button_lookup;
+  for (auto& entry : button_lookup_) {
+    std::string mapped = vital::controlInstanceName(entry.first, instance);
+    entry.second->setName(mapped);
+    button_lookup[mapped] = entry.second;
+  }
+  button_lookup_ = button_lookup;
+
+  for (auto& sub_section : sub_sections_)
+    sub_section->setControlInstance(instance);
+}
+
 void SynthSection::setScrollWheelEnabled(bool enabled) {
   for (auto& slider : slider_lookup_)
     slider.second->setScrollEnabled(enabled);
@@ -539,7 +621,7 @@ void SynthSection::createOffOverlay() {
 }
 
 void SynthSection::paintJointControlSliderBackground(Graphics& g, int x, int y, int width, int height) {
-  float rounding = findValue(Skin::kLabelBackgroundRounding);
+  float rounding = findValue(Skin::kLabelBackgroundRounding) * 0.5f;
   g.setColour(findColour(Skin::kTextComponentBackground, true));
   int widget_margin = findValue(Skin::kWidgetMargin);
   int width1 = width / 2;
@@ -556,7 +638,7 @@ void SynthSection::paintJointControlSliderBackground(Graphics& g, int x, int y, 
 }
 
 void SynthSection::paintJointControlBackground(Graphics& g, int x, int y, int width, int height) {
-  float rounding = findValue(Skin::kLabelBackgroundRounding);
+  float rounding = findValue(Skin::kLabelBackgroundRounding) * 0.5f;
   g.setColour(findColour(Skin::kLabelBackground, true));
   g.fillRect(x + rounding, y * 1.0f, width - 2.0f * rounding, height / 2.0f);
 
@@ -651,7 +733,11 @@ float SynthSection::getKnobSectionHeight() {
 }
 
 float SynthSection::getSliderWidth() {
-  return findValue(Skin::kSliderWidth);
+  // 1.6.4 draws the wave-frame bar 3 px wide; the 1.0.6 bundled default skin
+  // still carries the older 7 px "Slider Width", and jsonToState re-applies it
+  // on every theme load, so pin the ceiling here rather than patching the skin
+  // blob. A theme that asks for something thinner still wins.
+  return jmin(3.0f, findValue(Skin::kSliderWidth));
 }
 
 float SynthSection::getSliderOverlap() {
@@ -750,7 +836,13 @@ int SynthSection::getPixelMultiple() const {
 
 Font SynthSection::getLabelFont() {
   float height = findValue(Skin::kLabelHeight);
-  return Fonts::instance()->proportional_regular().withPointHeight(height);
+  // Vital 1.6.4 draws every control label in Lato Regular at roughly 12.5 px on
+  // this skin ("LEVEL" measures 33 px wide, 9 px of cap). Feeding the same skin
+  // value through withPointHeight lands at ~14 px, which stretched the glyphs
+  // and thinned the stems to roughly 75% ink coverage. The factor restores the
+  // 1.6.4 pixel height; the regular weight restores the stem density.
+  static constexpr float kLabelHeightToVital = 0.86f;
+  return Fonts::instance()->proportional_regular().withPointHeight(height * kLabelHeightToVital);
 }
 
 void SynthSection::setLabelFont(Graphics& g) {
@@ -769,7 +861,7 @@ void SynthSection::drawLabelConnectionForComponents(Graphics& g, Component* left
 }
 
 void SynthSection::drawLabelBackground(Graphics& g, Rectangle<int> bounds, bool text_component) {
-  int background_rounding = findValue(Skin::kLabelBackgroundRounding);
+  int background_rounding = (int)findValue(Skin::kLabelBackgroundRounding);
   g.setColour(findColour(Skin::kLabelBackground, true));
   Rectangle<float> label_bounds = getLabelBackgroundBounds(bounds, text_component).toFloat();
   g.fillRoundedRectangle(label_bounds, background_rounding);

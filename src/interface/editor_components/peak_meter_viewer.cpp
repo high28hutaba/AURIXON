@@ -25,7 +25,16 @@ namespace {
   constexpr float kClampDecay = 0.014f;
   constexpr float kMinDb = -80.0f;
   constexpr float kMaxDb = 6.0f;
-} // namespace;
+
+  float meterPosition(float magnitude) {
+    if (!(magnitude > 0.0f))
+      return -1.0f;
+
+    const float db = vital::utils::magnitudeToDb(magnitude);
+    const float fraction = jlimit(0.0f, 1.0f, (db - kMinDb) / (kMaxDb - kMinDb));
+    return vital::utils::interpolate(-1.0f, 1.0f, fraction * fraction);
+  }
+} // namespace
 
 PeakMeterViewer::PeakMeterViewer(bool left) : shader_(nullptr), clamped_(0.0f), left_(left) {
   addRoundedCorners();
@@ -54,8 +63,10 @@ PeakMeterViewer::~PeakMeterViewer() { }
 void PeakMeterViewer::resized() {
   if (peak_output_ == nullptr || peak_memory_output_ == nullptr) {
     SynthGuiInterface* parent = findParentComponentOfClass<SynthGuiInterface>();
-    peak_output_ = parent->getSynth()->getStatusOutput("peak_meter");
-    peak_memory_output_ = parent->getSynth()->getStatusOutput("peak_meter_memory");
+    if (parent != nullptr) {
+      peak_output_ = parent->getSynth()->getStatusOutput("peak_meter");
+      peak_memory_output_ = parent->getSynth()->getStatusOutput("peak_meter_memory");
+    }
   }
 
   OpenGlComponent::resized();
@@ -93,10 +104,7 @@ void PeakMeterViewer::updateVertices() {
   if (val > 1.0f)
     clamped_ = 1.0f;
 
-  float db = vital::utils::magnitudeToDb(val);
-  float t = std::max((db - kMinDb) / (kMaxDb - kMinDb), 0.0f);
-  t *= t;
-  float position = vital::utils::interpolate(-1.0f, 1.0f, t);
+  const float position = meterPosition(val);
   position_vertices_[0] = -1.0f;
   position_vertices_[2] = -1.0f;
   position_vertices_[4] = position;
@@ -111,25 +119,21 @@ void PeakMeterViewer::updateVerticesMemory() {
   if (val > 1.0f)
     clamped_ = 1.0f;
 
-  float db = vital::utils::magnitudeToDb(val);
-  float t = std::max((db - kMinDb) / (kMaxDb - kMinDb), 0.0f);
-  t *= t;
-  float position = vital::utils::interpolate(-1.0f, 1.0f, t);
+  const float position = meterPosition(val);
   float width = 2.0f / getWidth();
-  position_vertices_[0] = position - width;
-  position_vertices_[2] = position - width;
+  position_vertices_[0] = std::max(-1.0f, position - width);
+  position_vertices_[2] = position_vertices_[0];
   position_vertices_[4] = position;
   position_vertices_[6] = position;
 }
 
 void PeakMeterViewer::render(OpenGlWrapper& open_gl, bool animate) {
-  if (!animate || peak_output_ == nullptr)
+  if (!animate || peak_output_ == nullptr || !setViewPort(open_gl))
     return;
 
   glEnable(GL_BLEND);
-  glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-  
-  setViewPort(open_gl);
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glEnable(GL_SCISSOR_TEST);
   shader_->use();
 
   Colour color_from, color_to;
@@ -138,8 +142,10 @@ void PeakMeterViewer::render(OpenGlWrapper& open_gl, bool animate) {
     color_to = findColour(Skin::kWidgetAccent2, true);
   }
   else {
-    color_from = findColour(Skin::kWidgetSecondary1, true);
-    color_to = findColour(Skin::kWidgetSecondary2, true);
+    const Colour bar = findColour(Skin::kBar, true);
+    color_from = bar.isTransparent() ? findColour(Skin::kWidgetSecondary1, true) : bar;
+    color_to = bar.isTransparent() ? findColour(Skin::kWidgetSecondary2, true)
+                                  : bar.interpolatedWith(Colours::white, 0.24f);
   }
 
   color_from_->set(color_from.getFloatRed(), color_from.getFloatGreen(),
@@ -149,9 +155,16 @@ void PeakMeterViewer::render(OpenGlWrapper& open_gl, bool animate) {
 
   updateVertices();
   draw(open_gl);
-  updateVerticesMemory();
-  draw(open_gl);
+  if (peak_memory_output_ != nullptr) {
+    const Colour marker = color_to.interpolatedWith(Colours::white, 0.45f);
+    color_from_->set(marker.getFloatRed(), marker.getFloatGreen(), marker.getFloatBlue(), marker.getFloatAlpha());
+    color_to_->set(marker.getFloatRed(), marker.getFloatGreen(), marker.getFloatBlue(), marker.getFloatAlpha());
+    updateVerticesMemory();
+    draw(open_gl);
+  }
 
+  glDisable(GL_SCISSOR_TEST);
+  glDisable(GL_BLEND);
   clamped_ = vital::utils::max(clamped_ - kClampDecay, 0.0f);
 
   float rounding = std::min(getHeight() / 3.0f, findValue(Skin::kWidgetRoundedCorner) * 0.5f);

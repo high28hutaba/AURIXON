@@ -197,7 +197,7 @@ class VoiceSettings : public SynthSection {
       SynthSection::paintBackground(g);
 
       g.setColour(findColour(Skin::kTextComponentBackground, true));
-      g.fillRoundedRectangle(mpe_enabled_->getBounds().toFloat(), findValue(Skin::kLabelBackgroundRounding));
+      g.fillRoundedRectangle(mpe_enabled_->getBounds().toFloat(), findValue(Skin::kLabelBackgroundRounding) * 0.5f);
 
       drawTextComponentBackground(g, voice_priority_->getBounds(), true);
       drawTextComponentBackground(g, voice_override_->getBounds(), true);
@@ -319,7 +319,7 @@ class OversampleSettings : public SynthSection {
       SynthSection::paintBackground(g);
 
       g.setColour(findColour(Skin::kTextComponentBackground, true));
-      float rounding = findValue(Skin::kLabelBackgroundRounding);
+      float rounding = findValue(Skin::kLabelBackgroundRounding) * 0.5f;
       g.fillRoundedRectangle(oversampling_1x_->getBounds().toFloat(), rounding);
       g.fillRoundedRectangle(oversampling_2x_->getBounds().toFloat(), rounding);
       g.fillRoundedRectangle(oversampling_4x_->getBounds().toFloat(), rounding);
@@ -453,14 +453,16 @@ class DisplaySettings : public SynthSection {
       int width = getWidth() - 2 * widget_margin;
       int x = widget_margin;
 
-      int y = title_width + widget_margin;
+      // The section is only as tall as the knob row, so a full title width would
+      // leave no room for the selectors. Cap the title band at half the height.
+      int y = jmin(title_width + widget_margin, getHeight() / 2);
       int bottom = getHeight() - widget_margin;
+      int content_height = jmax(0, bottom - y);
+      int half_width = jmax(0, (width - widget_margin) / 2);
 
-      int frequency_height = (bottom - y - widget_margin) / 2;
-
-      frequency_display_->setBounds(x, y, width, frequency_height);
-      int skin_y = y + frequency_height + widget_margin;
-      skin_->setBounds(x, skin_y, width, bottom - skin_y);
+      frequency_display_->setBounds(x, y, half_width, content_height);
+      skin_->setBounds(x + half_width + widget_margin, y,
+                       jmax(0, width - half_width - widget_margin), content_height);
     }
 
     void setDisplayValue(Skin::ValueId id, float value) {
@@ -495,7 +497,7 @@ class DisplaySettings : public SynthSection {
           loadSkin(skin);
         }
         else if (skin_->getValue() == skins_.size() + 1) {
-          FileChooser open_box("Open Skin", File(), String("*.") + vital::kSkinExtension);
+          FileChooser open_box("Open Skin", File(), vital::kSkinExtensionsList);
           if (open_box.browseForFileToOpen()) {
             File skin_file = open_box.getResult();
             skin_file.copyFileTo(LoadSave::getDefaultSkin());
@@ -532,6 +534,75 @@ class DisplaySettings : public SynthSection {
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DisplaySettings)
 };
 
+namespace {
+  // Vector scope for the analysis panel. Plots the stereo field as a goniometer:
+  // side (left minus right) across, mid (left plus right) up. Mono content draws
+  // a vertical line, out-of-phase content draws horizontal.
+  class StereoImager : public OpenGlLineRenderer {
+    public:
+      static constexpr int kResolution = 512;
+
+      StereoImager() : OpenGlLineRenderer(kResolution), left_(), right_(), memory_(nullptr) {
+        setFill(true);
+        addRoundedCorners();
+      }
+
+      virtual ~StereoImager() = default;
+
+      void setAudioMemory(const vital::StereoMemory* memory) { memory_ = memory; }
+
+      void paintBackground(Graphics& g) override {
+        OpenGlLineRenderer::paintBackground(g);
+
+        int width = getWidth();
+        int height = getHeight();
+        g.setColour(findColour(Skin::kLightenScreen, true).withMultipliedAlpha(0.6f));
+        g.fillRect(width / 2, 0, 1, height);
+        g.fillRect(0, height / 2, width, 1);
+      }
+
+      void render(OpenGlWrapper& open_gl, bool animate) override {
+        setLineWidth(findValue(Skin::kWidgetLineWidth));
+        setFillCenter(-1.0f);
+        setColor(findColour(Skin::kWidgetPrimary1, true));
+        Colour fill_color = findColour(Skin::kWidgetPrimary2, true);
+        float fill_fade = 0.0f;
+        if (parent_)
+          fill_fade = parent_->findValue(Skin::kWidgetFillFade);
+        setFillColors(fill_color.withMultipliedAlpha(1.0f - fill_fade), fill_color);
+
+        float width = getWidth();
+        float half_height = getHeight() * 0.5f;
+
+        if (memory_) {
+          memory_->readSamples(left_, kResolution, 0, 0);
+          memory_->readSamples(right_, kResolution, 0, 1);
+        }
+        else {
+          for (int i = 0; i < kResolution; ++i) {
+            left_[i] = 0.0f;
+            right_[i] = 0.0f;
+          }
+        }
+
+        for (int i = 0; i < kResolution; ++i) {
+          float side = 0.5f * (left_[i] - right_[i]);
+          float mid = 0.5f * (left_[i] + right_[i]);
+          setXAt(i, width * (0.5f + 0.5f * side));
+          setYAt(i, half_height * (1.0f - mid));
+        }
+
+        OpenGlLineRenderer::render(open_gl, true);
+        renderCorners(open_gl, animate);
+      }
+
+    private:
+      float left_[kResolution];
+      float right_[kResolution];
+      const vital::StereoMemory* memory_;
+  };
+}
+
 class OutputDisplays : public SynthSection {
   public:
     OutputDisplays() : SynthSection("ANALYSIS") {
@@ -542,6 +613,9 @@ class OutputDisplays : public SynthSection {
 
       spectrogram_ = std::make_unique<Spectrogram>();
       addOpenGlComponent(spectrogram_.get());
+
+      stereo_imager_ = std::make_unique<StereoImager>();
+      addOpenGlComponent(stereo_imager_.get());
     }
 
     void paintBackgroundShadow(Graphics& g) override { paintTabShadow(g); }
@@ -552,13 +626,17 @@ class OutputDisplays : public SynthSection {
       int widget_margin = getWidgetMargin();
       int x = widget_margin;
       int width = getWidth() - 2 * widget_margin;
-      int oscilloscope_y = getTitleWidth() + widget_margin;
-      int oscilloscope_height = (getHeight() - oscilloscope_y) / 2;
-      oscilloscope_->setBounds(x, oscilloscope_y, width, oscilloscope_height);
+      int top = getTitleWidth() + widget_margin;
+      int total_height = getHeight() - top - widget_margin;
+      int section_height = std::max(1, (total_height - 2 * widget_margin) / 3);
+
+      oscilloscope_->setBounds(x, top, width, section_height);
 
       int spectrogram_y = oscilloscope_->getBottom() + widget_margin;
-      int spectrogram_height = getHeight() - spectrogram_y - widget_margin;
-      spectrogram_->setBounds(x, spectrogram_y, width, spectrogram_height);
+      spectrogram_->setBounds(x, spectrogram_y, width, section_height);
+
+      int imager_y = spectrogram_->getBottom() + widget_margin;
+      stereo_imager_->setBounds(x, imager_y, width, std::max(1, getHeight() - imager_y - widget_margin));
     }
 
     void setOscilloscopeMemory(const vital::poly_float* memory) {
@@ -567,38 +645,66 @@ class OutputDisplays : public SynthSection {
 
     void setAudioMemory(const vital::StereoMemory* memory) {
       spectrogram_->setAudioMemory(memory);
+      stereo_imager_->setAudioMemory(memory);
     }
 
   private:
     std::unique_ptr<Oscilloscope> oscilloscope_;
     std::unique_ptr<Spectrogram> spectrogram_;
+    std::unique_ptr<StereoImager> stereo_imager_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OutputDisplays)
 };
 
+class MasterControlsContainer : public SynthSection {
+  public:
+    MasterControlsContainer(String name) : SynthSection(name) { }
+
+    void paintBackground(Graphics& g) override {
+      g.fillAll(findColour(Skin::kBackground, true));
+      paintChildrenShadows(g);
+      paintChildrenBackgrounds(g);
+    }
+};
+
 MasterControlsInterface::MasterControlsInterface(
     const vital::output_map& mono_modulations,
-    const vital::output_map& poly_modulations, bool synth) : SynthSection("master_controls") {
+    const vital::output_map& poly_modulations, bool synth) : SynthSection("master_controls"),
+                                                            content_height_(0) {
+  container_ = std::make_unique<MasterControlsContainer>("advanced_container");
+
+  viewport_ = std::make_unique<Viewport>();
+  addAndMakeVisible(viewport_.get());
+  viewport_->setViewedComponent(container_.get(), false);
+  viewport_->setScrollBarsShown(false, false, true, false);
 
   if (synth) {
     for (int i = 0; i < vital::kNumOscillators; ++i) {
       oscillator_advanceds_[i] = std::make_unique<OscillatorAdvancedSection>(i + 1, mono_modulations,
                                                                              poly_modulations);
-      addSubSection(oscillator_advanceds_[i].get());
+      container_->addSubSection(oscillator_advanceds_[i].get());
     }
   }
 
   voice_settings_ = std::make_unique<VoiceSettings>();
-  addSubSection(voice_settings_.get());
+  container_->addSubSection(voice_settings_.get());
 
   oversample_settings_ = std::make_unique<OversampleSettings>();
-  addSubSection(oversample_settings_.get());
+  container_->addSubSection(oversample_settings_.get());
 
   display_settings_ = std::make_unique<DisplaySettings>();
-  addSubSection(display_settings_.get());
+  container_->addSubSection(display_settings_.get());
 
   output_displays_ = std::make_unique<OutputDisplays>();
-  addSubSection(output_displays_.get());
+  container_->addSubSection(output_displays_.get());
+
+  addSubSection(container_.get(), false);
+
+  scroll_bar_ = std::make_unique<OpenGlScrollBar>();
+  scroll_bar_->setShrinkLeft(true);
+  addAndMakeVisible(scroll_bar_.get());
+  addOpenGlComponent(scroll_bar_->getGlComponent());
+  scroll_bar_->addListener(this);
 
   setOpaque(false);
   setSkinOverride(Skin::kAdvanced);
@@ -607,31 +713,172 @@ MasterControlsInterface::MasterControlsInterface(
 MasterControlsInterface::~MasterControlsInterface() { }
 
 void MasterControlsInterface::paintBackground(Graphics& g) {
-  paintChildrenBackgrounds(g);
+  Colour background = findColour(Skin::kBackground, true);
+  g.setColour(background);
+  g.fillRect(getLocalBounds().withRight(getWidth() - findValue(Skin::kLargePadding) / 2));
+
+  redoBackgroundImage();
+}
+
+void MasterControlsInterface::redoBackgroundImage() {
+  if (container_->getWidth() <= 0 || container_->getHeight() <= 0)
+    return;
+
+  Colour background = findColour(Skin::kBackground, true);
+  int mult = getPixelMultiple();
+  Image background_image = Image(Image::ARGB, container_->getWidth() * mult,
+                                 container_->getHeight() * mult, true);
+
+  Graphics background_graphics(background_image);
+  background_graphics.addTransform(AffineTransform::scale(mult));
+  background_graphics.fillAll(background);
+  container_->paintBackground(background_graphics);
+  background_.setOwnImage(background_image);
+}
+
+int MasterControlsInterface::contentHeight() const {
+  return content_height_;
 }
 
 void MasterControlsInterface::resized() {
+  ScopedLock lock(open_gl_critical_section_);
+
   SynthSection::resized();
   int large_padding = findValue(Skin::kLargePadding);
   int padding = findValue(Skin::kPadding);
-  int settings_top = padding;
-  if (oscillator_advanceds_[vital::kNumOscillators - 1])
-    settings_top = oscillator_advanceds_[vital::kNumOscillators - 1]->getBottom() + large_padding;
+  int shadow_width = getComponentShadowWidth();
 
-  int settings_height = getHeight() - settings_top;
-  int panel_width = getWidth() * 0.22f;
+  int viewport_width = jmax(1, getWidth() - large_padding + shadow_width);
+  viewport_->setBounds(0, 0, viewport_width, getHeight());
+
+  int width = jmax(1, viewport_->getWidth() - padding);
+  int knob_section_height = (int)voice_settings_->getKnobSectionHeight();
+  int widget_margin = voice_settings_->getWidgetMargin();
+
+  int y = 0;
+  if (oscillator_advanceds_[0]) {
+    // Full two-row oscillator panels, the way the stock layout reads: options on
+    // top, unison and the five knobs underneath. Squeezing five of them into the
+    // visible height crushed both rows, so the column scrolls instead.
+    int oscillator_margin = oscillator_advanceds_[0]->findValue(Skin::kWidgetMargin);
+    int oscillator_height = jmax(1, 2 * (int)oscillator_advanceds_[0]->getKnobSectionHeight() -
+                                    oscillator_margin);
+    for (int i = 0; i < vital::kNumOscillators; ++i) {
+      oscillator_advanceds_[i]->setBounds(0, y, width, oscillator_height);
+      y += oscillator_height + padding;
+    }
+    y += large_padding - padding;
+  }
+
+  int settings_top = y;
+  int natural_settings = (int)(getTitleWidth() + widget_margin + 3.6f * knob_section_height);
+  int available = jmax(natural_settings, viewport_->getHeight() - settings_top);
+  int settings_height = available;
+
+  int panel_width = width * 0.22f;
   voice_settings_->setBounds(0, settings_top, panel_width, settings_height);
   int oversample_x = voice_settings_->getRight() + padding;
-  int display_height = getTitleWidth() + getWidgetMargin() + 1.5 * getKnobSectionHeight();
-  int oversample_height = settings_height - display_height - padding;
+
+  int display_height = (int)(getTitleWidth() + widget_margin + 1.5f * knob_section_height);
+  display_height = jmin(display_height, jmax(0, settings_height - padding));
+  int oversample_height = jmax(0, settings_height - display_height - padding);
 
   oversample_settings_->setBounds(oversample_x, settings_top, panel_width, oversample_height);
   int display_y = oversample_settings_->getBottom() + padding;
   display_settings_->setBounds(oversample_x, display_y, panel_width, display_height);
 
   int displays_x = display_settings_->getRight() + padding;
-  int displays_width = getWidth() - displays_x;
+  int displays_width = jmax(1, width - displays_x);
   output_displays_->setBounds(displays_x, settings_top, displays_width, settings_height);
+
+  content_height_ = settings_top + settings_height;
+  container_->setBounds(0, 0, width + padding, content_height_);
+
+  scroll_bar_->setBounds(getWidth() - large_padding + 1, 0, large_padding - 2, getHeight());
+  scroll_bar_->setColor(findColour(Skin::kBodyText, true).withAlpha(0.45f));
+  scroll_bar_->getGlComponent()->setBounds(scroll_bar_->getBounds());
+
+  container_->setScrollWheelEnabled(false);
+
+  int max_scroll = jmax(0, content_height_ - viewport_->getHeight());
+  Point<int> position = viewport_->getViewPosition();
+  viewport_->setViewPosition(Point<int>(0, jlimit(0, max_scroll, position.y)));
+
+  setScrollBarRange();
+
+  if (last_background_width_ != container_->getWidth() ||
+      last_background_height_ != container_->getHeight()) {
+    last_background_width_ = container_->getWidth();
+    last_background_height_ = container_->getHeight();
+    redoBackgroundImage();
+  }
+}
+
+void MasterControlsInterface::visibilityChanged() {
+  SynthSection::visibilityChanged();
+
+  if (isVisible()) {
+    setScrollBarRange();
+    redoBackgroundImage();
+  }
+}
+
+void MasterControlsInterface::setScrollBarRange() {
+  if (scroll_bar_ == nullptr || viewport_ == nullptr)
+    return;
+
+  scroll_bar_->setRangeLimits(0.0, std::max(1, content_height_));
+  scroll_bar_->setCurrentRange(viewport_->getViewPositionY(), viewport_->getHeight(),
+                               dontSendNotification);
+}
+
+void MasterControlsInterface::scrollBarMoved(ScrollBar* scroll_bar, double range_start) {
+  if (scroll_bar != scroll_bar_.get())
+    return;
+
+  viewport_->setViewPosition(Point<int>(0, (int)range_start));
+}
+
+void MasterControlsInterface::initOpenGlComponents(OpenGlWrapper& open_gl) {
+  background_.init(open_gl);
+  SynthSection::initOpenGlComponents(open_gl);
+}
+
+void MasterControlsInterface::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) {
+  ScopedLock lock(open_gl_critical_section_);
+
+  OpenGlComponent::setViewPort(viewport_.get(), open_gl);
+
+  if (background_.getImageWidth() > 0 && container_->getWidth() > 0 && viewport_->getHeight() > 0) {
+    float image_width = vital::utils::nextPowerOfTwo(background_.getImageWidth());
+    float image_height = vital::utils::nextPowerOfTwo(background_.getImageHeight());
+    int mult = getPixelMultiple();
+    float width_ratio = image_width / (container_->getWidth() * mult);
+    float height_ratio = image_height / (viewport_->getHeight() * mult);
+    float y_offset = (2.0f * viewport_->getViewPositionY()) / jmax(1, getHeight());
+
+    background_.setTopLeft(-1.0f, 1.0f + y_offset);
+    background_.setTopRight(-1.0f + 2.0f * width_ratio, 1.0f + y_offset);
+    background_.setBottomLeft(-1.0f, 1.0f - 2.0f * height_ratio + y_offset);
+    background_.setBottomRight(-1.0f + 2.0f * width_ratio, 1.0f - 2.0f * height_ratio + y_offset);
+
+    background_.setColor(Colours::white);
+    background_.drawImage(open_gl);
+  }
+
+  SynthSection::renderOpenGlComponents(open_gl, animate);
+}
+
+void MasterControlsInterface::destroyOpenGlComponents(OpenGlWrapper& open_gl) {
+  background_.destroy(open_gl);
+  SynthSection::destroyOpenGlComponents(open_gl);
+}
+
+void MasterControlsInterface::setOscillatorBounds(int index, Rectangle<int> bounds) {
+  // Rows are laid out inside the scrolled container now, so the synthesis bounds
+  // no longer place them. Kept so the caller does not have to change.
+  (void)index;
+  (void)bounds;
 }
 
 void MasterControlsInterface::passOscillatorSection(int index, const OscillatorSection* oscillator) {

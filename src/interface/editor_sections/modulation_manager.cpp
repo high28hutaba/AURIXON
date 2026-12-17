@@ -42,69 +42,77 @@ namespace {
 class ExpandModulationButton : public OpenGlToggleButton {
   public:
     ExpandModulationButton() : OpenGlToggleButton("expand modulation"),
-                               num_sliders_(0), amount_quad_(Shaders::kRingFragment) {
+                               amount_quad_(Shaders::kModulationMarkerFragment) {
       setLightenButton();
       setTriggeredOnMouseDown(true);
       setMouseClickGrabsKeyboardFocus(false);
       amount_quad_.setTargetComponent(this);
-      amount_quad_.setThickness(2.0f);
+      amount_quad_.setMaxArc(SynthSlider::kRotaryAngle);
     }
 
     int getNumColumns(int num_sliders) {
-      float height_width_ratio = getHeight() * 1.0f / getWidth();
-
-      int columns = 1;
-      while (columns * (int)(height_width_ratio * columns) < num_sliders)
-        columns++;
-      return columns;
+      return std::max(1, std::min(num_sliders, ModulationButton::kModulationKnobColumns));
     }
 
     void setSliders(std::vector<ModulationAmountKnob*> sliders) {
-      sliders_ = sliders;
       for (int i = 0; i < sliders.size(); ++i)
-        colors_[i] = sliders_[i]->findColour(Skin::kRotaryArc, true);
-      num_sliders_ = static_cast<int>(sliders_.size());
+        colors_[i] = sliders[i]->findColour(Skin::kRotaryArc, true);
+
+      setTooltip("Show all " + String(static_cast<int>(sliders.size())) + " modulation assignments");
+      sliders_ = std::move(sliders);
     }
 
     std::vector<ModulationAmountKnob*> getSliders() { return sliders_; }
 
     void renderSliderQuads(OpenGlWrapper& open_gl, bool animate) {
-      int num_sliders = num_sliders_;
-
+      constexpr float kMinimumCell = 10.0f;
+      constexpr float kMaximumKnob = 13.0f;
+      int num_sliders = static_cast<int>(sliders_.size());
       float width = getWidth();
       float height = getHeight();
+      if (num_sliders == 0 || width < 5.0f || height < 5.0f)
+        return;
 
-      int columns = getNumColumns(num_sliders);
-      float cell_width = width / columns;
-      int rows = (num_sliders + columns - 1) / columns;
-      int y_offset = (height - (rows * cell_width)) / 2;
-      float gl_width = 2.0f * cell_width / width;
-      float gl_height = 2.0f * cell_width / height;
+      int max_columns = std::max(1, static_cast<int>(width / kMinimumCell));
+      int max_rows = std::max(1, static_cast<int>(height / kMinimumCell));
+      int preferred_columns = getNumColumns(num_sliders);
+      int required_columns = (num_sliders + max_rows - 1) / max_rows;
+      int columns = std::min(max_columns, std::max(preferred_columns, required_columns));
+      int visible = std::min(num_sliders, columns * max_rows);
+      int rows = (visible + columns - 1) / columns;
+      float pitch_x = std::min(17.0f, width / columns);
+      float pitch_y = std::min(16.0f, height / rows);
+      float diameter = std::min(kMaximumKnob, std::min(pitch_x, pitch_y) - 2.0f);
+      float gl_width = 2.0f * diameter / width;
+      float gl_height = 2.0f * diameter / height;
 
-      int row = 0;
-      int column = 0;
-      for (int i = 0; i < num_sliders; ++i) {
-        float x = column * cell_width;
-        float y = height - y_offset - (row + 1) * cell_width;
+      Colour body = findColour(Skin::kRotaryBody, true);
+      Colour groove = findColour(Skin::kRotaryArcUnselected, true);
+      amount_quad_.setBackgroundColor(body);
 
-        amount_quad_.setColor(colors_[i]);
-        amount_quad_.setAltColor(colors_[i].withMultipliedAlpha(0.5f));
+      for (int i = 0; i < visible; ++i) {
+        int row = i / columns;
+        int column = i % columns;
+        int row_items = std::min(columns, visible - row * columns);
+        float x = (width - row_items * pitch_x) * 0.5f + (column + 0.5f) * pitch_x - diameter * 0.5f;
+        float y = (height - rows * pitch_y) * 0.5f + (row + 0.5f) * pitch_y - diameter * 0.5f;
+        bool overflow = i == visible - 1 && visible < num_sliders;
+        Colour accent = colors_[i];
+        if (sliders_[i]->isBypass())
+          accent = accent.withSaturation(0.0f);
+        amount_quad_.setColor(accent);
+        amount_quad_.setAltColor(groove.interpolatedWith(accent, 0.28f));
+        amount_quad_.setThumbColor(accent.interpolatedWith(Colours::white, 0.45f));
+        amount_quad_.setShaderValue(0, sliders_[i]->getValue());
+        amount_quad_.setShaderValue(0, overflow ? 1.0f : 0.0f, 1);
         amount_quad_.setQuad(0, 2.0f * x / width - 1.0f, 1.0f - 2.0f * y / height - gl_height, gl_width, gl_height);
         amount_quad_.render(open_gl, animate);
-
-        column++;
-        if (column >= columns) {
-          row++;
-          column = 0;
-        }
       }
     }
 
   private:
     std::vector<ModulationAmountKnob*> sliders_;
-    int num_sliders_;
     Colour colors_[vital::kMaxModulationConnections];
-
     OpenGlQuad amount_quad_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ExpandModulationButton)
@@ -113,7 +121,6 @@ class ExpandModulationButton : public OpenGlToggleButton {
 class ModulationDestination : public Component {
   public:
     ModulationDestination(SynthSlider* source) : destination_slider_(source), margin_(0), index_(0),
-                                                 size_multiple_(1.0f),
                                                  active_(false), rectangle_(false), rotary_(true) {
       setName(source->getName());
     }
@@ -124,11 +131,6 @@ class ModulationDestination : public Component {
     SynthSlider* getDestinationSlider() { return destination_slider_; }
     void setActive(bool active) { active_ = active; }
 
-    void setSizeMultiple(float multiple) {
-      size_multiple_ = multiple;
-      repaint();
-    }
-
     Rectangle<float> getFillBounds() {
       static constexpr float kBufferPercent = 0.4f;
 
@@ -137,7 +139,8 @@ class ModulationDestination : public Component {
 
       if (!rectangle_ && rotary_) {
         float offset = destination_slider_->findValue(Skin::kKnobOffset);
-        float rotary_width = size_multiple_ * destination_slider_->findValue(Skin::kKnobModMeterArcSize);
+        float rotary_width = destination_slider_->getKnobSizeScale() *
+                             destination_slider_->findValue(Skin::kKnobModMeterArcSize);
         float x = (width - rotary_width) / 2.0f;
         float y = offset + (height - rotary_width) / 2.0f;
         return Rectangle<float>(x, y, rotary_width, rotary_width);
@@ -177,7 +180,6 @@ class ModulationDestination : public Component {
     SynthSlider* destination_slider_;
     int margin_;
     int index_;
-    float size_multiple_;
     bool active_;
     bool rectangle_;
     bool rotary_;
@@ -240,17 +242,20 @@ void ModulationAmountKnob::mouseDown(const MouseEvent& e) {
       listener->mouseDown(this);
   }
   else {
+    // Claim the ring before the press runs the rest of the chain: pressing an
+    // amount knob reassigns the current modulator, and that pass would hide this
+    // ring before the edit is registered.
+    editing_ = true;
     SynthSlider::mouseDown(e);
     MouseInputSource source = e.source;
 
     if (source.isMouse() && source.canDoUnboundedMovement()) {
-      editing_ = true;
       source.hideCursor();
       source.enableUnboundedMouseMovement(true);
       mouse_down_position_ = e.getScreenPosition();
-      for (SliderListener* listener : slider_listeners_)
-        listener->beginModulationEdit(this);
     }
+    for (SliderListener* listener : slider_listeners_)
+      listener->beginModulationEdit(this);
   }
 }
 
@@ -262,10 +267,14 @@ void ModulationAmountKnob::mouseUp(const MouseEvent& e) {
     if (source.isMouse() && source.canDoUnboundedMovement()) {
       source.showMouseCursor(MouseCursor::NormalCursor);
       source.enableUnboundedMouseMovement(false);
-      if (getScreenBounds().contains(e.getScreenPosition()))
-        editing_ = false;
       source.setScreenPosition(mouse_down_position_.toFloat());
     }
+
+    // The press owns the ring until the button comes up, not until the pointer
+    // wanders off it. Releasing hands the ring back to the normal layout pass.
+    editing_ = false;
+    for (SliderListener* listener : slider_listeners_)
+      listener->endModulationEdit(this);
   }
 }
 
@@ -274,7 +283,6 @@ void ModulationAmountKnob::mouseExit(const MouseEvent& e) {
     for (SliderListener* listener : slider_listeners_)
       listener->endModulationEdit(this);
   }
-  editing_ = false;
   SynthSlider::mouseExit(e);
 }
 
@@ -312,6 +320,13 @@ void ModulationAmountKnob::handleModulationMenuCallback(int result) {
 }
 
 void ModulationAmountKnob::makeVisible(bool visible) {
+  // While the ring is being dragged the value under it is changing, so a layout
+  // pass that fires mid-drag must not take it off screen. 1.6.4 keeps the ring
+  // put and lets the sweep follow the value; hiding it is what made the drag
+  // read as "the number changes but the ring does not".
+  if (editing_ && !visible)
+    return;
+
   if (visible == showing_)
     return;
 
@@ -321,6 +336,9 @@ void ModulationAmountKnob::makeVisible(bool visible) {
 }
 
 void ModulationAmountKnob::hideImmediately() {
+  if (editing_)
+    return;
+
   setAlpha(0.0f, true);
   showing_ = false;
   hovering_ = false;
@@ -338,9 +356,6 @@ void ModulationAmountKnob::setCurrentModulator(bool current) {
 void ModulationAmountKnob::setDestinationComponent(Component* component, const std::string& name) {
   color_component_ = component;
   setPopupPrefix(vital::Parameters::getDisplayName(name) + ": ");
-  
-  if (color_component_)
-    setColour(Skin::kRotaryArc, color_component_->findColour(Skin::kRotaryArc, true));
 }
 
 Colour ModulationAmountKnob::getInternalColor() {
@@ -364,7 +379,7 @@ ModulationManager::ModulationManager(
                                           editing_rotary_amount_quad_(Shaders::kRotaryModulationFragment),
                                           editing_linear_amount_quad_(Shaders::kLinearModulationFragment),
                                           modifying_(false), dragging_(false), changing_hover_modulation_(false),
-                                          current_modulator_(nullptr) {
+                                          current_modulator_(nullptr), editing_amount_slider_(nullptr) {
   current_modulator_quad_.setQuad(0, -1.0f, -1.0f, 2.0f, 2.0f);
   drag_quad_.setTargetComponent(this);
   editing_rotary_amount_quad_.setTargetComponent(this);
@@ -432,7 +447,7 @@ ModulationManager::ModulationManager(
     rotary_destinations_[rotary_meters.first]->setAlpha(0.0f, true);
 
     rotary_meters_[rotary_meters.first] = std::make_unique<OpenGlMultiQuad>(rotary_meters.second,
-                                                                            Shaders::kRotaryModulationFragment);
+                                                                            Shaders::kLiveModulationFragment);
     rotary_meters_[rotary_meters.first]->setTargetComponent(this);
     rotary_meters_[rotary_meters.first]->setScissorComponent(rotary_meters.first);
   }
@@ -444,7 +459,7 @@ ModulationManager::ModulationManager(
     linear_destinations_[linear_meters.first]->setAlpha(0.0f, true);
 
     linear_meters_[linear_meters.first] = std::make_unique<OpenGlMultiQuad>(linear_meters.second,
-                                                                            Shaders::kLinearModulationFragment);
+                                                                            Shaders::kLiveModulationFragment);
     linear_meters_[linear_meters.first]->setTargetComponent(this);
     linear_meters_[linear_meters.first]->setScissorComponent(linear_meters.first);
   }
@@ -521,7 +536,6 @@ void ModulationManager::createModulationSlider(std::string name, SynthSlider* sl
   modulation_destinations_->addAndMakeVisible(destination.get());
   destination->setRectangle(slider->isTextOrCurve());
   destination->setRotary(slider->isRotary());
-  destination->setSizeMultiple(slider->getKnobSizeScale());
 
   destination_lookup_[name] = destination.get();
   all_destinations_.push_back(std::move(destination));
@@ -544,12 +558,14 @@ void ModulationManager::resized() {
 
   for (auto& rotary_meter_group : rotary_meters_) {
     rotary_meter_group.second->setThickness(meter_thickness);
+    rotary_meter_group.second->setMaxArc(SynthSlider::kRotaryAngle);
     rotary_meter_group.second->setModColor(meter_center_color);
     rotary_meter_group.second->setColor(meter_left_color);
     rotary_meter_group.second->setAltColor(meter_right_color);
   }
 
   for (auto& linear_meter_group : linear_meters_) {
+    linear_meter_group.second->setMaxArc(0.0f);
     linear_meter_group.second->setModColor(meter_center_color);
     linear_meter_group.second->setColor(meter_left_color);
     linear_meter_group.second->setAltColor(meter_right_color);
@@ -568,7 +584,7 @@ void ModulationManager::resized() {
   modulation_expansion_box_.setColor(findColour(Skin::kBody, true));
 
   Colour lighten_screen = findColour(Skin::kLightenScreen, true);
-  float rounding = parent_->findValue(Skin::kLabelBackgroundRounding);
+  float rounding = parent_->findValue(Skin::kLabelBackgroundRounding) * 0.5f;
 
   for (auto& rotary_destination_group : rotary_destinations_)
     rotary_destination_group.second->setColor(lighten_screen);
@@ -624,6 +640,25 @@ void ModulationManager::modulationAmountChanged(SynthSlider* slider) {
                       slider->getModulationAmount(), slider->isModulationBipolar(),
                       slider->isModulationStereo(), slider->isModulationBypassed());
   modulation_buttons_[source_name]->repaint();
+
+  // This slider may itself be the aux driving another amount. The ring under
+  // that amount is drawn from the aux depth, so it has to follow the drag.
+  for (int i = 0; i < vital::kMaxModulationConnections; ++i) {
+    if (modulation_amount_sliders_[i].get() != slider &&
+        modulation_hover_sliders_[i].get() != slider &&
+        selected_modulation_sliders_[i].get() != slider)
+      continue;
+
+    if (aux_connections_from_to_.count(i) == 0)
+      break;
+
+    int to_index = aux_connections_from_to_[i];
+    float amount = (float)slider->getValue();
+    modulation_amount_sliders_[to_index]->setAuxAmount(amount);
+    modulation_hover_sliders_[to_index]->setAuxAmount(amount);
+    selected_modulation_sliders_[to_index]->setAuxAmount(amount);
+    break;
+  }
 }
 
 void ModulationManager::modulationRemoved(SynthSlider* slider) {
@@ -635,9 +670,6 @@ void ModulationManager::modulationRemoved(SynthSlider* slider) {
 }
 
 void ModulationManager::modulationDisconnected(vital::ModulationConnection* connection, bool last) {
-  if (current_modulator_ == nullptr)
-    return;
-  
   if (meter_lookup_.count(connection->destination_name)) {
     meter_lookup_[connection->destination_name]->setModulated(!last);
     meter_lookup_[connection->destination_name]->setVisible(!last);
@@ -1104,12 +1136,14 @@ void ModulationManager::renderMeters(OpenGlWrapper& open_gl, bool animate) {
   int num_voices = 1;
   if (num_voices_readout_)
     num_voices = std::max<float>(0.0f, num_voices_readout_->value()[0]);
+
   for (auto& meter : meter_lookup_) {
     SynthSlider* slider = slider_model_lookup_[meter.first];
     bool show = meter.second->isModulated() && showingInParents(slider) && slider->isActive();
-    meter.second->setActive(show);
     if (show)
-      meter.second->updateDrawing(num_voices);
+      meter.second->updateDrawing(num_voices > 0);
+    else
+      meter.second->setActive(false);
   }
 
   OpenGlComponent::setViewPort(this, open_gl);
@@ -1368,10 +1402,22 @@ void ModulationManager::doubleClick(SynthSlider* slider) {
 
 void ModulationManager::beginModulationEdit(SynthSlider* slider) {
   changing_hover_modulation_ = true;
+  editing_amount_slider_ = dynamic_cast<ModulationAmountKnob*>(slider);
 }
 
 void ModulationManager::endModulationEdit(SynthSlider* slider) {
   changing_hover_modulation_ = false;
+  editing_amount_slider_ = nullptr;
+
+  // Put the rings back where the resting layout wants them now that the drag is
+  // over, so the one that was held on screen rejoins the normal set.
+  if (current_modulator_ != nullptr)
+    makeCurrentModulatorAmountsVisible();
+  else if (slider != nullptr) {
+    SynthSlider* destination = slider_model_lookup_[slider->getName().toStdString()];
+    if (destination != nullptr)
+      makeModulationsVisible(destination, destination->isShowing());
+  }
 }
 
 void ModulationManager::sliderValueChanged(Slider* slider) {
@@ -1419,6 +1465,11 @@ void ModulationManager::connectModulation(std::string source, std::string destin
   modifying_ = true;
   parent->connectModulation(source, destination);
   modifying_ = false;
+
+  // connectModulation suppresses the global reset (modifying_), so nothing else
+  // turns this destination's meter on. Without it the knob keeps drawing as if it
+  // were unmodulated until something unrelated triggers a full reset.
+  modulationsChanged(destination);
 }
 
 void ModulationManager::removeModulation(std::string source, std::string destination) {
@@ -1615,8 +1666,38 @@ void ModulationManager::addAuxConnection(int from_index, int to_index) {
   aux_connections_to_from_[to_index] = from_index;
   aux_connections_from_to_[from_index] = to_index;
   std::string aux_name = "modulation_" + std::to_string(from_index + 1) + "_amount";
-  modulation_hover_sliders_[to_index]->setAux(aux_name);
-  modulation_amount_sliders_[to_index]->setAux(aux_name);
+  modulation_hover_sliders_[to_index]->setAux(aux_name, 0.0f);
+  modulation_amount_sliders_[to_index]->setAux(aux_name, 0.0f);
+  selected_modulation_sliders_[to_index]->setAux(aux_name, 0.0f);
+  applyAuxAmount(to_index);
+}
+
+// The aux depth lives on the stacked connection, not on the amount it feeds, so
+// every copy of that amount (the one that persists while its source is selected,
+// the one that appears under a hovered destination, and the one inside the map)
+// has to be handed the same number or they draw three different rings.
+void ModulationManager::applyAuxAmount(int to_index) {
+  auto aux = aux_connections_to_from_.find(to_index);
+  if (aux == aux_connections_to_from_.end())
+    return;
+
+  SynthGuiInterface* parent = findParentComponentOfClass<SynthGuiInterface>();
+  if (parent == nullptr)
+    return;
+
+  vital::ModulationConnectionBank& bank = parent->getSynth()->getModulationBank();
+  float amount = 0.0f;
+  for (int i = 0; i < vital::kMaxModulationConnections; ++i) {
+    vital::ModulationConnection* connection = bank.atIndex(i);
+    if (connection->modulation_processor->index() == aux->second) {
+      amount = connection->modulation_processor->currentBaseValue();
+      break;
+    }
+  }
+
+  modulation_hover_sliders_[to_index]->setAuxAmount(amount);
+  modulation_amount_sliders_[to_index]->setAuxAmount(amount);
+  selected_modulation_sliders_[to_index]->setAuxAmount(amount);
 }
 
 void ModulationManager::removeAuxSourceConnection(int from_index) {
@@ -1649,9 +1730,14 @@ void ModulationManager::makeCurrentModulatorAmountsVisible() {
   std::vector<vital::ModulationConnection*> connections = parent->getSynth()->getSourceConnections(source_name);
   std::set<ModulationAmountKnob*> selected_modulation_sliders;
 
-  int width = size_ratio_ * 24.0f;
+  // 1.6.4 draws the amount ring at a fixed twenty-two pixel diameter, so it
+  // stays the same size as the destination knob shrinks. Scaling it with the
+  // window made it eighteen pixels wide and the disc read as a bead instead of
+  // the filled circle under a knob that 1.6.4 shows.
+  int width = 23;
   for (vital::ModulationConnection* connection : connections) {
     int index = connection->modulation_processor->index();
+    applyAuxAmount(index);
     ModulationAmountKnob* selected_slider = selected_modulation_sliders_[index].get();
     selected_slider->setCurrentModulator(true);
     selected_modulation_sliders.insert(selected_slider);
@@ -1692,11 +1778,16 @@ void ModulationManager::makeCurrentModulatorAmountsVisible() {
     else
       selected_slider->setBounds(right, center_y - width / 2, width, width);
 
-    selected_slider->makeVisible(destination_slider->isShowing());
+    // An aux ring sits on the same slot as the modulation underneath it, so the
+    // destination it reports can be another ring that is itself hidden. The one
+    // exception to every rule here is the ring the user is dragging: it stays.
+    bool visible = destination_slider->isShowing() || selected_slider == editing_amount_slider_;
+    selected_slider->makeVisible(visible);
   }
 
   for (auto& selected_slider : selected_modulation_sliders_) {
-    if (selected_modulation_sliders.count(selected_slider.get()) == 0)
+    if (selected_modulation_sliders.count(selected_slider.get()) == 0 &&
+        selected_slider.get() != editing_amount_slider_)
       selected_slider->makeVisible(false);
   }
 }
@@ -1716,6 +1807,7 @@ void ModulationManager::makeModulationsVisible(SynthSlider* destination, bool vi
   bool current_modulation_showing = false;
   for (vital::ModulationConnection* connection : connections) {
     int index = connection->modulation_processor->index();
+    applyAuxAmount(index);
     ModulationAmountKnob* hover_slider = modulation_hover_sliders_[index].get();
     if (current_modulator_ && current_modulator_->getName() == String(connection->source_name))
       current_modulation_showing = true;
@@ -1731,7 +1823,7 @@ void ModulationManager::makeModulationsVisible(SynthSlider* destination, bool vi
     hover_slider->setBypass(connection->modulation_processor->isBypassed());
   }
 
-  int hover_slider_width = size_ratio_ * 24.0f;
+  int hover_slider_width = 23;
   if (current_modulation_showing) {
     auto position = modulation_hover_sliders.begin() + (modulation_hover_sliders.size() + 1) / 2;
     modulation_hover_sliders.insert(position, nullptr);
@@ -1979,6 +2071,12 @@ void ModulationManager::setModulationAmounts() {
     modulation_hover_sliders_[i]->setStereo(stereo);
     modulation_hover_sliders_[i]->setBypass(bypass);
   }
+
+  // Loading a preset rewires the modulation bank without resizing anything, so
+  // ModulationMeter::resized never runs and modulated_ keeps the previous state.
+  // The meters would then stay collapsed for every freshly connected knob.
+  for (auto& meter : meter_lookup_)
+    meter.second->resized();
 }
 
 void ModulationManager::setVisibleMeterBounds() {

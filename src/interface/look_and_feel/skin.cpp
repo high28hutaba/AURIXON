@@ -1,4 +1,4 @@
-/* Copyright 2013-2019 Matt Tytel
+﻿/* Copyright 2013-2019 Matt Tytel
  *
  * vital is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -94,12 +94,15 @@ namespace {
     "Widget Line Boost",
     "Widget Fill Center",
     "Widget Fill Fade",
+    "Widget Fill Fade Edge",
     "Widget Fill Boost",
+    "Header Font Size",
     "Wavetable Horizontal Angle",
     "Wavetable Vertical Angle",
     "Wavetable Draw Width",
     "Wavetable Draw Height",
     "Wavetable Y Offset",
+    "Theme Bloom Size",
   };
 
   const std::string kColorNames[Skin::kNumColors] = {
@@ -178,12 +181,686 @@ namespace {
     "Text Editor Background",
     "Text Editor Border",
     "Text Editor Caret",
-    "Text Editor Selection"
+    "Text Editor Selection",
+
+    "Tab Selector Primary",
+    "Tab Selector Secondary",
+    "Tab Selector Unselected",
+    "Header Preset Background",
+    "Volume Thumb",
+    "Logo Color 1",
+    "Logo Color 2",
+    "Bar Color",
+    "Curve Fill Top Left",
+    "Curve Fill Top Right",
+    "Curve Fill Bottom Left",
+    "Curve Fill Bottom Right",
+    "Curve Stroke Top Left",
+    "Curve Stroke Top Right",
+    "Curve Stroke Bottom Left",
+    "Curve Stroke Bottom Right",
+    "Curve Glow Top Left",
+    "Curve Glow Top Right",
+    "Curve Glow Bottom Left",
+    "Curve Glow Bottom Right",
+    "Theme Lighting",
+    "Power Glow",
+    "Rotary Glow",
+    "Tab Glow"
   };
+
+  // ---------------------------------------------------------------------------
+  // .vitaltheme folding
+  //
+  // A .vitaltheme is the palette-indirection form: palette.colors holds the
+  // actual RGBA slots and palette.color_map[Section][Name] points at a slot
+  // index (-1 meaning "unset"). The 1.0.6 Skin wants literal colour strings, so
+  // the tables below resolve every palette index down to a Colour and rewrite
+  // the result into the flat JSON jsonToState already understands. Sections the
+  // old skin has no slot for are dropped; sections the theme has no entry for
+  // fall through to the Global map, which is what the theme itself does.
+  // ---------------------------------------------------------------------------
+  struct ThemeColorAlias {
+    const char* vital_name;
+    const char* theme_key;
+  };
+
+  const ThemeColorAlias kThemeColorAliases[] = {
+    { "Background", "Background" },
+    { "Body", "PanelBody" },
+    { "Body Heading Background", "PanelHeading" },
+    { "Heading Text", "HeadingTextColor" },
+    { "Preset Text", "PresetSelectorText" },
+    { "Body Text", "TextColor" },
+    { "Border", "PanelBorder" },
+    { "Label Background", "LabelBackground" },
+    // Label Connection is deliberately not mapped: see the transparent override
+    // in vitalThemeToSkinJson.
+    { "Power Button On", "PowerButtonOn" },
+    { "Power Button Off", "PowerButtonOff" },
+    { "Overlay Screen", "OverlayBody" },
+    // 1.0.6 draws every graph grid with Lighten Screen, and 1.5 has a dedicated
+    // GridColor slot for exactly that. Mapping it to OverlayBody painted the
+    // grids in the panel's own colour, which is why they vanished.
+    { "Lighten Screen", "GridColor" },
+    { "Shadow", "ShadowColor" },
+    { "Popup Selector Background", "PresetSelectorBackground" },
+    { "Popup Background", "PopupMenuBackground" },
+    { "Popup Border", "PopupMenuBorder" },
+    { "Text Component Background", "TextComponentBackground" },
+    { "Text Component Text", "TextSliderColor" },
+    { "Rotary Arc", "RotaryColor" },
+    { "Rotary Arc Disabled", "RotaryColorDisabled" },
+    { "Rotary Arc Unselected", "RotaryDefaultColor" },
+    { "Rotary Arc Unselected Disabled", "RotaryColorDisabled" },
+    { "Rotary Hand", "RotaryThumbColor" },
+    { "Rotary Body", "RotaryBodyColor" },
+    { "Rotary Body Border", "RotaryEdgeColor" },
+    { "Linear Slider", "LinearSliderFillColor" },
+    { "Linear Slider Disabled", "LinearSliderBackgroundColor" },
+    { "Linear Slider Unselected", "LinearSliderBackgroundColor" },
+    { "Linear Slider Thumb", "LinearSliderThumbColor" },
+    { "Linear Slider Thumb Disabled", "LinearSliderThumbColor" },
+    // The 1.0.6 widget colours are positional, not semantic: Primary 1/2 are the
+    // left/right line of a graph and Secondary 1/2 are the fills underneath them
+    // (see EnvelopeEditor::setSkinValues). 1.5 names the same pair LineColor and
+    // LineFillColor, so the earlier mapping onto the toggle/tab slots painted
+    // every fill with the tab text colour.
+    { "Widget Center Line", "LineColor" },
+    { "Widget Primary 1", "LineColor" },
+    { "Widget Primary 2", "LineColor" },
+    { "Widget Primary Disabled", "LineDisabledColor" },
+    { "Widget Secondary 1", "LineFillColor" },
+    { "Widget Secondary 2", "LineFillColor2" },
+    { "Widget Secondary Disabled", "LineDisabledFillColor" },
+    { "Widget Accent 1", "HoverColor" },
+    { "Widget Accent 2", "DragColor" },
+    { "Widget Background", "WidgetBackgroundColor" },
+    { "Modulation Meter", "ModulationMeter" },
+    { "Modulation Meter Left", "ModulationMeterLeft" },
+    { "Modulation Meter Right", "ModulationMeterRight" },
+    { "Modulation Meter Control", "ModulationMeterControl" },
+    { "Modulation Button Selected", "ModulationTabSelected" },
+    { "Modulation Button Dragging", "ModulationPopoutBackground" },
+    { "Modulation Button Unselected", "ModulationButtonColor" },
+    { "Icon Selector Icon", "IconSelectorIcon" },
+    // 1.6.4 retired IconUnselected for icons and paints the whole header and
+    // every untoggled caption from Text Button Text Off (#3E4A59). Pointing
+    // these at IconUnselected (the theme's #FFFFFF) is what turned the save,
+    // menu and chevron glyphs pure white against the dark header.
+    { "Icon Button Off", "TextButtonTextOff" },
+    { "Icon Button Off Hover", "TextButtonTextOffHover" },
+    { "Icon Button Off Pressed", "TextButtonTextOffHover" },
+    { "Icon Button On", "IconSelected" },
+    { "Icon Button On Hover", "IconSelected" },
+    { "Icon Button On Pressed", "IconSelected" },
+    { "UI Button", "UiButtonBackground" },
+    { "UI Button Text", "UiButtonText" },
+    { "UI Button Hover", "UiButtonBackgroundHover" },
+    { "UI Button Press", "UiButtonBackgroundHover" },
+    { "UI Action Button", "UiActionButtonBackground" },
+    { "UI Action Button Hover", "UiActionButtonBackgroundHover" },
+    { "UI Action Button Press", "UiActionButtonBackgroundHover" },
+    { "Text Editor Background", "TextEditorBackground" },
+    { "Text Editor Border", "TextEditorBorder" },
+    { "Text Editor Caret", "TextEditorCaret" },
+    { "Text Editor Selection", "TextEditorSelection" },
+    { "Tab Selector Primary", "TabSelectorPrimary" },
+    { "Tab Selector Secondary", "TabSelectorSecondary" },
+    { "Tab Selector Unselected", "TabSelectorUnselected" },
+    { "Header Preset Background", "HeaderPresetBackground" },
+    { "Volume Thumb", "VolumeThumbColor" },
+    { "Logo Color 1", "LogoColor1" },
+    { "Logo Color 2", "LogoColor2" },
+    { "Bar Color", "BarColor" },
+  };
+
+  struct ThemeValueAlias {
+    const char* vital_name;
+    const char* theme_key;
+  };
+
+  const ThemeValueAlias kThemeValueAliases[] = {
+    { "Body Rounding", "BodyRounding" },
+    { "Label Height", "LabelHeight" },
+    { "Label Background Height", "LabelBackgroundHeight" },
+    { "Label Rounding", "LabelRounding" },
+    { "Rotary Option X Offset", "RotaryOptionXOffset" },
+    { "Rotary Option Y Offset", "RotaryOptionYOffset" },
+    { "Rotary Option Width", "RotaryOptionWidth" },
+    { "Title Width", "TitleWidth" },
+    { "Padding", "Padding" },
+    { "Large Padding", "LargePadding" },
+    { "Slider Width", "SliderWidth" },
+    { "Text Component Height", "TextComponentHeight" },
+    { "Text Component Offset", "TextComponentOffset" },
+    { "Text Component Font Size", "TextComponentFontSize" },
+    { "Text Button Height", "TextButtonHeight" },
+    { "Button Font Size", "ButtonTextHeight" },
+    { "Knob Arc Size", "RotarySize" },
+    { "Knob Arc Thickness", "RotaryThickness" },
+    { "Knob Body Size", "RotaryBodySize" },
+    { "Knob Handle Length", "RotaryThumbAmount" },
+    { "Knob Mod Amount Arc Size", "RotaryMeterSize" },
+    { "Knob Mod Amount Arc Thickness", "RotaryMeterThickness" },
+    { "Knob Mod Meter Arc Size", "RotaryMeterSize" },
+    { "Knob Mod Meter Arc Thickness", "RotaryMeterThickness" },
+    { "Knob Offset", "RotaryOffset" },
+    { "Knob Section Height", "KnobSectionHeight" },
+    { "Knob Shadow Width", "RotaryShadowSize" },
+    { "Knob Shadow Offset", "RotaryShadowOffset" },
+    { "Modulation Button Width", "ModulationButtonWidth" },
+    { "Modulation Font Size", "ModulationFontSize" },
+    { "Widget Margin", "WidgetMargin" },
+    { "Widget Rounded Corner", "WidgetRoundedCorner" },
+    { "Widget Line Width", "LineWidth" },
+    { "Widget Line Boost", "LineSizeBoost" },
+    { "Widget Fill Boost", "LineFillBoost" },
+    { "Wavetable Horizontal Angle", "WavetableHorizontalAngle" },
+    { "Wavetable Vertical Angle", "WavetableVerticalAngle" },
+    { "Wavetable Draw Width", "WavetableDrawWidth" },
+    { "Wavetable Draw Height", "WavetableWaveHeight" },
+    { "Wavetable Y Offset", "WavetableYOffset" },
+    { "Header Font Size", "HeaderFontSize" },
+  };
+
+  // The value map is mostly measured against 1.5's own grid -- section heights,
+  // text offsets, font sizes -- and importing those collapses the 1.0.6 layout.
+  // These are absolute pixel metrics, identical in both versions, and they carry
+  // the look: Neo Minimal rounds every widget by 2 where 1.0.6's own default
+  // asks for 9, which is the difference between 1.6.4's crisp panels and the
+  // soft blobs an imported theme used to produce.
+  const char* kThemeMetricNames[] = {
+    "Body Rounding",
+    "Knob Arc Size",
+    "Knob Arc Thickness",
+    "Knob Body Size",
+    "Knob Handle Length",
+    "Knob Offset",
+    "Label Height",
+    "Label Rounding",
+    "Slider Width",
+    "Widget Rounded Corner",
+  };
+
+  bool isThemeMetric(const char* vital_name) {
+    for (const char* name : kThemeMetricNames)
+      if (std::string(name) == vital_name)
+        return true;
+    return false;
+  }
+
+  struct ThemeSectionAlias {
+    const char* theme_section;
+    const char* vital_section;
+  };
+
+  const ThemeSectionAlias kThemeSectionAliases[] = {
+    { "Advanced", "Advanced" },
+    { "AllEffects", "All Effects" },
+    { "Chorus", "Chorus" },
+    { "Compressor", "Compressor" },
+    { "Delay", "Delay" },
+    { "Distortion", "Distortion" },
+    { "EffectsFilter", "Effects Filter" },
+    { "Envelope", "Envelope" },
+    { "Equalizer", "Equalizer" },
+    { "Filter", "Filter" },
+    { "Flanger", "Flanger" },
+    { "Header", "Header" },
+    { "Keyboard", "Keyboard" },
+    { "Lfo", "Lfo" },
+    { "Macro", "Macro" },
+    { "ModulationMatrix", "Modulation Matrix" },
+    { "Oscillator", "Oscillator" },
+    { "Overlays", "Overlays" },
+    { "Phaser", "Phaser" },
+    { "PopupBrowser", "Popup Browser" },
+    { "PresetBrowser", "Preset Browser" },
+    { "RandomLfo", "RandomLfo" },
+    { "Reverb", "Reverb" },
+    { "Sample", "Sample" },
+    { "WavetableEditor", "Wavetable Editor" },
+  };
+
+  // The theme marks every entry it does not care about with this sentinel.
+  constexpr float kThemeUnsetValue = -99998.0f;
+
+  bool resolveThemeColor(const json& colors, const json& section_map, const char* theme_key,
+                         Colour& out) {
+    if (!section_map.is_object() || !section_map.count(theme_key))
+      return false;
+
+    const json& index_entry = section_map.at(theme_key);
+    if (!index_entry.is_number())
+      return false;
+
+    int index = index_entry.get<int>();
+    if (index < 0 || index >= static_cast<int>(colors.size()))
+      return false;
+
+    const json& slots = colors.at(index);
+    if (!slots.is_object() || !slots.count("0"))
+      return false;
+
+    const json& slot = slots.at("0");
+    if (!slot.is_object())
+      return false;
+
+    float red = slot.value("r", 0.0f);
+    float green = slot.value("g", 0.0f);
+    float blue = slot.value("b", 0.0f);
+    float alpha = slot.value("a", 1.0f);
+    // Every slot carries its own draw-time brightness in `h`, and it is not a
+    // fixed factor: Acidic stores the envelope LineColor as (29,35,2) with h=20
+    // and 1.6.4 paints (255,255,40); the oscillator's (202,239,60) has h=2 and
+    // paints (255,255,120); the rotary arc's (208,223,69) has h=1.75. Every fill
+    // slot in the same file has h=1, so folding `h` in here is the same multiply
+    // 1.6.4 does, without a per-slot guess.
+    float lift = jmax(0.0f, slot.value("h", 1.0f));
+    red = jmin(1.0f, red * lift);
+    green = jmin(1.0f, green * lift);
+    blue = jmin(1.0f, blue * lift);
+    out = Colour::fromFloatRGBA(red, green, blue, alpha);
+    return true;
+  }
+
+  // A fill slot with a style is not one colour: it is four stops sampled down
+  // the graph, bright at the curve and thinning to nothing at the baseline.
+  // Acidic's envelope fill runs (95,128,63) -> (0,0,0,0) that way, which is the
+  // green-to-black wash the 1.6.4 editor shows and the flat slab 1.0.6 paints
+  // from stop 0 alone. The graph fill interpolates exactly two colours, so the
+  // far stop travels as an alpha ratio on the second one.
+  bool resolveThemeFillFade(const json& colors, const json& section_map, const char* theme_key,
+                            float& out) {
+    if (!section_map.is_object() || !section_map.count(theme_key))
+      return false;
+
+    const json& index_entry = section_map.at(theme_key);
+    if (!index_entry.is_number())
+      return false;
+
+    int index = index_entry.get<int>();
+    if (index < 0 || index >= static_cast<int>(colors.size()))
+      return false;
+
+    const json& slots = colors.at(index);
+    if (!slots.is_object() || !slots.count("style"))
+      return false;
+    const json& style_entry = slots.at("style");
+    if (!style_entry.is_number())
+      return false;
+    if (static_cast<int>(style_entry.get<double>()) == 0)
+      return false;
+
+    static const json kNoStop = json::object();
+    const json& near_stop = slots.count("0") ? slots.at("0") : kNoStop;
+    const json& far_stop = slots.count("2") ? slots.at("2") : kNoStop;
+    if (!near_stop.is_object() || !far_stop.is_object())
+      return false;
+
+    float near_alpha = near_stop.value("a", 1.0f);
+    float far_alpha = far_stop.value("a", 1.0f);
+    if (near_alpha <= 0.001f || far_alpha >= near_alpha)
+      return false;
+
+    // The editors add kFillCurveLift back before use, so this value is the fade
+    // that lands the baseline on far_alpha / near_alpha.
+    out = Skin::kFillCurveLift + 1.0f - far_alpha / near_alpha;
+    return true;
+  }
+
+  // Vital 1.5 reads HoverColor and DragColor as hover tints that are meant to be
+  // switched off with alpha 0, which Neo Minimal does. 1.0.6 paints the pitch
+  // and mod wheels, the oscillator wave in 3D and the envelope hover ring with
+  // the same two slots, so a zero alpha leaves the wheels as bare background and
+  // erases the rings. Vital has a dedicated Wavetable3dColor at alpha 0.21 for
+  // exactly that job; take its hue and lift the alpha until it reads, which puts
+  // the wheels back at a dim slate instead of the bright cyan the line colour
+  // would make them.
+  void fillTransparentAccent(json& target, const char* accent, const json& colors,
+                             const json& global_colors) {
+    if (!target.count(accent) || !target.at(accent).is_string())
+      return;
+    Colour current = Colour::fromString(String(target.at(accent).get<std::string>()));
+    if (current.getAlpha() > 4)
+      return;
+
+    Colour base;
+    if (!resolveThemeColor(colors, global_colors, "Wavetable3dColor", base))
+      return;
+    target[accent] = base.withAlpha(0.75f).toString().toStdString();
+  }
+
+  std::string themeColorString(Colour colour, const char* vital_name) {
+    // 1.5 paints every graph grid at half strength: Neo Minimal names #3E4A59
+    // and 1.6.4 renders #323550 over the LFO fill, where 1.0.6 draws the slot at
+    // full alpha and gets #404361 -- a grid that competes with the curve.
+    if (std::string(vital_name) == "Lighten Screen")
+      colour = colour.withMultipliedAlpha(0.5f);
+    return colour.toString().toStdString();
+  }
+
+  bool resolveThemeValue(const json& section_map, const char* theme_key, float& out) {
+    if (!section_map.is_object() || !section_map.count(theme_key))
+      return false;
+
+    const json& entry = section_map.at(theme_key);
+    if (!entry.is_number())
+      return false;
+
+    float value = entry.get<float>();
+    if (value <= kThemeUnsetValue)
+      return false;
+
+    out = value;
+    return true;
+  }
+
+  const json* findThemeStops(const json& colors, const json& local, const json& global, const char* name) {
+    const auto find = [&](const json& map) -> const json* {
+      if (!map.is_object() || !map.count(name) || !map.at(name).is_number())
+        return nullptr;
+      const int index = map.at(name).get<int>();
+      if (index < 0 || static_cast<size_t>(index) >= colors.size())
+        return nullptr;
+      const auto& slot = colors.at(index);
+      if (!slot.is_object() || !slot.count("0") || !slot.at("0").is_object())
+        return nullptr;
+      return &slot;
+    };
+    const auto* slot = find(local);
+    return slot == nullptr ? find(global) : slot;
+  }
+
+  const json& themeCorner(const json& slot, int corner) {
+    static constexpr int kCornerStops[4][4] = { {0, 0, 0, 0}, {0, 1, 0, 1}, {0, 0, 1, 1}, {0, 1, 2, 3} };
+    static constexpr const char* kStopNames[] = { "0", "1", "2", "3" };
+    const int style = slot.count("style") && slot.at("style").is_number() ? slot.at("style").get<int>() : 0;
+    const char* stop = kStopNames[kCornerStops[jlimit(0, 3, style)][corner]];
+    return slot.count(stop) && slot.at(stop).is_object() ? slot.at(stop) : slot.at("0");
+  }
+
+  Colour themeStopColour(const json& stop, bool glow) {
+    const float lift = jmax(0.0f, stop.value("h", 1.0f));
+    const float red = jlimit(0.0f, 1.0f, stop.value("r", 0.0f)) * lift;
+    const float green = jlimit(0.0f, 1.0f, stop.value("g", 0.0f)) * lift;
+    const float blue = jlimit(0.0f, 1.0f, stop.value("b", 0.0f)) * lift;
+    const float alpha = jlimit(0.0f, 1.0f, stop.value("a", 1.0f));
+    if (!glow)
+      return Colour::fromFloatRGBA(jmin(1.0f, red), jmin(1.0f, green), jmin(1.0f, blue), alpha);
+
+    // Bloom uses the energy above the display range, before the colour is clipped.
+    const float peak = std::max({ red, green, blue });
+    const float excess = jmax(peak - 1.0f, 0.0f);
+    if (excess == 0.0f)
+      return Colours::transparentBlack;
+    const float gain = jmin(1.0f, 0.86f * excess * excess) * alpha;
+    return Colour::fromFloatRGBA(red / peak, green / peak, blue / peak, gain);
+  }
+
+  float themeBloomValue(const json& values, const char* key, float fallback) {
+    auto bloom = values.find(key);
+    if (bloom == values.end() || !bloom->is_number())
+      return fallback;
+    const float value = bloom->get<float>();
+    return value >= 0.0f && std::isfinite(value) ? value : fallback;
+  }
+
+  void addThemeLighting(json& target, const json& colors, const json& local, const json& global,
+                        float bloom_scale, bool radiant_fill = false) {
+    constexpr const char* kFill[] = { "Curve Fill Top Left", "Curve Fill Top Right",
+                                     "Curve Fill Bottom Left", "Curve Fill Bottom Right" };
+    constexpr const char* kStroke[] = { "Curve Stroke Top Left", "Curve Stroke Top Right",
+                                       "Curve Stroke Bottom Left", "Curve Stroke Bottom Right" };
+    constexpr const char* kGlow[] = { "Curve Glow Top Left", "Curve Glow Top Right",
+                                     "Curve Glow Bottom Left", "Curve Glow Bottom Right" };
+    const auto* stroke = findThemeStops(colors, local, global, "LineColor");
+    const auto* fill = findThemeStops(colors, local, global, "LineFillColor");
+    for (int corner = 0; corner < 4; ++corner) {
+      if (stroke != nullptr) {
+        const auto& stop = themeCorner(*stroke, corner);
+        target[kStroke[corner]] = themeStopColour(stop, false).toString().toStdString();
+        target[kGlow[corner]] = themeStopColour(stop, true).withMultipliedAlpha(bloom_scale).toString().toStdString();
+      }
+      if (fill != nullptr) {
+        const auto& stop = themeCorner(*fill, corner);
+        Colour color = themeStopColour(stop, false);
+        if (radiant_fill) {
+          const float radiance = jlimit(0.0f, 1.0f, 0.75f * bloom_scale * themeStopColour(stop, true).getFloatAlpha());
+          color = color.withAlpha(color.getFloatAlpha() + (1.0f - color.getFloatAlpha()) * radiance);
+        }
+        target[kFill[corner]] = color.toString().toStdString();
+      }
+    }
+
+    constexpr ThemeColorAlias light_sources[] = {
+      { "Power Glow", "PowerButtonOn" }, { "Rotary Glow", "RotaryColor" },
+      { "Tab Glow", "TabSelectorPrimary" }
+    };
+    for (const auto& source : light_sources) {
+      if (auto* slot = findThemeStops(colors, local, global, source.theme_key))
+        target[source.vital_name] = themeStopColour(themeCorner(*slot, 0), true)
+                                        .withMultipliedAlpha(bloom_scale).toString().toStdString();
+    }
+  }
+
+  bool isVitalTheme(const json& data) {
+    return data.is_object() && data.count("palette") && data.at("palette").is_object();
+  }
+
+  json vitalThemeToSkinJson(const json& theme) {
+    static const json kEmptySection = json::object();
+
+    json result = json::object();
+    // Claim a version past the legacy fixup branch so updateJson does not try to
+    // read the pre-1.0.8 key names this theme never had.
+    result["synth_version"] = 0x609;
+    const json& palette = theme.at("palette");
+    const json& colors = palette.count("colors") ? palette.at("colors") : kEmptySection;
+    const json& color_map = palette.count("color_map") ? palette.at("color_map") : kEmptySection;
+
+    const json& global_colors = color_map.count("Global") ? color_map.at("Global") : kEmptySection;
+
+    for (const ThemeColorAlias& alias : kThemeColorAliases) {
+      Colour colour;
+      if (resolveThemeColor(colors, global_colors, alias.theme_key, colour))
+        result[alias.vital_name] = themeColorString(colour, alias.vital_name);
+    }
+
+    result["Theme Lighting"] = "ff000000";
+    const json& bloom_values = palette.count("value_map") ? palette.at("value_map") : kEmptySection;
+    const json& global_bloom = bloom_values.count("Global") ? bloom_values.at("Global") : kEmptySection;
+    const float bloom_scale = themeBloomValue(global_bloom, "BloomScale", 1.0f);
+    result["Theme Bloom Size"] = themeBloomValue(global_bloom, "BloomSize", 30.0f);
+    addThemeLighting(result, colors, global_colors, global_colors, bloom_scale);
+
+    fillTransparentAccent(result, "Widget Accent 1", colors, global_colors);
+    fillTransparentAccent(result, "Widget Accent 2", colors, global_colors);
+
+    // Vital 1.5 keeps a fill at the alpha the palette names, flat, unless the
+    // slot carries a gradient style. 1.0.6 lifts the near end by kFillCurveLift
+    // unconditionally, so a bare 0.0 here overshoots every fill by that factor
+    // (Neo Minimal's 0.30 envelope fill landed at 0.435, #272641 instead of
+    // #24253D). Subtracting the lift back off restores the flat alpha; a slot
+    // with a style adds its own falloff on top, which is what turns Acidic's
+    // fill from an opaque green slab into the green-to-black wash 1.6.4 draws.
+    //
+    // Only the envelope and LFO graphs read this one. Every other component
+    // that also consumes "Widget Fill Fade" multiplies without the curve lift,
+    // so feeding them a 0.45 stripped 45% off their fills for no reason.
+    result["Widget Fill Fade"] = 0.0f;
+    {
+      float edge_fade = Skin::kFillCurveLift;
+      float section_fade = 0.0f;
+      const json& envelope_section = color_map.count("Envelope") ?
+                                     color_map.at("Envelope") : kEmptySection;
+      const json& lfo_section = color_map.count("Lfo") ? color_map.at("Lfo") : kEmptySection;
+      if (resolveThemeFillFade(colors, envelope_section, "LineFillColor", section_fade))
+        edge_fade = section_fade;
+      else if (resolveThemeFillFade(colors, lfo_section, "LineFillColor", section_fade))
+        edge_fade = section_fade;
+      else if (resolveThemeFillFade(colors, global_colors, "LineFillColor", section_fade))
+        edge_fade = section_fade;
+      result["Widget Fill Fade Edge"] = jmax(0.0f, edge_fade);
+    }
+
+    // The oscillator fill is the one place 1.5 scales alpha: it multiplies by
+    // LineFillBoost + 1 while the envelope and LFO fills stay at the palette
+    // alpha. Neo Minimal carries 1.0, which is exactly the step from the bare
+    // #1F333D to the #284B5A the wavetable shows in 1.6.4. Values are ignored
+    // elsewhere because their geometry does not translate, but this one is an
+    // alpha multiplier and travels unchanged.
+    if (theme.count("palette") && theme.at("palette").count("value_map")) {
+      const json& value_map = theme.at("palette").at("value_map");
+      const json& global_values = value_map.count("Global") ? value_map.at("Global") : kEmptySection;
+      float fill_boost = 0.0f;
+      if (resolveThemeValue(global_values, "LineFillBoost", fill_boost))
+        result["Widget Fill Boost"] = fill_boost;
+    }
+
+    // The fill baseline sits at the bottom of the graph in every Vital section,
+    // which 1.0.6 spells as -1.0. Its own default is 0.0 (fill from the middle),
+    // and the per-section overrides that carried the -1.0 are dropped above, so
+    // an imported theme was painting only the lower half of the LFO fill.
+    result["Widget Fill Center"] = -1.0f;
+
+    // Absolute pixel metrics travel with the palette; see kThemeMetricNames.
+    {
+      const json& value_map = palette.count("value_map") ? palette.at("value_map") : kEmptySection;
+      const json& global_values = value_map.count("Global") ? value_map.at("Global") : kEmptySection;
+      for (const ThemeValueAlias& alias : kThemeValueAliases) {
+        if (!isThemeMetric(alias.vital_name))
+          continue;
+        float value = 0.0f;
+        if (resolveThemeValue(global_values, alias.theme_key, value))
+          result[alias.vital_name] = value;
+      }
+    }
+
+    // Values are deliberately not copied beyond the metrics above. Vital 1.5
+    // expresses layout on a different scale than 1.0.6 (margins, section
+    // heights, knob offsets), so importing those collapses the older layout.
+
+    // 1.5 has no connector between paired knob labels: the gap between LEVEL and
+    // PAN shows the section body. 1.0.6 fills that gap with Label Connection, and
+    // a theme's LineColor turns it into a bright bar between the two pills, so
+    // the strip is switched off and the body shows through instead.
+    result["Label Connection"] = "00000000";
+
+    json overrides = json::object();
+    for (const ThemeSectionAlias& section : kThemeSectionAliases) {
+      if (!color_map.count(section.theme_section))
+        continue;
+
+      const json& section_colors = color_map.count(section.theme_section) ?
+                                   color_map.at(section.theme_section) : kEmptySection;
+
+      json override_section = json::object();
+      for (const ThemeColorAlias& alias : kThemeColorAliases) {
+        Colour colour;
+        if (resolveThemeColor(colors, section_colors, alias.theme_key, colour))
+          override_section[alias.vital_name] = themeColorString(colour, alias.vital_name);
+      }
+
+      // Every section draws its own fill, and a theme usually fades them
+      // differently: the oscillator's LineFillColor can run bright-to-black
+      // while the envelope's stays flat. Resolving one fade for the whole skin
+      // painted the oscillator flat when the envelope wanted a ramp, so the
+      // ratio travels with the section that owns the slot.
+      float section_fade = 0.0f;
+      if (resolveThemeFillFade(colors, section_colors, "LineFillColor", section_fade))
+        override_section["Widget Fill Fade Edge"] = jmax(0.0f, section_fade);
+      else if (resolveThemeFillFade(colors, global_colors, "LineFillColor", section_fade))
+        override_section["Widget Fill Fade Edge"] = jmax(0.0f, section_fade);
+
+      const std::string section_name(section.theme_section);
+      const bool radiant_fill = section_name == "Oscillator" || section_name == "Sample";
+      const json& local_bloom = bloom_values.count(section.theme_section) ?
+                               bloom_values.at(section.theme_section) : kEmptySection;
+      override_section["Theme Bloom Size"] =
+          themeBloomValue(local_bloom, "BloomSize", themeBloomValue(global_bloom, "BloomSize", 30.0f));
+      addThemeLighting(override_section, colors, section_colors, global_colors,
+                       themeBloomValue(local_bloom, "BloomScale", bloom_scale), radiant_fill);
+      if (!override_section.empty())
+        overrides[section.vital_section] = override_section;
+    }
+
+    // The pitch and mod wheels and the keys share slots in the Keyboard section,
+    // and Vital 1.5 gives each of them its own: WheelFill / WheelLine /
+    // WheelMarker for the wheels, WhiteKeyColor / BlackKeyColor for the keys.
+    // Without the split a theme that colours its keys also paints the wheels
+    // (Ash made the white keys dark blue out of LineFillColor) and one that
+    // switches the wheel off (Neo Minimal: WheelLine at alpha 0) takes the keys
+    // with it. The body takes Linear Slider, which the Keyboard section has no
+    // widget for; Secondary 1 is spoken for by the white keys. The marker is
+    // written raw because Primary 1 is a lifted stroke slot and 1.5 does not
+    // brighten the marker.
+    {
+      const json& keyboard_colors = color_map.count("Keyboard") ?
+                                    color_map.at("Keyboard") : kEmptySection;
+      json keyboard = overrides.count("Keyboard") ? json(overrides.at("Keyboard")) : json::object();
+      // A section entry of -1 means "inherit", and the keys usually do: the
+      // palettes carry WhiteKeyColor and BlackKeyColor only in Global.
+      auto resolve_slot = [&](const char* key, Colour& out) {
+        return resolveThemeColor(colors, keyboard_colors, key, out) ||
+               resolveThemeColor(colors, global_colors, key, out);
+      };
+      Colour slot;
+      if (resolve_slot("WheelFill", slot))
+        keyboard["Linear Slider"] = slot.toString().toStdString();
+      if (resolve_slot("WheelLine", slot))
+        keyboard["Widget Accent 1"] = themeColorString(slot, "Widget Accent 1");
+      if (resolve_slot("WheelMarker", slot)) {
+        // 1.5 dims the wheel marker to the global WheelMarker alpha even when
+        // the Keyboard section names an opaque one. Neo Minimal's 0.67 is what
+        // keeps the bar a dark green instead of the bright stripe an opaque
+        // Keyboard value would draw.
+        Colour global_marker;
+        if (resolveThemeColor(colors, global_colors, "WheelMarker", global_marker))
+          slot = slot.withMultipliedAlpha(global_marker.getAlpha());
+        keyboard["Widget Primary 1"] = slot.toString().toStdString();
+      }
+      if (resolve_slot("WhiteKeyColor", slot))
+        keyboard["Widget Secondary 1"] = themeColorString(slot, "Widget Secondary 1");
+      if (resolve_slot("BlackKeyColor", slot))
+        keyboard["Widget Secondary 2"] = themeColorString(slot, "Widget Secondary 2");
+      if (!keyboard.empty())
+        overrides["Keyboard"] = keyboard;
+    }
+
+    // Wavetable3dColor is the oscillator's FILL, not its stroke. The palettes
+    // park it at a 0.2-0.4 alpha over a plain hue -- Acidic a0.40 olive, Neo
+    // Minimal a0.21 slate, Kawaii a1.0 white -- and 1.6.4 draws the wave line
+    // from the section's LineColor (Acidic's 202,239,59 yellow-green) with this
+    // colour washed underneath it. Forcing the slot to alpha 1.0 and feeding it
+    // to the stroke painted every theme's curve white at triple brightness and
+    // flooded the panel with an opaque slab of the same colour, which is exactly
+    // what the oscillator row looked like.
+    {
+      const json& oscillator_colors = color_map.count("Oscillator") ?
+                                      color_map.at("Oscillator") : kEmptySection;
+      Colour wave;
+      bool has_wave = resolveThemeColor(colors, oscillator_colors, "Wavetable3dColor", wave) ||
+                      resolveThemeColor(colors, global_colors, "Wavetable3dColor", wave);
+      if (has_wave) {
+        json oscillator = overrides.count("Oscillator") ? json(overrides.at("Oscillator")) : json::object();
+        oscillator["Widget Secondary 1"] = wave.toString().toStdString();
+        oscillator["Widget Secondary 2"] = wave.toString().toStdString();
+        overrides["Oscillator"] = oscillator;
+      }
+    }
+
+    if (!overrides.empty())
+      result["overrides"] = overrides;
+
+    return result;
+  }
 } // namespace
 
 bool Skin::shouldScaleValue(ValueId value_id) {
-  return value_id != kWidgetFillFade && value_id != kWidgetFillBoost &&
+  return value_id != kWidgetFillFade && value_id != kWidgetFillFadeEdge && value_id != kThemeBloomSize &&
+         value_id != kWidgetFillBoost &&
          value_id != kWidgetLineBoost && value_id != kKnobHandleLength &&
          value_id != kWidgetFillCenter && value_id != kFrequencyDisplay &&
          value_id != kWavetableHorizontalAngle && value_id != kWavetableVerticalAngle;
@@ -198,7 +875,210 @@ Skin::Skin() {
   else
     loadDefaultSkin();
 
+  // 1.6.4 gives the header its own colour slots and 1.0.6 has no names for them,
+  // so the bundled default skin leaves them transparent and the tab text, the tab
+  // bar, the preset button and the volume thumb draw as nothing. Borrow the slot
+  // 1.0.6 used for the same job; an imported theme overwrites every one of them.
+  auto borrow = [this](ColorId target, ColorId source) {
+    if (getColor(target).isTransparent())
+      setColor(target, getColor(source));
+  };
+  borrow(kTabSelectorPrimary, kWidgetPrimary1);
+  borrow(kTabSelectorSecondary, kTextComponentText);
+  borrow(kTabSelectorUnselected, kLightenScreen);
+  borrow(kHeaderPresetBackground, kPopupSelectorBackground);
+  borrow(kVolumeThumb, kLinearSliderThumb);
+  borrow(kLogoColor1, kWidgetPrimary1);
+  borrow(kLogoColor2, kWidgetSecondary1);
+  // 1.6.4's tab row carries a 12 px cap in a 48 px header. This build's font at
+  // 15 renders a 9.5 px cap, so the default sits at 19 -- measured side by side
+  // on Acidic, where "VOICE" is 67 px wide in the reference and 51 px here.
+  if (values_[kHeaderFontSize] <= 0.0f)
+    values_[kHeaderFontSize] = 19.0f;
+
+  applyEffectPalette();
   copyValuesToLookAndFeel(DefaultLookAndFeel::instance());
+}
+
+// Vital ships one accent colour per effect and the rack keeps them. A chorus is
+// violet, a distortion red, a delay pink; the rack row dot, the selection frame
+// and the knobs inside the panel all pull from this table, so an effect reads the
+// same in the list as it does on the panel. The values match the section
+// overrides in default.vitalskin -- Chorus has no override there and falls back
+// to the base skin's rotary arc, which is the violet listed here.
+Colour Skin::effectAccentColor(int effect_type) {
+  switch (effect_type) {
+    case vital::constants::kChorus: return Colour(0xffaa88ff);
+    case vital::constants::kCompressor: return Colour(0xff1de9b6);
+    case vital::constants::kDelay: return Colour(0xffff99e9);
+    case vital::constants::kDistortion: return Colour(0xffff5252);
+    case vital::constants::kEq: return Colour(0xfffff6e1);
+    case vital::constants::kFilterFx: return Colour(0xffffb74d);
+    case vital::constants::kFlanger: return Colour(0xffffd740);
+    case vital::constants::kPhaser: return Colour(0xff40cfff);
+    case vital::constants::kReverb: return Colour(0xff8fa0ff);
+    default: return Colour(0xff42dcc6);
+  }
+}
+
+// The effects rack runs on one neutral chrome so a chain of six different effects
+// reads as one instrument instead of six plugins. The greys and the text are
+// shared; the accent colours are not. Each effect section carries its own
+// accent for the parts that mean something -- power dot, knob arc, slider thumb,
+// graph fill, modulation meter -- so a chorus still reads as a chorus and a
+// distortion as a distortion. Section overrides keep it local; the rest of the
+// synth keeps whatever skin was loaded.
+void Skin::applyEffectPalette() {
+  // getColor(section, id) answers black for a slot the section does not name, so
+  // every section below has to be filled edge to edge or its text and its graph
+  // plot vanish. A loaded Vital theme already names some of those slots and must
+  // keep them -- that is the whole point of the theme -- so a put() that finds the
+  // slot already taken leaves it alone.
+  auto put = [this](int section, ColorId color_id, Colour color) {
+    if (vital_theme_ && color_overrides_[section].count(color_id))
+      return;
+    addOverrideColor(section, color_id, color);
+  };
+
+  // Base chrome follows the skin that is loaded. The stock rack palette is a
+  // fixed near-black; a theme's own background, body, border and text colours
+  // take over so the rack sits in the same instrument as the rest of the synth.
+  const Colour background = vital_theme_ ? getColor(kBackground) : Colour(0xff17191d);
+  const Colour panel = vital_theme_ ? getColor(kBody) : Colour(0xff22252b);
+  const Colour secondary = vital_theme_ ? getColor(kBodyHeading) : Colour(0xff2a2e35);
+  const Colour accent = vital_theme_ ? getColor(kRotaryArc) : Colour(0xff42dcc6);
+  const Colour text = vital_theme_ ? getColor(kBodyText) : Colour(0xfff0f2f5);
+  const Colour text_dim = vital_theme_ ? text.interpolatedWith(background, 0.35f) : Colour(0xff9299a5);
+  const Colour border = vital_theme_ ? getColor(kBorder) : Colour(0xff383e47);
+
+  const int chrome_sections[] = {
+    kAllEffects, kChorus, kCompressor, kDelay, kDistortion, kEqualizer, kFxFilter,
+    kFlanger, kPhaser, kReverb
+  };
+
+  for (int section : chrome_sections) {
+    put(section, kBackground, background);
+    put(section, kBody, panel);
+    put(section, kBodyHeading, secondary);
+    put(section, kHeadingText, text);
+    put(section, kPresetText, text);
+    put(section, kBodyText, text);
+    put(section, kBorder, border);
+    put(section, kLabelBackground, secondary);
+    put(section, kLabelConnection, text_dim);
+
+    put(section, kPowerButtonOff, border);
+
+    put(section, kOverlayScreen, background.withAlpha(0.85f));
+    put(section, kLightenScreen, text.withAlpha(0.06f));
+    put(section, kShadow, Colours::black.withAlpha(0.55f));
+    put(section, kPopupSelectorBackground, secondary);
+    put(section, kPopupBackground, panel);
+    put(section, kPopupBorder, border);
+
+    put(section, kTextComponentBackground, secondary);
+    put(section, kTextComponentText, text);
+
+    put(section, kRotaryArcDisabled, border);
+    put(section, kRotaryArcUnselected, border);
+    put(section, kRotaryArcUnselectedDisabled, border);
+    put(section, kRotaryBody, secondary);
+    put(section, kRotaryBodyBorder, border);
+
+    put(section, kLinearSlider, secondary);
+    put(section, kLinearSliderDisabled, panel);
+    put(section, kLinearSliderUnselected, border);
+    put(section, kLinearSliderThumbDisabled, border);
+
+    put(section, kWidgetCenterLine, text_dim);
+    // The graph curves carry the effect accent, so the shared greys only cover
+    // the disabled state. The plot sits darker than the panel body, which is
+    // what gives every graph a visible edge without a heavy border.
+    put(section, kWidgetPrimaryDisabled, border);
+    put(section, kWidgetSecondaryDisabled, border.withAlpha(0.35f));
+    put(section, kWidgetBackground, background);
+
+    put(section, kModulationMeterControl, text_dim);
+    put(section, kModulationButtonUnselected, border);
+
+    put(section, kIconSelectorIcon, text);
+    put(section, kIconButtonOff, text_dim);
+    put(section, kIconButtonOffHover, text);
+    put(section, kIconButtonOffPressed, text);
+  }
+
+  // The rack, the add menu and the empty state are chrome rather than an effect,
+  // so they carry the single accent.
+  const int section = kAllEffects;
+  put(section, kPowerButtonOn, accent);
+  put(section, kRotaryArc, accent);
+  put(section, kRotaryHand, text);
+  put(section, kLinearSliderThumb, accent);
+  put(section, kWidgetAccent1, accent.withAlpha(0.10f));
+  put(section, kWidgetAccent2, accent.withAlpha(0.10f));
+  put(section, kModulationMeter, accent);
+  put(section, kModulationMeterLeft, accent);
+  put(section, kModulationMeterRight, accent);
+  put(section, kModulationButtonSelected, accent);
+  put(section, kModulationButtonDragging, accent);
+  put(section, kIconButtonOn, accent);
+  put(section, kIconButtonOnHover, accent);
+  put(section, kIconButtonOnPressed, accent);
+
+  // Per effect accent. The greys above are shared; everything here is not.
+  struct EffectSection {
+    int section;
+    int type;
+  };
+  const EffectSection effect_sections[] = {
+    { kChorus, vital::constants::kChorus },
+    { kCompressor, vital::constants::kCompressor },
+    { kDelay, vital::constants::kDelay },
+    { kDistortion, vital::constants::kDistortion },
+    { kEqualizer, vital::constants::kEq },
+    { kFxFilter, vital::constants::kFilterFx },
+    { kFlanger, vital::constants::kFlanger },
+    { kPhaser, vital::constants::kPhaser },
+    { kReverb, vital::constants::kReverb },
+  };
+
+  for (const EffectSection& effect : effect_sections) {
+    // The rack row dot and the panel both read the effect's own accent, so this
+    // table has to win even when a theme names the same slots. A theme that took
+    // them over painted every panel the same colour while the list kept the real
+    // accent, and the chain stopped being readable at a glance.
+    Colour effect_accent = effectAccentColor(effect.type);
+
+    // Two curve colours per effect so stereo and per-band graphs stay readable
+    // without leaving the effect's own palette.
+    Colour effect_secondary = effect_accent.interpolatedWith(Colours::white, 0.42f);
+    Colour effect_fill = effect_accent.withAlpha(0.42f);
+
+    // Overwrite whatever the theme set on these slots instead of leaving it.
+    auto force = [this](int section, ColorId color_id, Colour color) {
+      addOverrideColor(section, color_id, color);
+    };
+
+    force(effect.section, kWidgetPrimary1, effect_accent);
+    force(effect.section, kWidgetPrimary2, effect_secondary);
+    // The fills sit under a curve drawn on a near-black plot, so they need a bit
+    // more body than the skin default or a saturated accent reads as grey.
+    force(effect.section, kWidgetSecondary1, effect_fill);
+    force(effect.section, kWidgetSecondary2, effect_secondary.withAlpha(0.26f));
+    force(effect.section, kPowerButtonOn, effect_accent);
+    force(effect.section, kRotaryArc, effect_accent);
+    force(effect.section, kLinearSliderThumb, effect_accent);
+    force(effect.section, kWidgetAccent1, effect_accent.withAlpha(0.10f));
+    force(effect.section, kWidgetAccent2, effect_accent.withAlpha(0.10f));
+    force(effect.section, kModulationMeter, effect_accent);
+    force(effect.section, kModulationMeterLeft, effect_accent);
+    force(effect.section, kModulationMeterRight, effect_accent);
+    force(effect.section, kModulationButtonSelected, effect_accent);
+    force(effect.section, kModulationButtonDragging, effect_accent);
+    force(effect.section, kIconButtonOn, effect_accent);
+    force(effect.section, kIconButtonOnHover, effect_accent);
+    force(effect.section, kIconButtonOnPressed, effect_accent);
+  }
 }
 
 void Skin::clearSkin() {
@@ -209,6 +1089,7 @@ void Skin::clearSkin() {
 }
 
 void Skin::loadDefaultSkin() {
+  vital_theme_ = false;
   MemoryInputStream skin((const void*)BinaryData::default_vitalskin, BinaryData::default_vitalskinSize, false);
   std::string skin_string = skin.readEntireStreamAsString().toStdString();
 
@@ -427,6 +1308,8 @@ void Skin::jsonToState(json data) {
       std::string color_string = data[kColorNames[i]];
       colors_[i] = Colour::fromString(color_string);
     }
+    else if (i + kInitialColor >= kCurveFillTopLeft)
+      colors_[i] = Colours::transparentBlack;
   }
 
   for (int i = 0; i < kNumSkinValueIds; ++i) {
@@ -435,14 +1318,44 @@ void Skin::jsonToState(json data) {
     else
       values_[i] = 0.0f;
   }
+
+  // A loaded theme usually says nothing about the effect sections, and
+  // clearSkin() wiped the rack palette before this ran. Re-apply it so an
+  // effect keeps its own colour whichever skin the user picked.
+  applyEffectPalette();
 }
 
 bool Skin::stringToState(String skin_string) {
   try {
     json data = json::parse(skin_string.toStdString(), nullptr, false);
+    vital_theme_ = isVitalTheme(data);
+    if (vital_theme_) {
+      // A .vitaltheme names far fewer slots than the 1.0.6 skin expects, and
+      // jsonToState zeroes every value it cannot find. Layer the converted
+      // theme on top of the bundled default skin so untouched slots keep the
+      // geometry they were designed around instead of collapsing to zero.
+      json theme_data = vitalThemeToSkinJson(data);
+      MemoryInputStream default_stream((const void*)BinaryData::default_vitalskin,
+                                       BinaryData::default_vitalskinSize, false);
+      json defaults = json::parse(default_stream.readEntireStreamAsString().toStdString(),
+                                  nullptr, false);
+      if (defaults.is_object()) {
+        // Keep the default geometry and global colours, but drop the default
+        // per-section overrides. A theme that leaves a section out means "use
+        // the global colour", not "use whatever the stock skin painted there".
+        defaults.erase("overrides");
+        defaults.update(theme_data);
+        data = defaults;
+      }
+      else
+        data = theme_data;
+    }
     jsonToState(data);
   }
   catch (const json::exception& e) {
+    return false;
+  }
+  catch (const std::exception& e) {
     return false;
   }
   return true;
@@ -640,7 +1553,7 @@ class SkinColorPicker : public Component, public Button::Listener, public Slider
 
     void buttonClicked(Button* clicked_button) override {
       if (clicked_button == &load_button_) {
-        FileChooser open_box("Open Skin", File(), String("*.") + vital::kSkinExtension);
+        FileChooser open_box("Open Skin", File(), vital::kSkinExtensionsList);
         if (open_box.browseForFileToOpen()) {
           if (!skin_->loadFromFile(open_box.getResult())) {
             AlertWindow::showNativeDialogBox("Error opening skin", "Skin file is corrupted and won't load.", false);

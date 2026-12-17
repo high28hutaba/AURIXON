@@ -75,7 +75,7 @@ class SynthBase : public MidiManager::Listener {
 
     vital::Wavetable* getWavetable(int index);
     WavetableCreator* getWavetableCreator(int index);
-    vital::Sample* getSample();
+    vital::Sample* getSample(int index = 0);
     LineGenerator* getLfoSource(int index);
 
     int getSampleRate();
@@ -101,7 +101,10 @@ class SynthBase : public MidiManager::Listener {
     bool isMidiMapped(const std::string& name);
 
     void setAuthor(const String& author);
-    void setComments(const String& comments);
+    // Effect instances share one parameter table, so copying an instance is a
+    // matter of mapping every base name through controlInstanceName.
+    void copyEffectInstance(int type_index, int from_instance, int to_instance);
+    void resetEffectInstance(int type_index, int instance);    void setComments(const String& comments);
     void setStyle(const String& comments);
     void setPresetName(const String& preset_name);
     void setMacroName(int index, const String& macro_name);
@@ -113,10 +116,12 @@ class SynthBase : public MidiManager::Listener {
 
     vital::control_map& getControls() { return controls_; }
     vital::SoundEngine* getEngine() { return engine_.get(); }
+    int getArpStep();
+    int getArpNote();
     MidiKeyboardState* getKeyboardState() { return keyboard_state_.get(); }
     const vital::poly_float* getOscilloscopeMemory() { return oscilloscope_memory_; }
     const vital::StereoMemory* getAudioMemory() { return audio_memory_.get(); }
-    const vital::StereoMemory* getEqualizerMemory();
+    const vital::StereoMemory* getEqualizerMemory(int instance = 0);
     vital::ModulationConnectionBank& getModulationBank();
     void notifyOversamplingChanged();
     void checkOversampling();

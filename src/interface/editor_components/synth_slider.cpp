@@ -28,7 +28,7 @@
 
 void OpenGlSliderQuad::init(OpenGlWrapper& open_gl) {
   if (slider_->isModulationKnob())
-    setFragmentShader(Shaders::kModulationKnobFragment);
+    setFragmentShader(Shaders::kModulationAmountFragment);
   else if (slider_->isRotaryQuad())
     setFragmentShader(Shaders::kRotarySliderFragment);
   else if (slider_->isHorizontalQuad())
@@ -46,21 +46,29 @@ void OpenGlSliderQuad::paintBackground(Graphics& g) {
 int OpenGlSlider::getLinearSliderWidth() {
   int total_width = isHorizontal() ? getHeight() : getWidth();
   int extra = total_width % 2;
-  return std::floor(SynthSlider::kLinearWidthPercent * total_width * 0.5f) * 2.0f + extra;
+  int calculated = std::floor(SynthSlider::kLinearWidthPercent * total_width * 0.5f) * 2.0f + extra;
+  // 1.6.4 has its own LinearSliderWidth skin value (3 px on the stock skin) and
+  // draws the wave-frame bar at that width inside a 3 px column. Scaling the
+  // column by kLinearWidthPercent instead collapsed it to a 1 px hairline.
+  return jmax(calculated, jmin(total_width, SynthSlider::kMinimumLinearWidth));
 }
 
 void OpenGlSlider::setSliderDisplayValues() {
   if (isModulationKnob()) {
-    float radius = 1.0f - 1.0f / getWidth();
-    slider_quad_.setQuad(0, -radius, -radius, 2.0f * radius, 2.0f * radius);
+    // The amount control is square and fills its bounds. Inset by 1 / width the
+    // ring came out 21 pixels across and its five pixel band landed inside the
+    // disc, so the seam that 1.6.4 shows between them collapsed.
+    slider_quad_.setQuad(0, -1.0f, -1.0f, 2.0f, 2.0f);
   }
   else if (isRotaryQuad()) {
     float thickness = findValue(Skin::kKnobArcThickness);
     float size = findValue(Skin::kKnobArcSize) * getKnobSizeScale() + thickness;
     float offset = findValue(Skin::kKnobOffset);
-    float radius_x = (size + 0.5f) / getWidth();
+    const bool has_glow = isActive() && isEnabled() && !findColour(Skin::kRotaryGlow, true).isTransparent();
+    const float halo_padding = has_glow ? 14.0f : 0.0f;
+    float radius_x = (size + 0.5f + halo_padding) / getWidth();
     float center_y = 2.0f * offset / getHeight();
-    float radius_y = (size + 0.5f) / getHeight();
+    float radius_y = (size + 0.5f + halo_padding) / getHeight();
     slider_quad_.setQuad(0, -radius_x, -center_y - radius_y, 2.0f * radius_x, 2.0f * radius_y);
     slider_quad_.setThumbAmount(findValue(Skin::kKnobHandleLength));
   }
@@ -93,38 +101,45 @@ void OpenGlSlider::redoImage(bool skip_image) {
 
   if (isModulationKnob()) {
     slider_quad_.setActive(true);
-    float t = getValue();
-    slider_quad_.setThumbColor(thumb_color_);
-
-    if (t > 0.0f) {
-      slider_quad_.setShaderValue(0, vital::utils::interpolate(vital::kPi, -vital::kPi, t));
-      slider_quad_.setColor(unselected_color_);
-      slider_quad_.setAltColor(selected_color_);
-    }
-    else {
-      slider_quad_.setShaderValue(0, vital::utils::interpolate(-vital::kPi, vital::kPi, -t));
-      slider_quad_.setColor(selected_color_);
-      slider_quad_.setAltColor(unselected_color_);
-    }
-
-    if (isMouseOverOrDragging())
-      slider_quad_.setThickness(1.8f);
-    else
-      slider_quad_.setThickness(1.0f);
+    // 1.6.4's amount control is a band in the destination's accent sweeping from
+    // twelve o'clock, four pixels wide with a round cap on the lead end, sitting
+    // on a solid round background. The disc is what makes the amount read as a
+    // knob of its own: it covers the row the control overlaps. Only a modulated
+    // amount fills the centre. The sweep is one turn for a plain amount and two
+    // turns per unit of aux, so the ring opens with the value.
+    slider_quad_.setShaderValue(0, (float)jlimit(-1.0, 1.0, getValue()));
+    slider_quad_.setShaderValue(0, bipolar_ ? 1.0f : 0.0f, 1);
+    slider_quad_.setShaderValue(0, jlimit(0.0f, 1.0f, aux_amount_), 2);
+    slider_quad_.setColor(selected_color_);
+    slider_quad_.setBackgroundColor(getBackgroundColor());
+    slider_quad_.setThickness(4.9f);
   }
   else if (isRotaryQuad()) {
     slider_quad_.setActive(true);
-    float arc = slider_quad_.getMaxArc();
     float t = valueToProportionOfLength(getValue());
-    slider_quad_.setShaderValue(0, vital::utils::interpolate(-arc, arc, t));
+    // The arc shader reads a normalised 0..1 position and turns it into an
+    // angle itself (value * 2 * max_arc - max_arc). 1.0.6 handed it radians,
+    // which after the 1.6.4 port clamped to 0 and parked every hand at the far
+    // counter-clockwise stop with no arc drawn at all.
+    slider_quad_.setShaderValue(0, t);
+    // The travelled span is painted in the theme accent and the rest in the
+    // knob's default groove colour -- on Acidic the LEVEL arc is bright lime
+    // 242,252,27 over a 49,51,45 ring, and PAN at centre shows no accent at all
+    // because its bipolar start is 0.
     slider_quad_.setColor(selected_color_);
     slider_quad_.setAltColor(unselected_color_);
     slider_quad_.setThumbColor(thumb_color_);
     slider_quad_.setStartPos(bipolar_ ? 0.0f : -vital::kPi);
+    setSliderDisplayValues();
+    if (isActive() && isEnabled())
+      slider_quad_.setModColor(findColour(Skin::kRotaryGlow, true));
 
     float thickness = findValue(Skin::kKnobArcThickness);
     if (isMouseOverOrDragging())
       thickness *= kRotaryHoverBoost;
+    // 1.6.4's band is `thickness` pixels wide measured straight off the skin's
+    // arc thickness; the 1.0.6 shader widened it by 1.7 to make the arc reach
+    // full colour, which is why every knob here read as a thick ring.
     slider_quad_.setThickness(thickness);
   }
   else if (horizontal || vertical) {
@@ -374,8 +389,11 @@ void SynthSlider::mouseWheelMove(const MouseEvent& e, const MouseWheelDetails& w
     else
       setValue(getValue() - interval * mouse_wheel_index_movement_);
   }
-  else
-    OpenGlSlider::mouseWheelMove(e, wheel);
+  else if (Component* parent = getParentComponent()) {
+    // The section owns the scroll, so a disabled slider hands the wheel up the
+    // tree instead of swallowing it.
+    parent->mouseWheelMove(e.getEventRelativeTo(parent), wheel);
+  }
 
   showPopup(true);
 }
@@ -680,7 +698,7 @@ void SynthSlider::notifyGuis() {
 }
 
 Rectangle<int> SynthSlider::getModulationMeterBounds() const {
-  static constexpr int kTextBarSize = 2;
+  static constexpr int kTextBarSize = 3;
 
   Rectangle<int> mod_bounds = getModulationArea();
   if (isTextOrCurve()) {

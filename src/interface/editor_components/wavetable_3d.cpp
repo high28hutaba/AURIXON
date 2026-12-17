@@ -1,4 +1,4 @@
-/* Copyright 2013-2019 Matt Tytel
+﻿/* Copyright 2013-2019 Matt Tytel
  *
  * vital is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -25,6 +25,8 @@
 #include "synth_gui_interface.h"
 #include "synth_oscillator.h"
 #include "utils.h"
+
+#include <cmath>
 
 void Wavetable3d::paint3dLine(Graphics& g, vital::Wavetable* wavetable, int index, Colour color,
                               float width, float height, float wave_height_percent,
@@ -60,7 +62,7 @@ void Wavetable3d::paint3dLine(Graphics& g, vital::Wavetable* wavetable, int inde
   g.strokePath(path, stroke);
 }
 
-void Wavetable3d::paint3dBackground(Graphics& g, vital::Wavetable* wavetable, bool active,
+void Wavetable3d::paint3dBackground(Graphics& g, vital::Wavetable* wavetable, bool active, bool themed,
                                     Colour background_color, Colour wave_color1, Colour wave_color2,
                                     float width, float height,
                                     float wave_height_percent,
@@ -90,9 +92,18 @@ void Wavetable3d::paint3dBackground(Graphics& g, vital::Wavetable* wavetable, bo
       Colour wave_dip = background_color;
       wave_dip = wave_dip.withAlpha(wave_color.getAlpha());
 
-      g.setGradientFill(ColourGradient(wave_color, wave_start_x * width, start_y * height,
-                                       wave_dip, (wave_start_x + offset_x) * width,
-                                       (start_y + offset_y) * height, false));
+      if (themed && active) {
+        const float opacity = f % kColorJump ? 0.76f : 1.0f;
+        const float left = start_x * width;
+        const float right = (start_x + frame_range_x + wave_range_x) * width;
+        g.setGradientFill(ColourGradient(wave_color1.withMultipliedAlpha(opacity), left, 0.0f,
+                                        wave_color2.withMultipliedAlpha(opacity), right, 0.0f, false));
+      }
+      else {
+        g.setGradientFill(ColourGradient(wave_color, wave_start_x * width, start_y * height,
+                                        wave_dip, (wave_start_x + offset_x) * width,
+                                        (start_y + offset_y) * height, false));
+      }
       int inc = vital::Wavetable::kWaveformSize / kBackgroundResolution;
 
       for (int i = 0; i < vital::Wavetable::kWaveformSize; i += inc) {
@@ -170,6 +181,7 @@ Wavetable3d::Wavetable3d(int index, const vital::output_map& mono_modulations,
   animate_ = false;
   loading_wavetable_ = false;
   last_loading_wavetable_ = false;
+  last_wavetable_version_ = -1;
   render_type_ = kFrequencyAmplitudes;
   last_render_type_ = kFrequencyAmplitudes;
   active_ = true;
@@ -206,10 +218,18 @@ void Wavetable3d::paintBackground(Graphics& g) {
 
   PathStrokeType stroke(1.0f, PathStrokeType::beveled, PathStrokeType::butt);
   Colour background_color = findColour(Skin::kBody, true);
-  Colour wave_color1 = findColour(Skin::kWidgetAccent1, true);
-  Colour wave_color2 = findColour(Skin::kWidgetAccent2, true);
+  const bool themed = !findColour(Skin::kThemeLighting, true).isTransparent();
+  Colour wave_color1 = findColour(themed ? Skin::kCurveStrokeTopLeft : Skin::kWidgetAccent1, true);
+  Colour wave_color2 = findColour(themed ? Skin::kCurveStrokeTopRight : Skin::kWidgetAccent2, true);
+  if (themed) {
+    const Colour end_light = findColour(Skin::kCurveGlowTopRight, true);
+    wave_color1 = wave_color1.withMultipliedAlpha(0.67f);
+    if (!end_light.isTransparent())
+      wave_color2 = wave_color2.interpolatedWith(end_light.withAlpha(1.0f), 0.52f);
+    wave_color2 = wave_color2.withMultipliedAlpha(0.48f);
+  }
 
-  paint3dBackground(g, wavetable_, isActive(), background_color, wave_color1, wave_color2,
+  paint3dBackground(g, wavetable_, isActive(), themed, background_color, wave_color1, wave_color2,
                     getWidth(), getHeight(),
                     wave_height_percent_, wave_range_x_, frame_range_x_, wave_range_y_, frame_range_y_,
                     start_x_, start_y_, offset_x_, offset_y_);
@@ -244,6 +264,13 @@ void Wavetable3d::resized() {
 
   import_text_color_ = findColour(Skin::kTextComponentText, true);
   import_overlay_.setColor(findColour(Skin::kOverlayScreen, true));
+
+  // The curve points are stored in component pixels. A resize leaves them in
+  // the old coordinate space and updateRenderValues() has no reason to rebuild
+  // them, so the old curve keeps hanging where it was. That is the residue
+  // left behind after the window is resized or the oscillator row is relaid
+  // out in a different view.
+  setDirty();
 }
 
 inline vital::poly_float Wavetable3d::getOutputsTotal(
@@ -269,11 +296,7 @@ void Wavetable3d::mouseDown(const MouseEvent& e) {
     options.addItem(-1, "");
     options.addItem(kInit, "Initialize");
 
-    FullInterface* full_interface = findParentComponentOfClass<FullInterface>();
-    if (full_interface && !full_interface->getSignedInName().empty())
-      options.addItem(kTextToWavetable, "Text to Wavetable");
-    else
-      options.addItem(kLogIn, "Text to Wavetable - Log in");
+    options.addItem(kTextToWavetable, "Text to Wavetable");
 
     options.addItem(kResynthesizePreset, "Resynthesize Preset to Wavetable");
 
@@ -314,13 +337,24 @@ void Wavetable3d::mouseExit(const MouseEvent& e) {
 }
 
 bool Wavetable3d::updateRenderValues() {
-  bool new_morph = last_spectral_morph_type_ != spectral_morph_type_ ||
+  // The wavetable object outlives a load: swapping the table rewrites the same
+  // buffers, so the pointer never changes and none of the sliders move. The
+  // version is the only thing that says "these samples are different now".
+  int wavetable_version = wavetable_ ? wavetable_->getVersion() : -1;
+  const int pattern = random_amplitude_pattern_slider_ && spectral_morph_type_ == vital::SynthOscillator::kRandomAmplitudes ?
+                      int(random_amplitude_pattern_slider_->getValue()) : 0;
+  bool new_morph = random_amplitude_pattern_ != pattern ||
+                   last_spectral_morph_type_ != spectral_morph_type_ ||
                    last_distortion_type_ != distortion_type_ ||
-                   last_render_type_ != render_type_ || last_loading_wavetable_ != loading_wavetable_;
+                   last_render_type_ != render_type_ ||
+                   last_loading_wavetable_ != loading_wavetable_ ||
+                   last_wavetable_version_ != wavetable_version;
+  random_amplitude_pattern_ = pattern;
   last_spectral_morph_type_ = spectral_morph_type_;
   last_distortion_type_ = distortion_type_;
   last_render_type_ = render_type_;
   last_loading_wavetable_ = loading_wavetable_;
+  last_wavetable_version_ = wavetable_version;
 
   vital::poly_float wave_frame = getOutputsTotal(wave_frame_outputs_, frame_slider_->getValue());
   vital::poly_float spectral_morph_value = getSpectralMorphValue();
@@ -490,21 +524,54 @@ void Wavetable3d::render(OpenGlWrapper& open_gl, bool animate) {
 }
 
 void Wavetable3d::renderWave(OpenGlWrapper& open_gl) {
+  const bool themed = !findColour(Skin::kThemeLighting, true).isTransparent();
+  left_line_renderer_.useThemeFillGradient(isActive());
+  right_line_renderer_.useThemeFillGradient(isActive());
+  left_line_renderer_.setStrokeGlow(themed && isActive());
+  right_line_renderer_.setStrokeGlow(false);
   if (wavetable_ == nullptr)
     return;
 
+  // 1.6.4 fills the 2D wave once. 1.0.6 stacks a fill from each stereo channel,
+  // which doubles the theme's alpha: Acidic's 0.40 Wavetable3dColor came out at
+  // 0.64 under the curve, a slab roughly twice as bright as the reference.
   left_line_renderer_.setFill(render_type_ == kWave2d);
-  right_line_renderer_.setFill(render_type_ == kWave2d);
+  right_line_renderer_.setFill(false);
 
-  float fill_fade = findValue(Skin::kWidgetFillFade);
+  // The graph fills ramp from the curve down to the baseline, so they read the
+  // same lifted fade the envelope and LFO editors use. A flat fade turns the
+  // oscillator fill into an opaque slab under the curve, which is what 1.6.4
+  // never draws.
+  float fill_fade = findValue(Skin::kWidgetFillFadeEdge);
+  if (fill_fade <= 0.0f)
+    fill_fade = Skin::kFillCurveLift;
   float line_width = findValue(Skin::kWidgetLineWidth);
-  float fill_center = findValue(Skin::kWidgetFillCenter);
+  // 1.6.4 fills the oscillator from the curve back to the graph's centre line,
+  // not to the floor and not to the roof. fill_center is in clip space, where 0
+  // is that centre line: 1.0 floods the whole panel and 0.5 stops a quarter of
+  // the way down, which is the pale wedge every imported theme was drawing.
+  float fill_center = 0.0f;
+  // 1.5 lets a theme thicken every stroke through LineSizeBoost, and the themes
+  // ship with 2.0 where 1.0.6 has nothing to read it from. Without it the
+  // wavetable curve keeps a 1.0.6-thin hairline next to 1.6.4's bold one even
+  // though both are drawing the same colour.
+  float line_boost = findValue(Skin::kWidgetLineBoost);
 
   left_line_renderer_.setLineWidth(line_width);
   right_line_renderer_.setLineWidth(line_width);
+  left_line_renderer_.setBoostAmount(line_boost);
+  right_line_renderer_.setBoostAmount(line_boost);
+  left_line_renderer_.setGlowAmount(isActive() ? (themed ? 1.0f : 0.09f) : 0.0f);
+  right_line_renderer_.setGlowAmount(0.0f);
 
   left_line_renderer_.setFillCenter(fill_center);
   right_line_renderer_.setFillCenter(fill_center);
+  // The envelope, LFO and line-map graphs already pass this; the wavetable view
+  // did not, so the oscillator fill sat at the theme's raw alpha (0.30 for Neo
+  // Minimal) while 1.6.4 lifts it with the same boost (about 0.52 on screen).
+  float fill_boost = findValue(Skin::kWidgetFillBoost);
+  left_line_renderer_.setFillBoostAmount(fill_boost);
+  right_line_renderer_.setFillBoostAmount(fill_boost);
 
   bool new_line_data = updateRenderValues();
 
@@ -515,11 +582,16 @@ void Wavetable3d::renderWave(OpenGlWrapper& open_gl) {
 
   Colour left_fill;
   Colour right_fill;
+  // The 2D view draws the same curve for both channels, and 1.5 paints both
+  // with the left channel's colour. Blending two copies is what turns the
+  // theme's 0.30 fill alpha into the 0.51 the same theme shows in 1.6.4, so the
+  // right channel has to borrow the left colour instead of its own slot.
+  bool shared_2d_colors = render_type_ == kWave2d;
   if (isActive()) {
     left_line_renderer_.setColor(line_left_color_);
-    right_line_renderer_.setColor(line_right_color_);
+    right_line_renderer_.setColor(shared_2d_colors ? line_left_color_ : line_right_color_);
     left_fill = fill_left_color_;
-    right_fill = fill_right_color_;
+    right_fill = shared_2d_colors ? fill_left_color_ : fill_right_color_;
   }
   else {
     left_line_renderer_.setColor(line_disabled_color_);
@@ -528,8 +600,25 @@ void Wavetable3d::renderWave(OpenGlWrapper& open_gl) {
     right_fill = fill_disabled_color_;
   }
 
-  left_line_renderer_.setFillColors(left_fill.withMultipliedAlpha(1.0f - fill_fade), left_fill);
-  right_line_renderer_.setFillColors(right_fill.withMultipliedAlpha(1.0f - fill_fade), right_fill);
+  // Same curve lift the envelope and LFO editors add, so a fade of
+  // kFillCurveLift lands the centre line on the slot's own alpha and a theme
+  // with a ramped slot reaches zero there.
+  float fade_alpha = 1.0f - fill_fade + Skin::kFillCurveLift;
+  // A theme whose oscillator fill slot carries no gradient style resolves the
+  // fade to the curve lift itself, so 1 - fade is 1: the fill then has the same
+  // alpha at the centre line as at the stroke and the wave sits on an opaque
+  // trapezoid instead of 1.6.4's wash. Capping the centre-line end gives the
+  // ramp back whether or not the slot is styled.
+  static constexpr float kMaxBaselineAlpha = 0.30f;
+  fade_alpha = std::min(fade_alpha, kMaxBaselineAlpha);
+  // Measured against 1.6.4 on the same curve: Acidic's oscillator fill reaches
+  // 0.32 alpha at the stroke where 1.0.6 was landing 0.76, so the theme slot is
+  // read at a little over half its stored value here.
+  float fill_scale = 0.55f;
+  left_line_renderer_.setFillColors(left_fill.withMultipliedAlpha(fade_alpha * fill_scale),
+                                    left_fill.withMultipliedAlpha(fill_scale));
+  right_line_renderer_.setFillColors(right_fill.withMultipliedAlpha(fade_alpha * fill_scale),
+                                     right_fill.withMultipliedAlpha(fill_scale));
   left_line_renderer_.render(open_gl, animate_);
   right_line_renderer_.render(open_gl, animate_);
 
@@ -540,11 +629,28 @@ void Wavetable3d::renderWave(OpenGlWrapper& open_gl) {
 }
 
 void Wavetable3d::renderSpectrum(OpenGlWrapper& open_gl) {
-  float fill_fade = findValue(Skin::kWidgetFillFade);
+  left_line_renderer_.useThemeFillGradient(false);
+  right_line_renderer_.useThemeFillGradient(false);
+  float fill_fade = findValue(Skin::kWidgetFillFadeEdge);
+  if (fill_fade <= 0.0f)
+    fill_fade = Skin::kFillCurveLift;
   left_line_renderer_.setFill(true);
   right_line_renderer_.setFill(true);
   left_line_renderer_.setLineWidth(2.5f);
   right_line_renderer_.setLineWidth(2.5f);
+  // The spectrum is the same curve family as the wave view and has to read the
+  // same way: the wave renderer's halo is a fifth strength, and the two channels
+  // share one fill the way 1.6.4 does. Without this the spectrum's mirrored fill
+  // stacked to a solid slab under a full-strength halo and the bin detail inside
+  // it disappeared -- the "blown out blob" the oscillator was showing in SP mode.
+  left_line_renderer_.setStrokeGlow(false);
+  right_line_renderer_.setStrokeGlow(false);
+  left_line_renderer_.setGlowAmount(0.0f);
+  right_line_renderer_.setGlowAmount(0.0f);
+  left_line_renderer_.setFillCenter(0.0f);
+  right_line_renderer_.setFillCenter(0.0f);
+  left_line_renderer_.setFillBoostAmount(findValue(Skin::kWidgetFillBoost));
+  right_line_renderer_.setFillBoostAmount(findValue(Skin::kWidgetFillBoost));
 
   bool new_data = updateRenderValues();
 
@@ -569,8 +675,20 @@ void Wavetable3d::renderSpectrum(OpenGlWrapper& open_gl) {
     left_fill = fill_disabled_color_;
   }
 
-  right_line_renderer_.setFillColors(right_fill.withMultipliedAlpha(1.0f - fill_fade), right_fill);
-  left_line_renderer_.setFillColors(left_fill.withMultipliedAlpha(1.0f - fill_fade), left_fill);
+  // Both channels carry the same curve here, so the second copy is drawn into
+  // the same pixels as the first. At the theme's stored alpha that doubles the
+  // fill; 0.55 is what a single 1.6.4 layer measures.
+  static constexpr float kSpectrumFillScale = 0.55f;
+  // The spectrum is the one graph whose fill is read as data: the bar height is
+  // the bin level. Filled flat to the centre line the bins merge into a single
+  // wedge and the shape of the spectrum disappears, so the fill fades out at
+  // the baseline and leaves the level curve standing.
+  static constexpr float kSpectrumBaselineAlpha = 0.10f;
+  float spectrum_fade = std::min(1.0f - fill_fade + Skin::kFillCurveLift, kSpectrumBaselineAlpha);
+  right_line_renderer_.setFillColors(right_fill.withMultipliedAlpha(spectrum_fade * kSpectrumFillScale),
+                                     right_fill.withMultipliedAlpha(kSpectrumFillScale));
+  left_line_renderer_.setFillColors(left_fill.withMultipliedAlpha(spectrum_fade * kSpectrumFillScale),
+                                    left_fill.withMultipliedAlpha(kSpectrumFillScale));
 
   right_line_renderer_.render(open_gl, animate_);
   left_line_renderer_.render(open_gl, animate_);
@@ -630,8 +748,19 @@ void Wavetable3d::setViewSettings(float horizontal_angle, float vertical_angle,
 }
 
 void Wavetable3d::setRenderType(RenderType render_type) {
+  if (render_type_ == render_type && last_render_type_ == render_type)
+    return;
+
   render_type_ = render_type;
+  // Switching the view changes the line geometry, not just the background: 3D
+  // stacks the frames on a diagonal, 2D draws one filled curve. The point data
+  // is only rebuilt when updateRenderValues() reports a change, so the cached
+  // render type has to be cleared as well -- repaintBackground() alone repaints
+  // the CPU-side wave stack and leaves the old curve in the vertex buffers,
+  // which is the ghost left behind when the view "does not switch".
+  setDirty();
   repaintBackground();
+  repaint();
 }
 
 void Wavetable3d::respondToMenuCallback(int option) {
@@ -656,8 +785,9 @@ void Wavetable3d::respondToMenuCallback(int option) {
     setDirty();
   }
   else if (option == kLogIn) {
-    FullInterface* full_interface = findParentComponentOfClass<FullInterface>();
-    return full_interface->signIn();
+    // Login is gone; the text-to-wavetable path runs on Google TTS now.
+    for (Listener* listener : listeners_)
+      listener->textToWavetable();
   }
   else if (option == kCopy) {
     FullInterface* parent = findParentComponentOfClass<FullInterface>();
@@ -785,7 +915,7 @@ void Wavetable3d::warpSpectrumToWave(int index) {
 
   memset(process_wave_data_, 0, vital::SynthOscillator::kSpectralBufferSize * sizeof(vital::poly_float));
   vital::SynthOscillator::runSpectralMorph(morph_type, morph, current_wavetable_data_, wavetable_index_,
-                                           process_wave_data_, &transform_);
+                                           process_wave_data_, &transform_, random_amplitude_pattern_);
 }
 
 void Wavetable3d::warpPhase(int index) {

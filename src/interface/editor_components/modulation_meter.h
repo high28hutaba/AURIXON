@@ -49,7 +49,7 @@ class ModulationMeter : public Component {
   private:
     ModulationMeter() = delete;
 
-    Rectangle<float> getMeterBounds();
+    Rectangle<float> getMeterBounds(Rectangle<float> bounds) const;
     void setVertices();
     void collapseVertices();
 
@@ -60,13 +60,11 @@ class ModulationMeter : public Component {
     OpenGlMultiQuad* quads_;
     int index_;
 
-    vital::poly_float current_value_;
     vital::poly_float mod_percent_;
 
     bool modulated_;
     bool rotary_;
-
-    float left_, right_, top_, bottom_;
+    bool vertical_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ModulationMeter)
 };

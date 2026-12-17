@@ -53,6 +53,10 @@ class CompressorEditor : public OpenGlComponent, public SynthSlider::SliderListe
     CompressorEditor();
     virtual ~CompressorEditor();
 
+    // Each compressor copy reads its own readouts, so the section hands over the
+    // numbered prefix before the editor first resolves its status outputs.
+    void setStatusPrefix(const std::string& prefix) { status_prefix_ = prefix; }
+
     void paintBackground(Graphics& g) override;
     void resized() override;
 
@@ -67,6 +71,7 @@ class CompressorEditor : public OpenGlComponent, public SynthSlider::SliderListe
     void init(OpenGlWrapper& open_gl) override;
     void render(OpenGlWrapper& open_gl, bool animate) override;
     void renderCompressor(OpenGlWrapper& open_gl, bool animate);
+    void renderBallistics(OpenGlWrapper& open_gl, bool animate);
     void destroy(OpenGlWrapper& open_gl) override;
     void setSizeRatio(float ratio) { size_ratio_ = ratio; }
     void setAllValues(vital::control_map& controls);
@@ -74,6 +79,16 @@ class CompressorEditor : public OpenGlComponent, public SynthSlider::SliderListe
     void setHighBandActive(bool active) { high_band_active_ = active; }
     void setLowBandActive(bool active) { low_band_active_ = active; }
     void setActive(bool active) { active_ = active; }
+
+    // Band pixel divisions for a given width. Shared with the section chrome so
+    // the separators land exactly on the band boundaries the bars use.
+    static void getBandDivisions(int width, bool low_active, bool high_active,
+                                 int& low_start, int& low_end, int& band_start,
+                                 int& band_end, int& high_start, int& high_end);
+    void setBallisticsSliders(Slider* attack, Slider* release) {
+      attack_slider_ = attack;
+      release_slider_ = release;
+    }
 
   private:
     enum DragPoint {
@@ -135,8 +150,10 @@ class CompressorEditor : public OpenGlComponent, public SynthSlider::SliderListe
     Point<int> last_mouse_position_;
 
     OpenGlQuad hover_quad_;
+    OpenGlMultiQuad ballistics_;
     OpenGlMultiQuad input_dbs_;
     OpenGlMultiQuad output_dbs_;
+    OpenGlMultiQuad reduction_dbs_;
     OpenGlMultiQuad thresholds_;
     OpenGlMultiQuad ratio_lines_;
 
@@ -160,6 +177,11 @@ class CompressorEditor : public OpenGlComponent, public SynthSlider::SliderListe
     const vital::StatusOutput* low_output_ms_;
     const vital::StatusOutput* band_output_ms_;
     const vital::StatusOutput* high_output_ms_;
+
+    Slider* attack_slider_ = nullptr;
+    Slider* release_slider_ = nullptr;
+
+    std::string status_prefix_ = "compressor";
 
     float size_ratio_;
     bool animate_;

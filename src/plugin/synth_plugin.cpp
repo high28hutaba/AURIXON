@@ -28,6 +28,11 @@ SynthPlugin::SynthPlugin() {
     if (controls_.count(details->name) == 0)
       continue;
 
+    // The rack's own bookkeeping (which slots the chain holds, which panels are
+    // folded) travels in the preset, not on a host automation lane.
+    if (vital::constants::isStructuralEffectControl(details->name))
+      continue;
+
     ValueBridge* bridge = new ValueBridge(details->name, controls_[details->name]);
     bridge->setListener(this);
     bridge_lookup_[details->name] = bridge;

@@ -1,4 +1,4 @@
-/* Copyright 2013-2019 Matt Tytel
+﻿/* Copyright 2013-2019 Matt Tytel
  *
  * vital is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -136,7 +136,9 @@ PopupList::PopupList() : SynthSection("Popup List"),
 
 void PopupList::resized() {
   Colour lighten = findColour(Skin::kLightenScreen, true);
-  scroll_bar_->setColor(lighten);
+  // The bar sits on top of a dark list, so it needs more contrast than the
+  // stock lighten colour to read as "there is more below".
+  scroll_bar_->setColor(findColour(Skin::kBodyText, true).withAlpha(0.4f));
 
   if (getScrollableRange() > getHeight()) {
     int scroll_bar_width = kScrollBarWidth * getSizeRatio();
@@ -159,6 +161,9 @@ void PopupList::setSelections(PopupItems selections) {
     if (selections_.items[i].selected)
       selected_ = i;
   }
+  // Every open starts at the top, otherwise a long list reopened after a
+  // scroll shows its middle instead of its first entry.
+  view_position_ = 0.0f;
   resized();
 }
 
@@ -368,6 +373,7 @@ SelectionList::SelectionList() : SynthSection("Selection List"), favorites_optio
     num_view_selections_(0), hovered_(-1), x_area_(false), cache_position_(0), is_additional_(),
     highlight_(Shaders::kColorFragment), hover_(Shaders::kColorFragment),
     remove_additional_x_("remove_additional"), view_position_(0.0f) {
+  selected_index_cache_ = -1;
   addAndMakeVisible(browse_area_);
   addChildComponent(remove_additional_x_);
 
@@ -410,7 +416,13 @@ void SelectionList::sort() {
   setScrollBarRange();
 }
 
-void SelectionList::setSelections(Array<File> selections) {
+void SelectionList::setSelections(Array<File> selections, bool reset_view) {
+  if (reset_view) {
+    selected_ = File();
+    hovered_ = -1;
+    view_position_ = 0.0f;
+    cache_position_ = 0;
+  }
   selections_ = std::move(selections);
   sort();
   redoCache();
@@ -430,6 +442,8 @@ void SelectionList::mouseWheelMove(const MouseEvent& e, const MouseWheelDetails&
   view_position_ = std::min(view_position_, 1.0f * scrollable_range - scaled_height);
   viewPositionChanged();
   setScrollBarRange();
+  if (hover_only_ && getLocalBounds().contains(e.getPosition()))
+    mouseMove(e);
 }
 
 int SelectionList::getRowFromPosition(float mouse_position) {  
@@ -437,9 +451,17 @@ int SelectionList::getRowFromPosition(float mouse_position) {
 }
 
 void SelectionList::mouseMove(const MouseEvent& e) {
+  int previous_hover = hovered_;
   hovered_ = getRowFromPosition(e.position.y);
   if (hovered_ >= filtered_selections_.size())
     hovered_ = -1;
+
+  if (hovered_ != previous_hover && hover_callback_) {
+    if (hovered_ >= 0)
+      hover_callback_(filtered_selections_[hovered_]);
+    else
+      hover_callback_(File());
+  }
 
   int row_height = getRowHeight();
   int x = e.position.x - getWidth() + kScrollBarWidth * size_ratio_ + row_height;
@@ -447,6 +469,8 @@ void SelectionList::mouseMove(const MouseEvent& e) {
 }
 
 void SelectionList::mouseExit(const MouseEvent& e) {
+  if (hovered_ >= 0 && hover_callback_)
+    hover_callback_(File());
   hovered_ = -1;
 }
 
@@ -496,6 +520,9 @@ void SelectionList::leftClick(const MouseEvent& e) {
 }
 
 void SelectionList::mouseDown(const MouseEvent& e) {
+  if (hover_only_)
+    return;
+
   if (e.mods.isPopupMenu())
     menuClick(e);
   else
@@ -503,6 +530,9 @@ void SelectionList::mouseDown(const MouseEvent& e) {
 }
 
 void SelectionList::mouseDoubleClick(const MouseEvent& e) {
+  if (hover_only_)
+    return;
+
   float click_x_position = e.position.x;
   int star_right = getRowHeight() + getIconPadding();
   File selection = getSelection(e);
@@ -579,6 +609,7 @@ void SelectionList::select(const File& selection) {
     for (Listener* listener : listeners_)
       listener->newSelection(selection);
   }
+  updateSelectedIndex();
 }
 
 void SelectionList::selectIcon(const File& selection) {
@@ -697,7 +728,7 @@ void SelectionList::filter(const String& filter_string) {
     }
     if (match) {
       filtered_selections_.push_back(selection);
-      if (open_folders_.count(selection.getFullPathName().toStdString()))
+      if (!open_folders_.empty() && open_folders_.count(selection.getFullPathName().toStdString()))
         addSubfolderSelections(selection, filtered_selections_);
     }
   }
@@ -709,14 +740,19 @@ void SelectionList::filter(const String& filter_string) {
   auto found = std::find(filtered_selections_.begin(), filtered_selections_.end(), selected_);
   if (found == filtered_selections_.end())
     selected_ = File();
+  updateSelectedIndex();
 }
 
-int SelectionList::getSelectedIndex() {
-  for (int i = 0; i < filtered_selections_.size(); ++i) {
-    if (selected_ == filtered_selections_[i])
-      return i;
+void SelectionList::updateSelectedIndex() {
+  // Cached for the render thread. filtered_selections_ is rebuilt on the
+  // message thread during filter(), so walking it from render is a race.
+  selected_index_cache_ = -1;
+  for (int i = 0; i < (int)filtered_selections_.size(); ++i) {
+    if (selected_ == filtered_selections_[i]) {
+      selected_index_cache_ = i;
+      return;
+    }
   }
-  return -1;
 }
 
 int SelectionList::getScrollableRange() {
@@ -811,7 +847,7 @@ void SelectionList::loadBrowserCache(int start_index, int end_index) {
 
     File selection = filtered_selections_[i];
     String name = selection.getFileNameWithoutExtension();
-    if (selection.isDirectory()) {
+    if (hover_only_ || (!preset_rows_ && selection.isDirectory())) {
       int parents = getFolderDepth(selection);
       g.addTransform(AffineTransform::translation(Point<int>(parents * folder_draw_width, 0)));
 
@@ -831,7 +867,7 @@ void SelectionList::loadBrowserCache(int start_index, int end_index) {
       icon_stroke.createDashedStroke(add_folder_path, folder, dashes, 2);
       g.fillPath(add_folder_path);
     }
-    else if (selection.exists() || selection.getFileName() == "Favorites") {
+    else if (preset_rows_ || selection.exists() || selection.getFileName() == "Favorites") {
       if (favorites_.count(selection.getFullPathName().toStdString())) {
         g.setColour(icon_selected);
         g.fillPath(star);
@@ -878,8 +914,10 @@ void SelectionList::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate)
 
   float open_gl_row_height = height_ratio * 2.0f * row_height / view_height;
   int cache_position = std::max(0, std::min(cache_position_, num_presets - kNumCachedRows));
-  for (int i = 0; i < kNumCachedRows && i < num_presets; ++i) {
-    int row = cache_position + i;
+  int first_visible = std::max(cache_position, view_position / row_height);
+  int end_visible = (view_position + getHeight() + row_height - 1) / row_height;
+  int end = std::min(std::min(num_presets, cache_position + kNumCachedRows), end_visible);
+  for (int row = first_visible; row < end; ++row) {
     int cache_index = row % kNumCachedRows;
     float offset = (2.0f * row_height * row) / view_height;
     float y = 1.0f + y_offset - offset;
@@ -933,6 +971,260 @@ void SelectionList::destroyOpenGlComponents(OpenGlWrapper& open_gl) {
   SynthSection::destroyOpenGlComponents(open_gl);
 }
 
+RackCardSelector::RackCardSelector() : SynthSection("Rack selector"), image_("Rack cards") {
+  setWantsKeyboardFocus(true);
+  setAlwaysOnTop(true);
+  setSkinOverride(Skin::kPopupBrowser);
+  image_.setComponent(this);
+  image_.setUseAlpha(true);
+  image_.setInterceptsMouseClicks(false, false);
+  addOpenGlComponent(&image_);
+}
+
+void RackCardSelector::open(String title, const PopupItems& items, std::function<void(int)> callback) {
+  title_ = std::move(title);
+  cards_ = items.items;
+  callback_ = std::move(callback);
+  highlight_ = cards_.empty() ? -1 : 0;
+  closing_ = false;
+  progress_ = 0.0f;
+  setVisible(true);
+  toFront(true);
+  grabKeyboardFocus();
+  image_.redrawImage(true);
+  startTimerHz(60);
+}
+
+Rectangle<int> RackCardSelector::panelBounds() const {
+  const int rows = std::max(1, (int(cards_.size()) + 2) / 3);
+  const int width = std::min(680, std::max(1, getWidth() - 32));
+  const int height = std::min(82 + rows * 96, std::max(1, getHeight() - 24));
+  return getLocalBounds().withSizeKeepingCentre(width, height)
+                         .translated(0, std::round(12.0f * (1.0f - progress_)));
+}
+
+Rectangle<int> RackCardSelector::cardBounds(int index) const {
+  auto area = panelBounds().reduced(16, 12);
+  area.removeFromTop(42);
+  const int row_count = std::max(1, (int(cards_.size()) + 2) / 3);
+  const int width = area.getWidth() / 3;
+  const int height = area.getHeight() / row_count;
+  return Rectangle<int>(area.getX() + (index % 3) * width, area.getY() + (index / 3) * height,
+                        width, height).reduced(4);
+}
+
+void RackCardSelector::resized() {
+  image_.setBounds(getLocalBounds());
+  if (isVisible())
+    image_.redrawImage(true);
+}
+
+void RackCardSelector::paint(Graphics& g) {
+  const float ease = 1.0f - (1.0f - progress_) * (1.0f - progress_);
+  g.beginTransparencyLayer(ease);
+  g.fillAll(Colours::black.withAlpha(0.60f));
+  const auto panel = panelBounds();
+  const auto accent = findColour(Skin::kWidgetPrimary1, true).interpolatedWith(Colour(0xff72ccf4), 0.5f);
+  const auto text = findColour(Skin::kBodyText, true);
+  const auto body = findColour(Skin::kBody, true).withAlpha(1.0f);
+  g.setColour(body);
+  g.fillRoundedRectangle(panel.toFloat(), 12.0f);
+  g.setColour(text.withAlpha(0.26f));
+  g.drawRoundedRectangle(panel.toFloat().reduced(0.5f), 12.0f, 1.0f);
+  g.setColour(text);
+  g.setFont(Fonts::instance()->proportional_regular().withPointHeight(20.0f));
+  g.drawText(title_, panel.reduced(22, 12).removeFromTop(30), Justification::centredLeft);
+  const auto close = panel.reduced(12).removeFromTop(30).removeFromRight(30).getCentre().toFloat();
+  g.drawLine(close.x - 4.5f, close.y - 4.5f, close.x + 4.5f, close.y + 4.5f, 1.4f);
+  g.drawLine(close.x + 4.5f, close.y - 4.5f, close.x - 4.5f, close.y + 4.5f, 1.4f);
+  for (int i = 0; i < int(cards_.size()); ++i) {
+    const auto bounds = cardBounds(i);
+    const bool highlighted = i == highlight_;
+    g.setColour(body.interpolatedWith(accent, highlighted ? 0.20f : 0.075f));
+    g.fillRoundedRectangle(bounds.toFloat(), 8.0f);
+    g.setColour(highlighted ? accent : text.withAlpha(0.18f));
+    g.drawRoundedRectangle(bounds.toFloat().reduced(0.5f), 8.0f, 1.0f);
+
+    auto icon = bounds.reduced(12).removeFromTop(std::max(8, bounds.getHeight() - 46));
+    Point<float> middle = icon.getCentre().toFloat();
+    Path symbol;
+    const auto kind = String(cards_[i].name).toLowerCase();
+    if (kind == "move up" || kind == "move down") {
+      const float direction = kind == "move up" ? -1.0f : 1.0f;
+      symbol.startNewSubPath(middle.x, middle.y - direction * 10.0f);
+      symbol.lineTo(middle.x, middle.y + direction * 10.0f);
+      symbol.startNewSubPath(middle.x - 7.0f, middle.y + direction * 3.0f);
+      symbol.lineTo(middle.x, middle.y + direction * 10.0f);
+      symbol.lineTo(middle.x + 7.0f, middle.y + direction * 3.0f);
+    }
+    else if (kind == "reset parameters") {
+      symbol.addCentredArc(middle.x, middle.y, 9.0f, 9.0f, 0.0f,
+                           0.0f, MathConstants<float>::pi * 1.72f, true);
+      symbol.startNewSubPath(middle.x - 5.0f, middle.y - 9.0f);
+      symbol.lineTo(middle.x, middle.y - 9.0f);
+      symbol.lineTo(middle.x - 2.0f, middle.y - 14.0f);
+    }
+    else if (kind == "duplicate") {
+      symbol.addRoundedRectangle(middle.x - 10.0f, middle.y - 9.0f, 14.0f, 14.0f, 2.0f);
+      symbol.startNewSubPath(middle.x - 4.0f, middle.y + 8.0f);
+      symbol.lineTo(middle.x + 8.0f, middle.y + 8.0f);
+      symbol.lineTo(middle.x + 8.0f, middle.y - 3.0f);
+    }
+    else if (kind == "delete") {
+      symbol.addRoundedRectangle(middle.x - 6.0f, middle.y - 5.0f, 12.0f, 15.0f, 2.0f);
+      symbol.startNewSubPath(middle.x - 9.0f, middle.y - 5.0f);
+      symbol.lineTo(middle.x + 9.0f, middle.y - 5.0f);
+      symbol.startNewSubPath(middle.x - 3.0f, middle.y - 5.0f);
+      symbol.lineTo(middle.x - 3.0f, middle.y - 9.0f);
+      symbol.lineTo(middle.x + 3.0f, middle.y - 9.0f);
+      symbol.lineTo(middle.x + 3.0f, middle.y - 5.0f);
+    }
+    else if (kind == "eq" || kind == "equalizer") {
+      symbol.startNewSubPath(middle.x - 23.0f, middle.y + 8.0f);
+      symbol.cubicTo(middle.x - 18.0f, middle.y + 8.0f, middle.x - 15.0f, middle.y, middle.x - 9.0f, middle.y);
+      symbol.cubicTo(middle.x - 4.0f, middle.y, middle.x - 4.0f, middle.y - 10.0f, middle.x + 1.0f, middle.y - 10.0f);
+      symbol.cubicTo(middle.x + 6.0f, middle.y - 10.0f, middle.x + 7.0f, middle.y, middle.x + 11.0f, middle.y);
+      symbol.lineTo(middle.x + 23.0f, middle.y);
+    }
+    else if (kind == "chorus") {
+      for (float offset : { -4.0f, 4.0f }) {
+        symbol.startNewSubPath(middle.x - 22.0f, middle.y + offset);
+        symbol.cubicTo(middle.x - 11.0f, middle.y - 18.0f + offset,
+                       middle.x + 11.0f, middle.y + 18.0f + offset, middle.x + 22.0f, middle.y + offset);
+      }
+    }
+    else if (kind == "delay") {
+      for (int echo = 0; echo < 4; ++echo) {
+        const float x = middle.x - 21.0f + 12.0f * echo;
+        const float height = 19.0f - 4.0f * echo;
+        symbol.startNewSubPath(x, middle.y + 7.0f);
+        symbol.lineTo(x, middle.y + 7.0f - height);
+      }
+    }
+    else if (kind == "reverb") {
+      symbol.startNewSubPath(middle.x - 23.0f, middle.y + 8.0f);
+      symbol.cubicTo(middle.x - 21.0f, middle.y - 17.0f, middle.x - 12.0f, middle.y - 13.0f,
+                     middle.x - 5.0f, middle.y - 7.0f);
+      symbol.quadraticTo(middle.x + 9.0f, middle.y + 3.0f, middle.x + 23.0f, middle.y + 8.0f);
+      symbol.closeSubPath();
+      symbol.startNewSubPath(middle.x - 18.0f, middle.y + 3.0f);
+      symbol.quadraticTo(middle.x - 9.0f, middle.y - 5.0f, middle.x + 10.0f, middle.y + 5.0f);
+    }
+    const bool draw_wave = symbol.isEmpty();
+    for (int p = 0; draw_wave && p <= 24; ++p) {
+      const float t = p / 24.0f;
+      const float x = middle.x + (t - 0.5f) * 45.0f;
+      float y;
+      if (kind.startsWith("filter"))
+        y = 8.0f * std::tanh(9.0f * (t - 0.57f));
+      else if (kind == "arpeggiator")
+        y = 8.0f - 4.0f * std::floor(t * 5.0f);
+      else if (kind == "chord")
+        y = -10.0f * std::abs(std::sin(t * 3.0f * MathConstants<float>::pi));
+      else if (kind == "scale")
+        y = (p % 4 == 0 ? -7.0f : 1.0f) - 6.0f * t;
+      else if (kind == "flanger")
+        y = -6.0f + (8.0f + 7.0f * t) * std::pow(std::abs(std::sin(4.0f * MathConstants<float>::pi * t)), 7.0f);
+      else if (kind == "phaser") {
+        const float first_notch = (t - 0.30f) / 0.07f;
+        const float second_notch = (t - 0.69f) / 0.12f;
+        y = -6.0f + 15.0f * std::exp(-first_notch * first_notch) +
+                    12.0f * std::exp(-second_notch * second_notch);
+      }
+      else if (kind.contains("distort") || kind.contains("clip"))
+        y = 7.0f * std::tanh(12.0f * std::sin(6.2832f * t));
+      else if (kind.contains("compress") || kind.contains("limit"))
+        y = jlimit(-7.0f, 5.0f, 12.0f - 27.0f * t);
+      else
+        y = (kind == "sampler" ? 11.0f * std::sin(t * 2.9f) : 8.0f) *
+            std::sin(t * (kind == "sampler" ? 27.0f : 6.28f));
+      if (p == 0)
+        symbol.startNewSubPath(x, middle.y + y);
+      else
+        symbol.lineTo(x, middle.y + y);
+    }
+    g.setColour(accent);
+    g.strokePath(symbol, PathStrokeType(1.7f, PathStrokeType::curved, PathStrokeType::rounded));
+    g.setColour(text);
+    g.setFont(Fonts::instance()->proportional_regular().withPointHeight(14.0f));
+    g.drawFittedText(cards_[i].name, bounds.reduced(7).removeFromBottom(25), Justification::centred, 1);
+  }
+  if (cards_.empty()) {
+    g.setFont(14.0f);
+    g.drawText("All slots are in use", panel.reduced(20).removeFromBottom(64), Justification::centred);
+  }
+  g.endTransparencyLayer();
+}
+
+void RackCardSelector::mouseMove(const MouseEvent& e) {
+  for (int i = 0; i < int(cards_.size()); ++i) {
+    if (cardBounds(i).contains(e.getPosition()) && highlight_ != i) {
+      highlight_ = i;
+      image_.redrawImage(true);
+      return;
+    }
+  }
+}
+
+void RackCardSelector::mouseUp(const MouseEvent& e) {
+  for (int i = 0; i < int(cards_.size()); ++i) {
+    if (cardBounds(i).contains(e.getPosition())) {
+      choose(i);
+      return;
+    }
+  }
+  auto panel = panelBounds();
+  if (!panel.contains(e.getPosition()) || panel.removeFromTop(54).removeFromRight(58).contains(e.getPosition()))
+    dismiss();
+}
+
+bool RackCardSelector::keyPressed(const KeyPress& key) {
+  if (key == KeyPress::escapeKey) {
+    dismiss();
+    return true;
+  }
+  if (key == KeyPress::returnKey) {
+    choose(highlight_);
+    return true;
+  }
+  const int code = key.getKeyCode();
+  const int delta = code == KeyPress::leftKey ? -1 : code == KeyPress::rightKey ? 1 :
+                    code == KeyPress::upKey ? -3 : code == KeyPress::downKey ? 3 : 0;
+  if (!delta || cards_.empty())
+    return false;
+  highlight_ = jlimit(0, int(cards_.size()) - 1, highlight_ + delta);
+  image_.redrawImage(true);
+  return true;
+}
+
+void RackCardSelector::choose(int index) {
+  if (closing_ || index < 0 || index >= int(cards_.size()))
+    return;
+  auto callback = std::move(callback_);
+  const int id = cards_[index].id;
+  dismiss();
+  if (callback)
+    callback(id);
+}
+
+void RackCardSelector::dismiss() {
+  closing_ = true;
+  callback_ = {};
+  startTimerHz(60);
+}
+
+void RackCardSelector::timerCallback() {
+  progress_ = jlimit(0.0f, 1.0f, progress_ + (closing_ ? -0.13f : 0.11f));
+  image_.redrawImage(true);
+  if (auto* full = findParentComponentOfClass<FullInterface>())
+    full->repaint();
+  if (progress_ == 0.0f || progress_ == 1.0f) {
+    stopTimer();
+    if (closing_)
+      setVisible(false);
+  }
+}
+
 SinglePopupSelector::SinglePopupSelector() : SynthSection("Popup Selector"),
                                              body_(Shaders::kRoundedRectangleFragment),
                                              border_(Shaders::kRoundedRectangleBorderFragment) {
@@ -969,14 +1261,22 @@ void SinglePopupSelector::resized() {
 
 void SinglePopupSelector::setPosition(Point<int> position, Rectangle<int> bounds) {
   int rounding = findValue(Skin::kBodyRounding);
+  int margin = (int)(4 * getSizeRatio());
   int width = popup_list_->getBrowseWidth();
   int height = popup_list_->getBrowseHeight() + 2 * rounding;
+  // A long list (matrix destinations, wavetable names) is taller than the
+  // window. Clamping the height keeps the popup on screen and lets the list
+  // scroll inside it instead of hanging off the bottom edge.
+  int max_height = std::max(rounding * 2, bounds.getHeight() - 2 * margin);
+  height = std::min(height, max_height);
   int x = position.x;
   int y = position.y;
-  if (x + width > bounds.getRight())
+  if (x + width > bounds.getRight() - margin)
     x -= width;
-  if (y + height > bounds.getBottom())
-    y = bounds.getBottom() - height;
+  if (y + height > bounds.getBottom() - margin)
+    y = bounds.getBottom() - margin - height;
+  x = std::max(bounds.getX() + margin, x);
+  y = std::max(bounds.getY() + margin, y);
   setBounds(x, y, width, height);
 }
 
@@ -1034,13 +1334,18 @@ void DualPopupSelector::resized() {
 
 void DualPopupSelector::setPosition(Point<int> position, int width, Rectangle<int> bounds) {
   int rounding = findValue(Skin::kBodyRounding);
+  int margin = (int)(4 * getSizeRatio());
   int height = left_list_->getBrowseHeight() + 2 * rounding;
+  int max_height = std::max(rounding * 2, bounds.getHeight() - 2 * margin);
+  height = std::min(height, max_height);
   int x = position.x;
   int y = position.y;
-  if (x + width > bounds.getRight())
+  if (x + width > bounds.getRight() - margin)
     x -= width;
-  if (y + height > bounds.getBottom())
-    y = bounds.getBottom() - height;
+  if (y + height > bounds.getBottom() - margin)
+    y = bounds.getBottom() - margin - height;
+  x = std::max(bounds.getX() + margin, x);
+  y = std::max(bounds.getY() + margin, y);
   setBounds(x, y, width, height);
 }
 
@@ -1109,7 +1414,7 @@ PopupBrowser::PopupBrowser() : SynthSection("Popup Browser"),
 
   download_button_ = std::make_unique<OpenGlToggleButton>("Login");
   download_button_->setUiButton(true);
-  download_button_->setText("Download content");
+  download_button_->setText("Library: AURIXON");
   addButton(download_button_.get());
   download_button_->setVisible(false);
 
@@ -1181,9 +1486,11 @@ void PopupBrowser::resized() {
 
   int padding = getPadding();
   int text_height = top_height - 2 * padding;
-  download_button_->setBounds(x + padding, y + padding, selection_list_width - 2 * padding, text_height);
+  const int library_width = jmin(156, std::max(1, selection_list_width / 2));
+  download_button_->setBounds(x + padding, y + padding, library_width, text_height);
   if (search_box_) {
-    search_box_->setBounds(download_button_->getBounds());
+    search_box_->setBounds(download_button_->getRight() + padding, y + padding,
+                           std::max(1, selection_list_width - library_width - 3 * padding), text_height);
     search_box_->resized();
   }
 
@@ -1290,10 +1597,10 @@ void PopupBrowser::closingAreaClicked(PopupClosingArea* closing_area, const Mous
 }
 
 void PopupBrowser::checkNoContent() {
-  bool has_content = LoadSave::hasDataDirectory();
   if (search_box_)
-    search_box_->setVisible(has_content);
-  download_button_->setVisible(!has_content);
+    search_box_->setVisible(true);
+  download_button_->setText(vital_library_ ? "Library: Vital" : "Library: AURIXON");
+  download_button_->setVisible(true);
 }
 
 void PopupBrowser::checkStoreButton() {
@@ -1308,6 +1615,14 @@ void PopupBrowser::checkStoreButton() {
 
 void PopupBrowser::loadPresets(std::vector<File> directories, const String& extensions,
                                const std::string& passthrough_name, const std::string& additional_folders_name) {
+  if (library_category_ != passthrough_name) {
+    library_category_ = passthrough_name;
+    own_additional_folders_ = additional_folders_name;
+  }
+  const auto roots_name = vital_library_ ? std::string() : own_additional_folders_;
+  if (!library_category_.empty())
+    directories = LoadSave::getLibraryDirectories(library_category_, vital_library_);
+  checkNoContent();
   extensions_ = extensions;
   if (search_box_)
     search_box_->setText("");
@@ -1317,11 +1632,11 @@ void PopupBrowser::loadPresets(std::vector<File> directories, const String& exte
     folders.add(directory);
 
   folder_list_->setPassthroughFolderName(passthrough_name);
-  folder_list_->setAdditionalRootsName(additional_folders_name);
+  folder_list_->setAdditionalRootsName(roots_name);
   folder_list_->setSelections(folders);
 
-  if (!additional_folders_name.empty()) {
-    std::vector<std::string> additional = LoadSave::getAdditionalFolders(additional_folders_name);
+  if (!roots_name.empty()) {
+    std::vector<std::string> additional = LoadSave::getAdditionalFolders(roots_name);
     for (const std::string& path : additional)
       directories.emplace_back(File(path));
   }
@@ -1385,11 +1700,10 @@ void PopupBrowser::buttonClicked(Button* clicked_button) {
   if (clicked_button == exit_button_.get())
     setVisible(false);
   else if (clicked_button == download_button_.get()) {
-    FullInterface* parent = findParentComponentOfClass<FullInterface>();
-    if (parent) {
-      setVisible(false);
-      parent->startDownload();
-    }
+    vital_library_ = !vital_library_;
+    folder_list_->setSelected(File());
+    loadPresets({}, extensions_, library_category_, own_additional_folders_);
+    repaintBackground();
   }
   else if (clicked_button == store_button_.get() && owner_) {
     String encoded_author = URL::addEscapeChars(owner_->getFileAuthor(), true);

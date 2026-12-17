@@ -47,6 +47,7 @@ EnvelopeEditor::EnvelopeEditor(
                                                  position_circle_(Shaders::kRingFragment),
                                                  point_circles_(kNumSections, Shaders::kRingFragment),
                                                  power_circles_(kNumSections, Shaders::kCircleFragment) {
+  useThemeFillGradient(true);
   addAndMakeVisible(drag_circle_);
   addAndMakeVisible(hover_circle_);
   addAndMakeVisible(grid_lines_);
@@ -773,10 +774,15 @@ void EnvelopeEditor::render(OpenGlWrapper& open_gl, bool animate) {
     animating = animating && parent_->getSynth()->isModSourceEnabled(getName().toStdString());
 
   Colour envelope_graph_fill = fill_left_color_;
-  float fill_fade = findValue(Skin::kWidgetFillFade);
-  Colour envelope_graph_fill_fade = envelope_graph_fill.withMultipliedAlpha(1.0f - fill_fade);
+  float fill_fade = findValue(Skin::kWidgetFillFadeEdge);
+  // A skin written before this value existed (including the bundled 1.0.6 one,
+  // which is compiled into BinaryData and never re-read) leaves it at zero, and
+  // zero multiplies the near end by 1.45 instead of leaving it alone.
+  if (fill_fade <= 0.0f)
+    fill_fade = Skin::kFillCurveLift;
+  Colour envelope_graph_fill_fade = envelope_graph_fill.withMultipliedAlpha(1.0f - fill_fade + Skin::kFillCurveLift);
   Colour envelope_graph_fill_stereo = fill_right_color_;
-  Colour envelope_graph_fill_stereo_fade = envelope_graph_fill_stereo.withMultipliedAlpha(1.0f - fill_fade);
+  Colour envelope_graph_fill_stereo_fade = envelope_graph_fill_stereo.withMultipliedAlpha(1.0f - fill_fade + Skin::kFillCurveLift);
 
   if (animating) {
     decayBoosts(kTailDecay);
@@ -792,6 +798,7 @@ void EnvelopeEditor::render(OpenGlWrapper& open_gl, bool animate) {
     last_phase_ = phase;
 
     setFill(true);
+    setGlowAmount(0.0f);
     setBoostAmount(findValue(Skin::kWidgetLineBoost));
     setFillBoostAmount(findValue(Skin::kWidgetFillBoost));
     resetEnvelopeLine(1);
@@ -804,6 +811,7 @@ void EnvelopeEditor::render(OpenGlWrapper& open_gl, bool animate) {
     setIndex(0);
     setColor(line_left_color_);
     setFillColors(envelope_graph_fill_fade, envelope_graph_fill);
+    setGlowAmount(1.0f);
     drawLines(open_gl, anyBoostValue());
 
     setFill(false);
@@ -824,12 +832,14 @@ void EnvelopeEditor::render(OpenGlWrapper& open_gl, bool animate) {
     resetEnvelopeLine(-1);
 
     setFill(true);
+    setGlowAmount(0.0f);
     setColor(line_right_color_);
     setFillColors(envelope_graph_fill_stereo_fade, envelope_graph_fill_stereo);
     drawLines(open_gl, false);
 
     setColor(line_left_color_);
     setFillColors(envelope_graph_fill_fade, envelope_graph_fill);
+    setGlowAmount(1.0f);
     drawLines(open_gl, anyBoostValue());
 
     setFill(false);

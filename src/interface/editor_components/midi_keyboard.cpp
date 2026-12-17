@@ -15,6 +15,7 @@
  */
 
 #include "midi_keyboard.h"
+#include "sound_engine.h"
 
 const float MidiKeyboard::kBlackKeyOffsets[kNumBlackKeysPerOctave] = {
   1.0f - 0.6f * kBlackKeyWidthRatio,
@@ -72,15 +73,22 @@ namespace {
   }
 }
 
-MidiKeyboard::MidiKeyboard(MidiKeyboardState& state) :
-    OpenGlComponent("keyboard"), state_(state), midi_channel_(1), hover_note_(-1),
+MidiKeyboard::MidiKeyboard(MidiKeyboardState& state, const vital::SoundEngine& engine) :
+    OpenGlComponent("keyboard"), state_(state), engine_(engine), midi_channel_(1), hover_note_(-1),
+    hidden_white_keys_(kNumWhiteKeys, Shaders::kColorFragment),
     black_notes_(kNumBlackKeys, Shaders::kRoundedRectangleFragment),
-    white_pressed_notes_(kNumWhiteKeys, Shaders::kRoundedRectangleFragment),
-    black_pressed_notes_(kNumBlackKeys, Shaders::kRoundedRectangleFragment),
+    white_highlights_(kNumWhiteKeys, Shaders::kKeyboardHighlightFragment),
+    black_highlights_(kNumBlackKeys, Shaders::kKeyboardHighlightFragment),
     hover_note_quad_(Shaders::kRoundedRectangleFragment) {
+  hidden_white_keys_.setTargetComponent(this);
   black_notes_.setTargetComponent(this);
-  white_pressed_notes_.setTargetComponent(this);
-  black_pressed_notes_.setTargetComponent(this);
+  for (auto* highlights : { &white_highlights_, &black_highlights_ }) {
+    highlights->setTargetComponent(this);
+    highlights->setColor(Colour(0xff94f4ca));
+    highlights->setAltColor(Colour(0xffffb967));
+    highlights->setModColor(Colour(0xff78aaff));
+  }
+  white_highlights_.setRounding(1.5f);
   hover_note_quad_.setTargetComponent(this);
   hover_note_quad_.setQuad(0, -2.0f, -2.0f, 0.0f, 0.0f);
 
@@ -95,7 +103,7 @@ MidiKeyboard::MidiKeyboard(MidiKeyboardState& state) :
 void MidiKeyboard::paintBackground(Graphics& g) {
   float width = getWidth();
   int height = getHeight();
-  g.setColour(black_key_color_);
+  g.setColour(white_key_separator_color_);
   for (int i = 1; i < kNumWhiteKeys; ++i) {
     int x = i * width / kNumWhiteKeys;
     g.fillRect(x, 0, 1, height);
@@ -110,10 +118,13 @@ void MidiKeyboard::setColors() {
   if (findParentComponentOfClass<SynthGuiInterface>() == nullptr)
     return;
   
-  key_press_color_ = findColour(Skin::kWidgetPrimary1, true);
+  empty_key_color_ = findColour(Skin::kBackground, true);
   hover_color_ = findColour(Skin::kWidgetAccent2, true);
-  white_key_color_ = findColour(Skin::kWidgetSecondary1, true);
   black_key_color_ = findColour(Skin::kWidgetSecondary2, true);
+  // Measured off 1.6.4: the white key face is #242D36 and the seam is #1D262E,
+  // a 19% cut from the face. The face is the section body, so the seam follows
+  // the skin instead of being pinned to a literal.
+  white_key_separator_color_ = findColour(Skin::kBody, true).darker(0.19f);
 }
 
 void MidiKeyboard::resized() {
@@ -122,6 +133,10 @@ void MidiKeyboard::resized() {
 
   float width = getWidth();
   float height = getHeight();
+  if (width <= 0.0f || height <= 0.0f)
+    return;
+
+  key_layout_dirty_ = true;
   float black_key_height = 2.0f * ((int)(height * kBlackKeyHeightRatio)) / height;
   float black_key_y = 1.0f - black_key_height;
   float white_key_width = 2.0f / kNumWhiteKeys;
@@ -134,16 +149,24 @@ void MidiKeyboard::resized() {
 
     float x = -1.0f + octave_width * octave + kBlackKeyOffsets[index] * white_key_width;
     x = ((int)((x + 1.0f) * width / 2.0f)) * 2.0f / width - 1.0f;
-    black_notes_.setQuad(i, x, black_key_y, black_key_width, black_key_height + 0.5f);
+    black_key_bounds_[i] = { x, black_key_y, black_key_width, black_key_height + 0.5f };
   }
 
   float widget_rounding = findValue(Skin::kWidgetRoundedCorner);
   black_notes_.setRounding(widget_rounding);
   hover_note_quad_.setRounding(widget_rounding);
-  black_pressed_notes_.setRounding(widget_rounding);
+  black_highlights_.setRounding(widget_rounding);
+}
+
+bool MidiKeyboard::isVisibleInScale(int note, unsigned int pitches) {
+  return note >= 0 && (pitches == 0 || (pitches & (1u << (note % vital::kNotesPerOctave))) != 0);
 }
 
 int MidiKeyboard::getNoteAtPosition(Point<float> position) {
+  if (!getLocalBounds().toFloat().contains(position))
+    return -1;
+
+  engine_.readKeyboardNotes(mouse_notes_);
   float white_key_position = kNumWhiteKeys * position.x / getWidth();
   int octave = white_key_position / kNumWhiteKeysPerOctave;
   float white_key_in_octave = white_key_position - octave * kNumWhiteKeysPerOctave;
@@ -151,16 +174,40 @@ int MidiKeyboard::getNoteAtPosition(Point<float> position) {
   if (isBlackKeyHeight(position)) {
     for (int i = 0; i < kNumBlackKeysPerOctave; ++i) {
       float note_offset = white_key_in_octave - kBlackKeyOffsets[i];
-      if (note_offset <= kBlackKeyWidthRatio && note_offset >= 0.0f) {
-        int note = octave * vital::kNotesPerOctave + getBlackKeyOctaveOffset(i);
-        return std::min(vital::kMidiSize - 1, std::max(note, 0));
-      }
+      int note = octave * vital::kNotesPerOctave + getBlackKeyOctaveOffset(i);
+      if (note_offset >= 0.0f && note_offset <= kBlackKeyWidthRatio &&
+          note < vital::kMidiSize && isVisibleInScale(note, mouse_notes_.scale_pitch_classes))
+        return note;
     }
   }
 
   int white_key_index = std::min<int>(kNumWhiteKeysPerOctave - 1, white_key_in_octave);
   int note = octave * vital::kNotesPerOctave + getWhiteKeyOctaveOffset(white_key_index);
-  return std::min(vital::kMidiSize - 1, std::max(note, 0));
+  return isVisibleInScale(note, mouse_notes_.scale_pitch_classes) ? note : -1;
+}
+
+void MidiKeyboard::playKey(int note, Point<float> position) {
+  if (pressed_note_ == note)
+    return;
+  if (pressed_note_ >= 0)
+    state_.noteOff(midi_channel_, pressed_note_, 0.0f);
+  if (note >= 0)
+    state_.noteOn(midi_channel_, note, getVelocityForNote(note, position));
+  pressed_note_ = note;
+}
+
+void MidiKeyboard::mouseDown(const MouseEvent& e) {
+  mouseDrag(e);
+}
+
+void MidiKeyboard::mouseDrag(const MouseEvent& e) {
+  hover_note_ = getNoteAtPosition(e.position);
+  playKey(hover_note_, e.position);
+}
+
+void MidiKeyboard::mouseUp(const MouseEvent& e) {
+  playKey(-1, e.position);
+  mouseMove(e);
 }
 
 float MidiKeyboard::getVelocityForNote(int midi, Point<float> position) {
@@ -174,11 +221,20 @@ float MidiKeyboard::getVelocityForNote(int midi, Point<float> position) {
 }
 
 void MidiKeyboard::render(OpenGlWrapper& open_gl, bool animate) {
-  setPressedKeyPositions();
+  if (getWidth() <= 0 || getHeight() <= 0)
+    return;
+
+  engine_.readKeyboardNotes(keyboard_notes_);
+  updateKeyVisibility();
+  updateHighlights();
+  hidden_white_keys_.setColor(empty_key_color_);
+  hidden_white_keys_.render(open_gl, animate);
 
   hover_note_quad_.setColor(hover_color_);
   int hover_note = hover_note_;
 
+  if (!isVisibleInScale(hover_note, displayed_scale_))
+    hover_note = -1;
   if (hover_note >= 0) {
     int octave = hover_note / vital::kNotesPerOctave;
     int note_offset = hover_note - octave * vital::kNotesPerOctave;
@@ -193,8 +249,7 @@ void MidiKeyboard::render(OpenGlWrapper& open_gl, bool animate) {
     }
   }
 
-  white_pressed_notes_.setColor(key_press_color_);
-  white_pressed_notes_.render(open_gl, animate);
+  white_highlights_.render(open_gl, animate);
 
   black_notes_.setColor(black_key_color_);
   black_notes_.render(open_gl, animate);
@@ -202,36 +257,75 @@ void MidiKeyboard::render(OpenGlWrapper& open_gl, bool animate) {
   if (hover_note >= 0 && !isWhiteKey(hover_note))
     hover_note_quad_.render(open_gl, animate);
 
-  black_pressed_notes_.setColor(key_press_color_);
-  black_pressed_notes_.render(open_gl, animate);
+  black_highlights_.render(open_gl, animate);
 }
 
-void MidiKeyboard::setPressedKeyPositions() {
-  int num_pressed_white_keys = 0;
-  int num_pressed_black_keys = 0;
-  int white_key_index = 0;
-  int black_key_index = 0;
-  for (int i = 0; i < vital::kMidiSize; ++i) {
-    bool white_key = isWhiteKey(i);
-    if (state_.isNoteOnForChannels(0xffff, i)) {
-      if (white_key) {
-        setWhiteKeyQuad(&white_pressed_notes_, num_pressed_white_keys, white_key_index);
-        num_pressed_white_keys++;
-      }
-      else {
-        setBlackKeyQuad(&black_pressed_notes_, num_pressed_black_keys, black_key_index);
-        num_pressed_black_keys++;
-      }
-    }
+void MidiKeyboard::updateKeyVisibility() {
+  unsigned int scale = keyboard_notes_.scale_pitch_classes;
+  if (!key_layout_dirty_ && scale == displayed_scale_)
+    return;
+  displayed_scale_ = scale;
+  key_layout_dirty_ = false;
 
-    if (white_key)
-      white_key_index++;
+  int hidden_white = 0;
+  for (int key = 0; key < kNumWhiteKeys; ++key) {
+    int octave = key / kNumWhiteKeysPerOctave;
+    int note = octave * vital::kNotesPerOctave + getWhiteKeyOctaveOffset(key % kNumWhiteKeysPerOctave);
+    if (!isVisibleInScale(note, scale)) {
+      int start = key * getWidth() / kNumWhiteKeys;
+      int end = (key + 1) * getWidth() / kNumWhiteKeys;
+      hidden_white_keys_.setQuad(hidden_white++, 2.0f * start / getWidth() - 1.0f, -1.0f,
+                                 2.0f * (end - start) / getWidth(), 2.0f);
+    }
+  }
+  hidden_white_keys_.setNumQuads(hidden_white);
+
+  int visible_black = 0;
+  for (int key = 0; key < kNumBlackKeys; ++key) {
+    int octave = key / kNumBlackKeysPerOctave;
+    int note = octave * vital::kNotesPerOctave + getBlackKeyOctaveOffset(key % kNumBlackKeysPerOctave);
+    if (isVisibleInScale(note, scale)) {
+      const auto& bounds = black_key_bounds_[key];
+      black_notes_.setQuad(visible_black++, bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight());
+    }
+  }
+  black_notes_.setNumQuads(visible_black);
+}
+
+void MidiKeyboard::updateHighlights() {
+  using vital::KeyboardNoteState;
+  int white_count = 0;
+  int black_count = 0;
+  int white_index = 0;
+  int black_index = 0;
+
+  for (int note = 0; note < vital::kMidiSize; ++note) {
+    const bool white = isWhiteKey(note);
+    const int key_index = white ? white_index++ : black_index++;
+    if (!isVisibleInScale(note, displayed_scale_))
+      continue;
+    const bool input_key = !keyboard_notes_.uses_transformed_notes && state_.isNoteOnForChannels(0xffff, note);
+    const bool playing = keyboard_notes_.hasNote(KeyboardNoteState::kPlaying, note) || input_key;
+    const bool arp = keyboard_notes_.hasNote(KeyboardNoteState::kArp, note);
+    const bool chord = keyboard_notes_.hasNote(KeyboardNoteState::kChord, note);
+    const bool chord_input = keyboard_notes_.hasNote(KeyboardNoteState::kChordInput, note);
+    if (!playing && !arp && !chord && !chord_input)
+      continue;
+
+    auto& highlights = white ? white_highlights_ : black_highlights_;
+    const int index = white ? white_count++ : black_count++;
+    if (white)
+      setWhiteKeyQuad(&highlights, index, key_index);
     else
-      black_key_index++;
+      setBlackKeyQuad(&highlights, index, key_index);
+    highlights.setShaderValue(index, playing, 0);
+    highlights.setShaderValue(index, arp, 1);
+    highlights.setShaderValue(index, chord, 2);
+    highlights.setShaderValue(index, static_cast<float>(chord_input), 3);
   }
 
-  white_pressed_notes_.setNumQuads(num_pressed_white_keys);
-  black_pressed_notes_.setNumQuads(num_pressed_black_keys);
+  white_highlights_.setNumQuads(white_count);
+  black_highlights_.setNumQuads(black_count);
 }
 
 void MidiKeyboard::setWhiteKeyQuad(OpenGlMultiQuad* quads, int quad_index, int white_key_index) {
@@ -241,14 +335,15 @@ void MidiKeyboard::setWhiteKeyQuad(OpenGlMultiQuad* quads, int quad_index, int w
   float x = 2.0f * start_x / full_width - 1.0f;
   float width = 2.0f * (end_x - start_x) / full_width;
 
-  quads->setQuad(quad_index, x, -2.0f, width, 4.0f);
+  quads->setQuad(quad_index, x, -1.0f, width, 2.0f);
 }
 
 void MidiKeyboard::setBlackKeyQuad(OpenGlMultiQuad* quads, int quad_index, int black_key_index) {
-  float x = black_notes_.getQuadX(black_key_index);
-  float y = black_notes_.getQuadY(black_key_index);
-  float width = black_notes_.getQuadWidth(black_key_index);
-  float height = black_notes_.getQuadHeight(black_key_index);
+  const auto& bounds = black_key_bounds_[black_key_index];
+  float x = bounds.getX();
+  float y = bounds.getY();
+  float width = bounds.getWidth();
+  float height = bounds.getHeight();
   float border = 2.0f / getWidth();
   float y_adjust = 2.0f / getHeight();
 

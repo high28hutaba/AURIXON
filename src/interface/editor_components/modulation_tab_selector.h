@@ -51,6 +51,7 @@ class ModulationTabSelector : public SynthSection, public ModulationButton::List
     void setFontSize(float font_size);
 
     void setVertical(bool vertical) { vertical_ = vertical; }
+    void useSquareButtons() { square_buttons_ = true; }
     void enableSelections() { selections_enabled_ = true; modulation_buttons_[0]->select(true); }
     void setMinModulationsShown(int num) { min_modulations_shown_ = num; }
 
@@ -73,6 +74,7 @@ class ModulationTabSelector : public SynthSection, public ModulationButton::List
     std::vector<std::unique_ptr<ModulationButton>> modulation_buttons_;
     std::vector<Listener*> listeners_;
     bool vertical_;
+    bool square_buttons_ = false;
     bool selections_enabled_;
     int min_modulations_shown_;
     int num_shown_;

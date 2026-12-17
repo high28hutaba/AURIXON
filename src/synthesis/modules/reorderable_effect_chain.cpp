@@ -37,8 +37,8 @@ namespace vital {
         kNumInputs
       };
 
-      FilterFxModule(const Output* keytrack) : SynthModule(kNumInputs, 1) {
-        filter_ = new FilterModule("filter_fx");
+      FilterFxModule(const Output* keytrack, const std::string& prefix) : SynthModule(kNumInputs, 1) {
+        filter_ = new FilterModule(prefix);
         filter_->setCreateOnValue(false);
         filter_->setMono(true);
         addSubmodule(filter_);
@@ -63,24 +63,41 @@ namespace vital {
       Output input_;
   };
 
-  ReorderableEffectChain::ReorderableEffectChain(const Output* beats_per_second, const Output* keytrack) :
-      vital::SynthModule(kNumInputs, 1), equalizer_memory_(nullptr),
-      beats_per_second_(beats_per_second), keytrack_(keytrack), last_order_(0.0f) {
-    for (int i = 0; i < constants::kNumEffects; ++i) {
-      SynthModule* effect_module = createEffectModule(i);
-      VITAL_ASSERT(effect_module);
-
-      addSubmodule(effect_module);
-      addProcessor(effect_module);
-      effects_on_[i] = createBaseControl(strings::kEffectOrder[i] + "_on");
-      effects_[i] = effect_module;
-      effect_order_[i] = i;
-    }
-
-    last_order_ = utils::encodeOrderToFloat(effect_order_, constants::kNumEffects);
+  std::string ReorderableEffectChain::effectName(int index) {
+    return strings::kEffectOrder[index];
   }
 
-  SynthModule* ReorderableEffectChain::createEffectModule(int index) {
+  std::string ReorderableEffectChain::effectOnControl(int index, int instance) {
+    return controlInstanceName(strings::kEffectOrder[index] + "_on", instance);
+  }
+
+  ReorderableEffectChain::ReorderableEffectChain(const Output* beats_per_second, const Output* keytrack) :
+      vital::SynthModule(kNumInputs, 1), beats_per_second_(beats_per_second), keytrack_(keytrack) {
+    for (int instance = 0; instance < constants::kMaxEffectInstances; ++instance)
+      equalizer_memory_[instance] = nullptr;
+
+    for (int instance = 0; instance < constants::kMaxEffectInstances; ++instance) {
+      for (int i = 0; i < constants::kNumEffects; ++i) {
+        int slot = instance * constants::kNumEffects + i;
+        SynthModule* effect_module = createEffectModule(i, instance);
+        VITAL_ASSERT(effect_module);
+
+        effect_module->setInstance(instance);
+        addSubmodule(effect_module);
+        addProcessor(effect_module);
+        effects_on_[slot] = createBaseControl(effectOnControl(i, instance));
+        effects_[slot] = effect_module;
+      }
+    }
+
+    for (int i = 0; i < constants::kMaxEffectSlots; ++i)
+      chain_slots_[i] = createBaseControl(constants::effectSlotControlName(i));
+
+    chain_mix_ = createBaseControl("effect_chain_mix");
+    chain_bypass_ = createBaseControl("effect_chain_bypass");
+  }
+
+  SynthModule* ReorderableEffectChain::createEffectModule(int index, int instance) {
     switch(index) {
       case constants::kChorus:
         return new ChorusModule(beats_per_second_);
@@ -92,13 +109,17 @@ namespace vital {
         return new DistortionModule();
       case constants::kEq: {
         EqualizerModule* eq = new EqualizerModule();
-        equalizer_memory_ = eq->getAudioMemory();
+        equalizer_memory_[instance] = eq->getAudioMemory();
         return eq;
       }
       case constants::kFlanger:
         return new FlangerModule(beats_per_second_);
-      case constants::kFilterFx:
-        return new FilterFxModule(keytrack_);
+      case constants::kFilterFx: {
+        // The filter names its controls after the prefix it is handed, so every
+        // copy past the first takes a numbered prefix instead of a module-wide map.
+        std::string prefix = instance == 0 ? "filter_fx" : "filter_fx_" + std::to_string(instance + 1);
+        return new FilterFxModule(keytrack_, prefix);
+      }
       case constants::kPhaser:
         return new PhaserModule(beats_per_second_);
       case constants::kReverb:
@@ -114,37 +135,51 @@ namespace vital {
   }
 
   void ReorderableEffectChain::processWithInput(const poly_float* audio_in, int num_samples) {
-    mono_float float_order = std::round(input(kOrder)->at(0)[0]);
-    if (float_order != last_order_)
-      utils::decodeFloatToOrder(effect_order_, float_order, constants::kNumEffects);
-    last_order_ = float_order;
+    const poly_float* dry = audio_in;
+    const poly_float* wet = audio_in;
 
-    for (int i = 0; i < constants::kNumEffects; ++i) {
-      VITAL_ASSERT(utils::isFinite(audio_in, num_samples));
+    if (chain_bypass_->value() <= 0.5f) {
+      for (int chain_index = 0; chain_index < constants::kMaxEffectSlots; ++chain_index) {
+        int slot_id = (int)std::round(chain_slots_[chain_index]->value());
+        if (slot_id <= 0 || slot_id > constants::kMaxEffectSlots)
+          continue;
 
-      int index = effect_order_[i];
-      bool on = effects_on_[index]->value();
-      bool enabled = effects_[index]->enabled();
-      if (on != enabled)
-        effects_[index]->enable(on);
+        int slot = slot_id - 1;
+        bool on = effects_on_[slot]->value();
+        bool enabled = effects_[slot]->enabled();
+        if (on != enabled)
+          effects_[slot]->enable(on);
 
-      if (on) {
-        effects_[index]->processWithInput(audio_in, num_samples);
-        audio_in = effects_[index]->output(0)->buffer;
+        if (on) {
+          effects_[slot]->processWithInput(wet, num_samples);
+          wet = effects_[slot]->output(0)->buffer;
+        }
       }
     }
 
-    VITAL_ASSERT(utils::isFinite(audio_in, num_samples));
-    utils::copyBuffer(output()->buffer, audio_in, num_samples);
+    // The chain-wide mix sits on top of each effect's own mix. A bypassed chain
+    // hands the dry signal back untouched, so the individual switches keep their
+    // state for when it is released.
+    poly_float mix = chain_mix_->value();
+    poly_float* output_buffer = output()->buffer;
+    if (mix[0] >= 1.0f || dry == wet)
+      utils::copyBuffer(output_buffer, wet, num_samples);
+    else {
+      poly_float dry_gain = poly_float(1.0f) - mix;
+      for (int i = 0; i < num_samples; ++i)
+        output_buffer[i] = dry[i] * dry_gain + wet[i] * mix;
+    }
+
+    VITAL_ASSERT(utils::isFinite(output_buffer, num_samples));
   }
 
   void ReorderableEffectChain::hardReset() {
-    for (int i = 0; i < constants::kNumEffects; ++i)
+    for (int i = 0; i < constants::kMaxEffectSlots; ++i)
       effects_[i]->hardReset();
   }
 
   void ReorderableEffectChain::correctToTime(double seconds) {
-    for (int i = 0; i < constants::kNumEffects; ++i)
+    for (int i = 0; i < constants::kMaxEffectSlots; ++i)
       effects_[i]->correctToTime(seconds);
   }
 } // namespace vital

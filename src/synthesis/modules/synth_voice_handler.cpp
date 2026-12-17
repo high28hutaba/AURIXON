@@ -74,6 +74,11 @@ namespace vital {
     for (int i = 0; i < kNumMacros; ++i)
       macros[i] = createMonoModControl("macro_control_" + std::to_string(i + 1));
 
+    // ALL rides on top of every macro, so an LFO dropped on the ALL knob moves
+    // the whole set at once.
+    Output* all_macro = createMonoModControl("macro_all");
+    Output* all_macro_offset = createAllMacroOffset(all_macro);
+
     setVoiceKiller(amplitude_->output());
 
     for (int i = 0; i < vital::kMaxModulationConnections; ++i) {
@@ -96,15 +101,20 @@ namespace vital {
     }
 
     VoiceHandler::init();
-    producers_->setFilter1On(filters_module_->getFilter1OnValue());
-    producers_->setFilter2On(filters_module_->getFilter2OnValue());
+    for (int index = 0; index < kNumFilters; ++index)
+      producers_->setFilterOn(index, filters_module_->getFilterOnValue(index));
     setupPolyModulationReadouts();
 
     for (int i = 0; i < kNumMacros; ++i) {
       std::string name = "macro_control_" + std::to_string(i + 1);
-      data_->mod_sources[name] = macros[i];
+      data_->mod_sources[name] = addAllMacroOffset(macros[i], all_macro_offset);
       createStatusOutput(name, macros[i]);
     }
+
+    // ALL is a source in its own right: drag it onto any parameter to ride the
+    // whole macro set from one place.
+    data_->mod_sources["macro_all"] = all_macro;
+    createStatusOutput("macro_all", all_macro);
 
     for (int i = 0; i < kNumRandomLfos; ++i) {
       std::string name = "random_" + std::to_string(i + 1);
@@ -117,7 +127,8 @@ namespace vital {
 
     createStatusOutput("random", random_->output());
     createStatusOutput("stereo", stereo_->output());
-    createStatusOutput("sample_phase", producers_->samplePhaseOutput());
+    for (int index = 0; index < kNumSamplers; ++index)
+      createStatusOutput(sampleControlPrefix(index) + "phase", producers_->samplePhaseOutput(index));
     createStatusOutput("num_voices", &num_voices_);
 
     std::string modulation_source_prefix = "modulation_source_";
@@ -224,6 +235,8 @@ namespace vital {
 
     filters_module_->plug(producers_->output(ProducersModule::kToFilter1), FiltersModule::kFilter1Input);
     filters_module_->plug(producers_->output(ProducersModule::kToFilter2), FiltersModule::kFilter2Input);
+    filters_module_->plug(producers_->output(ProducersModule::kToFilter3), FiltersModule::kFilter3Input);
+    filters_module_->plug(producers_->output(ProducersModule::kToFilter4), FiltersModule::kFilter4Input);
     filters_module_->plug(reset(), FiltersModule::kReset);
     filters_module_->plug(keytrack, FiltersModule::kKeytrack);
     filters_module_->plug(bent_midi_, FiltersModule::kMidi);

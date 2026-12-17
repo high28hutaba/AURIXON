@@ -55,6 +55,14 @@ class WavetableEditSection : public SynthSection,
       kExportWavetable,
       kExportWav,
       kResynthesizeWavetable,
+      kTransformNormalize,
+      kTransformInvert,
+      kTransformReverse,
+      kTransformRemoveDc,
+      kTransformShiftQuarter,
+      kTransformShiftHalf,
+      kTransformSmooth,
+      kTransformRandomPhase,
       kNumMenuItems
     };
 
@@ -114,6 +122,7 @@ class WavetableEditSection : public SynthSection,
     json getWavetableJson() { return wavetable_creator_->stateToJson(); }
     bool loadAudioAsWavetable(String name, InputStream* audio_stream, WavetableCreator::AudioFileLoadStyle style);
     void resynthesizeToWavetable();
+    void applyTransform(int transform);
 
     virtual void buttonClicked(Button* clicked_button) override;
     virtual void positionsUpdated() override;

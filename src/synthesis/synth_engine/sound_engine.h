@@ -20,10 +20,13 @@
 #include "synth_module.h"
 #include "note_handler.h"
 
+#include <atomic>
+
 class LineGenerator;
 class Tuning;
 
 namespace vital {
+  class ArpChordProcessor;
   class Decimator;
   class PeakMeter;
   class Sample;
@@ -72,7 +75,7 @@ namespace vital {
       void enableModSource(const std::string& source);
       void disableModSource(const std::string& source);
       bool isModSourceEnabled(const std::string& source);
-      const StereoMemory* getEqualizerMemory();
+      const StereoMemory* getEqualizerMemory(int instance = 0);
 
       void setBpm(mono_float bpm);
       void setAftertouch(mono_float note, mono_float value, int sample, int channel);
@@ -81,8 +84,11 @@ namespace vital {
       void setChannelSlide(int channel, mono_float value, int sample);
       void setChannelRangeSlide(int from_channel, int to_channel, mono_float value, int sample);
       Wavetable* getWavetable(int index);
-      Sample* getSample();
+      Sample* getSample(int index = 0);
       LineGenerator* getLfoSource(int index);
+      int getArpStep();
+      int getArpNote();
+      void readKeyboardNotes(KeyboardNoteState& state) const;
 
       void sustainOn(int channel);
       void sustainOff(int sample, int channel);
@@ -99,9 +105,17 @@ namespace vital {
 
     private:
       void setOversamplingAmount(int oversampling_amount, int sample_rate);
+      void publishKeyboardNotes(const KeyboardNoteState& state);
     
       SynthVoiceHandler* voice_handler_;
       ReorderableEffectChain* effect_chain_;
+      ArpChordProcessor* note_processor_;
+      KeyboardNoteState last_keyboard_notes_;
+      std::array<std::array<std::atomic<std::uint32_t>, KeyboardNoteState::kNumWords>,
+                 KeyboardNoteState::kNumLayers> keyboard_note_words_;
+      std::atomic<unsigned int> keyboard_scale_pitch_classes_ { 0 };
+      std::atomic<bool> keyboard_uses_transformed_notes_ { false };
+      std::atomic<unsigned int> keyboard_note_revision_ { 0 };
       Add* output_total_;
 
       int last_oversampling_amount_;

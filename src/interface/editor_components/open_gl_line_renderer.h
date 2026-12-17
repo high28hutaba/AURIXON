@@ -20,7 +20,11 @@
 
 #include "common.h"
 #include "open_gl_component.h"
+#include "open_gl_image.h"
 #include "open_gl_multi_quad.h"
+
+#include <array>
+#include <vector>
 
 class OpenGlLineRenderer : public OpenGlComponent {
   public:
@@ -39,9 +43,18 @@ class OpenGlLineRenderer : public OpenGlComponent {
     virtual void destroy(OpenGlWrapper& open_gl) override;
 
     force_inline void setColor(Colour color) { color_ = color; }
-    force_inline void setLineWidth(float width) { line_width_ = width; }
+    // Forces setLineVertices()/setFillVertices() to run on the next draw even
+    // when no point moved -- a view switch can change line_width_, fill_ or the
+    // fill centre without touching x_ or y_.
+    force_inline void setDirty() { dirty_ = true; }
+    force_inline void setLineWidth(float width) {
+      if (line_width_ != width) {
+        line_width_ = width;
+        dirty_ = true;
+      }
+    }
     force_inline void setBoost(float boost) { boost_ = boost; }
-
+    void setGlowAmount(float amount) { glow_amount_ = amount; }
     force_inline float boostLeftAt(int index) const { return boost_left_[index]; }
     force_inline float boostRightAt(int index) const { return boost_right_[index]; }
     force_inline float yAt(int index) const { return y_[index]; }
@@ -58,11 +71,13 @@ class OpenGlLineRenderer : public OpenGlComponent {
       VITAL_ASSERT(num_points_ > index);
     }
     force_inline void setYAt(int index, float val) {
+      glow_dirty_ |= y_[index] != val;
       y_[index] = val;
       dirty_ = true;
       VITAL_ASSERT(num_points_ > index);
     }
     force_inline void setXAt(int index, float val) {
+      glow_dirty_ |= x_[index] != val;
       x_[index] = val;
       dirty_ = true;
       VITAL_ASSERT(num_points_ > index);
@@ -71,7 +86,12 @@ class OpenGlLineRenderer : public OpenGlComponent {
     void setFillVertices(bool left);
     void setLineVertices(bool left);
 
-    force_inline void setFill(bool fill) { fill_ = fill; }
+    force_inline void setFill(bool fill) {
+      if (fill_ != fill) {
+        fill_ = fill;
+        dirty_ = true;
+      }
+    }
     force_inline void setFillColor(Colour fill_color) {
       setFillColors(fill_color, fill_color);
     }
@@ -79,11 +99,28 @@ class OpenGlLineRenderer : public OpenGlComponent {
       fill_color_from_ = fill_color_from;
       fill_color_to_ = fill_color_to;
     }
-    force_inline void setFillCenter(float fill_center) { fill_center_ = fill_center; }
+    force_inline void setFillCenter(float fill_center) {
+      if (fill_center_ != fill_center) {
+        fill_center_ = fill_center;
+        dirty_ = true;
+      }
+    }
     force_inline void setFit(bool fit) { fit_ = fit; }
+    void useThemeFillGradient(bool enabled) { use_theme_fill_gradient_ = enabled; }
+    void setStrokeGlow(bool enabled) { stroke_glow_ = enabled; }
 
-    force_inline void setBoostAmount(float boost_amount) { boost_amount_ = boost_amount; }
-    force_inline void setFillBoostAmount(float boost_amount) { fill_boost_amount_ = boost_amount; }
+    force_inline void setBoostAmount(float boost_amount) {
+      if (boost_amount_ != boost_amount) {
+        boost_amount_ = boost_amount;
+        dirty_ = true;
+      }
+    }
+    force_inline void setFillBoostAmount(float boost_amount) {
+      if (fill_boost_amount_ != boost_amount) {
+        fill_boost_amount_ = boost_amount;
+        dirty_ = true;
+      }
+    }
     force_inline void setIndex(int index) { index_ = index; }
     void boostLeftRange(float start, float end, int buffer_vertices, float min);
     void boostRightRange(float start, float end, int buffer_vertices, float min);
@@ -99,9 +136,24 @@ class OpenGlLineRenderer : public OpenGlComponent {
     bool anyBoostValue() { return any_boost_value_; }
 
   private:
+    void drawGlow(OpenGlWrapper& open_gl, float amount, float x_scale, float y_scale, bool themed);
+    void updateGlowMask(int width, int height, float x_scale, float y_scale, int radius);
+
+    std::array<Colour, 4> glow_colors_;
+    bool stroke_glow_ = false;
+
+    std::unique_ptr<OpenGlImage> glow_image_;
+    Image glow_mask_;
+    Image glow_pixels_;
+    std::vector<uint16> glow_row_buffer_;
+    bool glow_dirty_ = true;
+    float glow_x_scale_ = 0.0f;
+    float glow_y_scale_ = 0.0f;
+
     Colour color_;
     Colour fill_color_from_;
     Colour fill_color_to_;
+    bool use_theme_fill_gradient_ = false;
 
     int num_points_;
     float line_width_;
@@ -109,6 +161,7 @@ class OpenGlLineRenderer : public OpenGlComponent {
     bool fill_;
     float fill_center_;
     bool fit_;
+    float glow_amount_;
 
     float boost_amount_;
     float fill_boost_amount_;
@@ -129,6 +182,8 @@ class OpenGlLineRenderer : public OpenGlComponent {
     OpenGLShaderProgram* shader_;
     std::unique_ptr<OpenGLShaderProgram::Uniform> scale_uniform_;
     std::unique_ptr<OpenGLShaderProgram::Uniform> color_uniform_;
+    std::unique_ptr<OpenGLShaderProgram::Uniform> stroke_gradient_uniform_;
+    std::unique_ptr<OpenGLShaderProgram::Uniform> stroke_corner_uniforms_[4];
     std::unique_ptr<OpenGLShaderProgram::Uniform> boost_uniform_;
     std::unique_ptr<OpenGLShaderProgram::Uniform> line_width_uniform_;
     std::unique_ptr<OpenGLShaderProgram::Attribute> position_;
@@ -138,6 +193,8 @@ class OpenGlLineRenderer : public OpenGlComponent {
     std::unique_ptr<OpenGLShaderProgram::Uniform> fill_color_from_uniform_;
     std::unique_ptr<OpenGLShaderProgram::Uniform> fill_color_to_uniform_;
     std::unique_ptr<OpenGLShaderProgram::Uniform> fill_center_uniform_;
+    std::unique_ptr<OpenGLShaderProgram::Uniform> fill_gradient_uniform_;
+    std::unique_ptr<OpenGLShaderProgram::Uniform> fill_corner_uniforms_[4];
     std::unique_ptr<OpenGLShaderProgram::Uniform> fill_boost_amount_uniform_;
     std::unique_ptr<OpenGLShaderProgram::Attribute> fill_position_;
 

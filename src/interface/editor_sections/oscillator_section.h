@@ -71,11 +71,13 @@ class OscillatorSection : public SynthSection, public PresetSelector::Listener,
 
     std::string loadWavetableFromText(const String& text);
     Slider* getWaveFrameSlider();
-    void setDistortionSelected(int selection);
+    void setDistortionSelected(int selection, int source = -1);
     int getDistortion() const { return current_distortion_type_; }
     void setSpectralMorphSelected(int selection);
     void setDestinationSelected(int selection);
     void toggleFilterInput(int filter_index, bool on);
+    int getFirstModulationSource() const;
+    void setFilterAvailability(int mask) { filter_mask_ = mask; }
 
     void loadBrowserState();
     void setIndexSelected();
@@ -115,6 +117,7 @@ class OscillatorSection : public SynthSection, public PresetSelector::Listener,
     void notifySpectralMorphTypeChange();
     void notifyDistortionTypeChange();
     void notifyDestinationChange();
+    void captureToWavetable();
 
     Authentication* auth_;
     std::vector<Listener*> listeners_;
@@ -126,7 +129,10 @@ class OscillatorSection : public SynthSection, public PresetSelector::Listener,
     std::string destination_control_name_;
     std::string quantize_control_name_;
     int current_distortion_type_;
+    int modulation_source_ = -1;
+    std::string modulation_source_name_;
     int current_spectral_morph_type_;
+    int filter_mask_ = 3;
     int current_destination_;
     bool show_ttwt_error_;
     bool showing_language_menu_;
@@ -134,6 +140,7 @@ class OscillatorSection : public SynthSection, public PresetSelector::Listener,
 
     std::unique_ptr<SynthButton> oscillator_on_;
     std::unique_ptr<SynthButton> dimension_button_;
+    std::unique_ptr<SynthButton> capture_button_;
     std::unique_ptr<SynthSlider> dimension_value_;
     std::unique_ptr<PresetSelector> preset_selector_;
     std::unique_ptr<Wavetable3d> wavetable_;
@@ -152,6 +159,8 @@ class OscillatorSection : public SynthSection, public PresetSelector::Listener,
 
     std::unique_ptr<PlainTextComponent> spectral_morph_type_text_;
     std::unique_ptr<ShapeButton> spectral_morph_type_selector_;
+    std::unique_ptr<SynthSlider> random_amplitude_pattern_;
+    std::unique_ptr<OpenGlShapeButton> random_amplitude_dice_;
     std::unique_ptr<SynthSlider> spectral_morph_amount_;
 
     std::unique_ptr<PlainTextComponent> destination_text_;

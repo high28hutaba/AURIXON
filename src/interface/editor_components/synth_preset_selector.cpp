@@ -1,4 +1,4 @@
-/* Copyright 2013-2019 Matt Tytel
+﻿/* Copyright 2013-2019 Matt Tytel
  *
  * vital is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -54,23 +54,14 @@ namespace {
       preset_selector->loadSkin();
     else if (result == SynthPresetSelector::kClearSkin)
       preset_selector->clearSkin();
+    else if (result == SynthPresetSelector::kAboutAurixon) {
+      if (auto* full = preset_selector->findParentComponentOfClass<FullInterface>())
+        full->showAboutSection();
+    }
     else if (result == SynthPresetSelector::kLogOut)
       preset_selector->signOut();
     else if (result == SynthPresetSelector::kLogIn)
       preset_selector->signIn();
-  }
-
-  String redactEmail(const String& email) {
-    static constexpr int kLeaveCharacters = 2;
-
-    StringArray tokens;
-    tokens.addTokens(email, "@", "");
-    String beginning = tokens[0];
-    String result = beginning.substring(0, 2);
-    for (int i = kLeaveCharacters; i < beginning.length(); ++i)
-      result += "*";
-
-    return result + "@" + tokens[1];
   }
 }
 
@@ -186,9 +177,18 @@ void SynthPresetSelector::nextClicked() {
 
 void SynthPresetSelector::textMouseUp(const MouseEvent& e) {
   if (e.mods.isPopupMenu())
-    showPopupMenu(selector_.get());
+    showPresetMenu(false, e.getEventRelativeTo(this).getPosition());
   else if (browser_)
     setPresetBrowserVisibile(!browser_->isVisible());
+}
+
+void SynthPresetSelector::loadPresetFromMenu(File preset) {
+  if (browser_ == nullptr || !preset.exists())
+    return;
+
+  // newPresetSelected clears the browser's external-preset marker before it
+  // loads, so menu selections and browser selections take the same path.
+  newPresetSelected(preset);
 }
 
 void SynthPresetSelector::showPopupMenu(Component* anchor) {
@@ -206,17 +206,12 @@ void SynthPresetSelector::showPopupMenu(Component* anchor) {
   if (!hasDefaultTuning())
     options.addItem(kClearTuning, "Clear Tuning: " + getTuningName());
   
-  options.addItem(-1, "");
-  std::string logged_in_as = loggedInName();
-  if (logged_in_as.empty())
-    options.addItem(kLogIn, "Log in");
-  else
-    options.addItem(kLogOut, "Log out - " + redactEmail(logged_in_as).toStdString());
-
   if (LoadSave::getDefaultSkin().exists()) {
     options.addItem(-1, "");
     options.addItem(kClearSkin, "Load Default Skin");
   }
+  options.addItem(-1, "");
+  options.addItem(kAboutAurixon, "About AURIXON");
 
   showPopupSelector(this, Point<int>(anchor->getX(), anchor->getBottom()), options,
                     [=](int selection) { menuCallback(selection, this); });
@@ -229,6 +224,8 @@ void SynthPresetSelector::showAlternatePopupMenu(Component* anchor) {
 
   if (LoadSave::getDefaultSkin().exists())
     options.addItem(kClearSkin, "Load Default Skin");
+  options.addItem(-1, "");
+  options.addItem(kAboutAurixon, "About AURIXON");
 
   showPopupSelector(this, Point<int>(anchor->getX(), anchor->getBottom()), options,
                     [=](int selection) { menuCallback(selection, this); });
@@ -282,7 +279,7 @@ void SynthPresetSelector::savePreset() {
 void SynthPresetSelector::importPreset() {
   SynthGuiInterface* parent = findParentComponentOfClass<SynthGuiInterface>();
   File active_file = parent->getSynth()->getActiveFile();
-  FileChooser open_box("Open Preset", active_file, String("*.") + vital::kPresetExtension);
+  FileChooser open_box("Open Preset", active_file, vital::kPresetExtensionsList);
   if (!open_box.browseForFileToOpen())
     return;
   
@@ -316,7 +313,7 @@ void SynthPresetSelector::exportPreset() {
 }
 
 void SynthPresetSelector::importBank() {
-  FileChooser import_box("Import Bank", File(), String("*.") + vital::kBankExtension);
+  FileChooser import_box("Import Bank", File(), vital::kBankExtensionsList);
   if (import_box.browseForFileToOpen()) {
     File result = import_box.getResult();
     FileInputStream input_stream(result);
@@ -403,7 +400,7 @@ void SynthPresetSelector::openSkinDesigner() {
 }
 
 void SynthPresetSelector::loadSkin() {
-  FileChooser open_box("Open Skin", File(), String("*.") + vital::kSkinExtension);
+  FileChooser open_box("Open Skin", File(), vital::kSkinExtensionsList);
   if (open_box.browseForFileToOpen()) {
     File loaded = open_box.getResult();
     loaded.copyFileTo(LoadSave::getDefaultSkin());

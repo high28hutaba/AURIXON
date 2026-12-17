@@ -37,6 +37,8 @@ namespace vital {
         kToFilter2,
         kRawOut,
         kDirectOut,
+        kToFilter3,
+        kToFilter4,
         kNumOutputs
       };
 
@@ -59,21 +61,17 @@ namespace vital {
         return oscillators_[index]->getWavetable();
       }
 
-      Sample* getSample() { return sampler_->getSample(); }
-      Output* samplePhaseOutput() { return sampler_->getPhaseOutput(); }
-      void setFilter1On(const Value* on) { filter1_on_ = on; }
-      void setFilter2On(const Value* on) { filter2_on_ = on; }
+      Sample* getSample(int index = 0) { return samplers_[index]->getSample(); }
+      Output* samplePhaseOutput(int index = 0) { return samplers_[index]->getPhaseOutput(); }
+      void setFilterOn(int index, const Value* on) { filter_on_[index] = on; }
 
     protected:
-      bool isFilter1On() { return filter1_on_ == nullptr || filter1_on_->value() != 0.0f; }
-      bool isFilter2On() { return filter2_on_ == nullptr || filter2_on_->value() != 0.0f; }
       OscillatorModule* oscillators_[kNumOscillators];
       Value* oscillator_destinations_[kNumOscillators];
-      Value* sample_destination_;
-      SampleModule* sampler_;
-
-      const Value* filter1_on_;
-      const Value* filter2_on_;
+      Value* modulation_sources_[kNumOscillators] {};
+      Value* sample_destinations_[kNumSamplers] {};
+      SampleModule* samplers_[kNumSamplers] {};
+      const Value* filter_on_[kNumFilters] {};
 
       JUCE_LEAK_DETECTOR(ProducersModule)
   };

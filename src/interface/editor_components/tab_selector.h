@@ -22,7 +22,7 @@
 
 class TabSelector : public Slider {
   public:
-    static constexpr float kDefaultFontHeightPercent = 0.26f;
+    static constexpr float kDefaultFontHeightPercent = 0.24f;
     TabSelector(String name);
 
     void paint(Graphics& g) override;
@@ -34,6 +34,10 @@ class TabSelector : public Slider {
     void setNames(std::vector<std::string> names) { names_ = names; }
     void setFontHeightPercent(float percent) { font_height_percent_ = percent; }
     float getFontHeightPercent() { return font_height_percent_; }
+
+    // Point height in the current layout scale; 0 keeps the old fraction of the
+    // strip height. The header fills this from the skin's Header Font Size.
+    void setFontSize(float size) { font_size_ = size; }
 
     void setActive(bool active) { active_ = active; }
 
@@ -51,6 +55,7 @@ class TabSelector : public Slider {
     OpenGlImageComponent image_component_;
 
     float font_height_percent_;
+    float font_size_;
     bool active_;
     std::vector<std::string> names_;
 

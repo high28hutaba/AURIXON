@@ -93,8 +93,10 @@ class ModulationButton : public PlainShapeComponent {
     Rectangle<int> getModulationAmountBounds(int index, int total);
     Rectangle<int> getModulationAreaBounds();
     Rectangle<int> getMeterBounds();
+    int getLabelAreaHeight();
     void setConnectRight(bool connect) { connect_right_ = connect; repaint(); }
     void setDrawBorder(bool border) { draw_border_ = border; repaint(); }
+    void setFlatPlate(bool flat = true) { flat_plate_ = flat; repaint(); }
     void overrideText(String text) { text_override_ = std::move(text); repaint(); }
 
   private:
@@ -108,6 +110,7 @@ class ModulationButton : public PlainShapeComponent {
     bool connect_right_;
     bool draw_border_;
     bool active_modulation_;
+    bool flat_plate_;
     OpenGlImageComponent drag_drop_;
     Component drag_drop_area_;
     float font_size_;

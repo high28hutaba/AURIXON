@@ -226,8 +226,13 @@ class PlainTextComponent : public OpenGlImageComponent {
 
       Component* component = component_ ? component_ : this;
 
-      g.drawFittedText(text_, buffer_, 0, component->getWidth() - 2 * buffer_,
-                       component->getHeight(), justification_, false);
+      // One line, scaled down horizontally instead of wrapped. Buttons in the
+      // voice panel are only two lines tall, so wrapping "ALWAYS GLIDE" pushed
+      // half the label out of the body.
+      int height = component->getHeight();
+      int offset_y = (int)std::round(text_offset_percent_ * height);
+      g.drawFittedText(text_, buffer_, offset_y, component->getWidth() - 2 * buffer_,
+                       height, justification_, 1, 0.5f);
     }
 
     void setTextSize(float size) {
@@ -245,12 +250,20 @@ class PlainTextComponent : public OpenGlImageComponent {
 
     void setBuffer(int buffer) { buffer_ = buffer; }
 
+    // Labels sit centred by default. A few controls (the piano keys) need the
+    // text pushed toward the bottom of the body.
+    void setTextOffsetPercent(float offset_percent) {
+      text_offset_percent_ = offset_percent;
+      redrawImage(true);
+    }
+
   private:
     String text_;
     float text_size_;
     FontType font_type_;
     Justification justification_;
     int buffer_;
+    float text_offset_percent_ = 0.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PlainTextComponent)
 };

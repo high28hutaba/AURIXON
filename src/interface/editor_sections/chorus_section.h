@@ -26,7 +26,7 @@ class TempoSelector;
 
 class ChorusSection : public SynthSection, DelayFilterViewer::Listener {
   public:
-    ChorusSection(const String& name, const vital::output_map& mono_modulations);
+    ChorusSection(const String& name, const vital::output_map& mono_modulations, int instance = 0);
     ~ChorusSection();
 
     void paintBackground(Graphics& g) override;
@@ -34,9 +34,13 @@ class ChorusSection : public SynthSection, DelayFilterViewer::Listener {
     void resized() override;
     void setActive(bool active) override;
     void deltaMovement(float x, float y) override;
+    void buttonClicked(Button* button) override;
 
   private:
+    void paintGraphChrome(Graphics& g);
+
     std::unique_ptr<SynthButton> on_;
+    std::unique_ptr<OpenGlShapeButton> expand_;
     std::unique_ptr<SynthSlider> frequency_;
     std::unique_ptr<SynthSlider> tempo_;
     std::unique_ptr<TempoSelector> sync_;
@@ -51,6 +55,9 @@ class ChorusSection : public SynthSection, DelayFilterViewer::Listener {
     std::unique_ptr<SynthSlider> dry_wet_;
     std::unique_ptr<SynthSlider> filter_cutoff_;
     std::unique_ptr<SynthSlider> filter_spread_;
+
+    Rectangle<int> viewer_area_;
+    Rectangle<int> filter_area_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ChorusSection)
 };

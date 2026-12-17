@@ -55,6 +55,11 @@ OpenGlComponent::~OpenGlComponent() { }
 
 bool OpenGlComponent::setViewPort(Component* component, Rectangle<int> bounds, OpenGlWrapper& open_gl) {
   FullInterface* top_level = component->findParentComponentOfClass<FullInterface>();
+  // A quad can be rendered while its owner is still being moved into the window
+  // hierarchy. Without a top level there is no viewport to compute, and the old
+  // code dereferenced it and took the process down during startup.
+  if (top_level == nullptr)
+    return false;
   float scale = open_gl.display_scale;
   float resize_scale = top_level->getResizingScale();
   float render_scale = 1.0f;
@@ -98,6 +103,8 @@ void OpenGlComponent::setScissorBounds(Component* component, Rectangle<int> boun
     return;
 
   FullInterface* top_level = component->findParentComponentOfClass<FullInterface>();
+  if (top_level == nullptr)
+    return;
   float scale = open_gl.display_scale;
   float resize_scale = top_level->getResizingScale();
   float render_scale = 1.0f;
@@ -113,6 +120,11 @@ void OpenGlComponent::setScissorBounds(Component* component, Rectangle<int> boun
     glScissor(gl_scale * visible_bounds.getX(),
               std::ceil(scale * render_scale * top_level_bounds.getHeight()) - gl_scale * visible_bounds.getBottom(),
               gl_scale * visible_bounds.getWidth(), gl_scale * visible_bounds.getHeight());
+  }
+  else {
+    // Leaving the previous component's rect in place would let this one draw
+    // through whatever was scissored before it. An empty scissor clips it out.
+    glScissor(0, 0, 0, 0);
   }
 }
 

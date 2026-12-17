@@ -1,4 +1,4 @@
-/* Copyright 2013-2019 Matt Tytel
+﻿/* Copyright 2013-2019 Matt Tytel
  *
  * vital is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -110,6 +110,16 @@ namespace vital {
       ValueDetails::kLinear, false, "", "Macro 3", nullptr },
     { "macro_control_4", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
       ValueDetails::kLinear, false, "", "Macro 4", nullptr },
+    { "macro_control_5", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kLinear, false, "", "Macro 5", nullptr },
+    { "macro_control_6", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kLinear, false, "", "Macro 6", nullptr },
+    { "macro_control_7", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kLinear, false, "", "Macro 7", nullptr },
+    { "macro_control_8", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kLinear, false, "", "Macro 8", nullptr },
+    { "macro_all", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kLinear, false, "", "All Macros", nullptr },
     { "pitch_bend_range", 0x000000, 0.0, 48.0, 2.0, 0.0, 1.0,
       ValueDetails::kIndexed, false, " semitones", "Pitch Bend Range", nullptr },
     { "polyphony", 0x000000, 1.0, kMaxPolyphony - 1, 8.0, 0.0, 1.0,
@@ -192,7 +202,7 @@ namespace vital {
       ValueDetails::kLinear, false, "", "Sample Tune", nullptr },
     { "sample_level", 0x000000, 0.0, 1.0, 0.70710678119, 0.0, 1.0,
       ValueDetails::kQuadratic, false, "", "Sample Level", nullptr },
-    { "sample_destination", 0x000500, 0.0, constants::kNumSourceDestinations + constants::kNumEffects, 3.0, 0.0, 1.0,
+    { "sample_destination", 0x000500, 0.0, constants::kFilter4Destination, 3.0, 0.0, 1.0,
       ValueDetails::kIndexed, false, "", "Sample Destination", strings::kDestinationNames },
     { "sample_pan", 0x000000, -1.0, 1.0, 0.0, 0.0, 100.0,
       ValueDetails::kLinear, false, "%", "Sample Pan", nullptr },
@@ -503,20 +513,108 @@ namespace vital {
       ValueDetails::kLinear, false, "%", "Phase Randomization", nullptr },
     { "distortion_type", 0x000000, 0.0, SynthOscillator::kNumDistortionTypes - 1, 0.0, 0.0, 1.0,
       ValueDetails::kIndexed, false, "", "Distortion Type", strings::kPhaseDistortionNames },
+    { "mod_source", 0x000604, -1.0, kNumOscillators + kNumSamplers - 1, -1.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "FM/RM Source", nullptr },
     { "distortion_amount", 0x000000, 0.0, 1.0, 0.5, 0.0, 100.0,
       ValueDetails::kLinear, false, "%", "Distortion Amount", nullptr },
     { "distortion_spread", 0x000000, -0.5, 0.5, 0.0, 0.0, 200.0,
       ValueDetails::kLinear, false, "%", "Distortion Spread", nullptr },
+    { "random_amplitude_pattern", 0x000900, 0.0, RandomValues::kNumPatterns - 1, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "RAND AMP Pattern", nullptr },
     { "spectral_morph_type", 0x000407, 0.0, SynthOscillator::kNumSpectralMorphTypes - 1, 0.0, 0.0, 1.0,
       ValueDetails::kIndexed, false, "", "Frequency Morph Type", strings::kSpectralMorphNames },
     { "spectral_morph_amount", 0x000407, 0.0, 1.0, 0.5, 0.0, 100.0,
       ValueDetails::kLinear, false, "%", "Frequency Morph Amount", nullptr },
     { "spectral_morph_spread", 0x000407, -0.5, 0.5, 0.0, 0.0, 200.0,
       ValueDetails::kLinear, false, "%", "Frequency Morph Spread", nullptr },
-    { "destination", 0x000500, 0.0, constants::kNumSourceDestinations + constants::kNumEffects, 0.0, 0.0, 1.0,
+    { "destination", 0x000500, 0.0, constants::kFilter4Destination, 0.0, 0.0, 1.0,
       ValueDetails::kIndexed, false, "", "Destination", strings::kDestinationNames },
     { "view_2d", 0x000402, 0.0, 2.0, 1.0, 0.0, 1.0,
       ValueDetails::kIndexed, false, "", "View 2D", strings::kOffOnNames },
+  };
+
+
+  const ValueDetails ValueDetailsLookup::arp_parameter_list[] = {
+    { "on", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Arp", strings::kOffOnNames },
+    { "note_0", 0x000000, 0.0, 1.0, 1.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 1", strings::kOffOnNames },
+    { "note_1", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 2", strings::kOffOnNames },
+    { "note_2", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 3", strings::kOffOnNames },
+    { "note_3", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 4", strings::kOffOnNames },
+    { "note_4", 0x000000, 0.0, 1.0, 1.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 5", strings::kOffOnNames },
+    { "note_5", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 6", strings::kOffOnNames },
+    { "note_6", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 7", strings::kOffOnNames },
+    { "note_7", 0x000000, 0.0, 1.0, 1.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 8", strings::kOffOnNames },
+    { "note_8", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 9", strings::kOffOnNames },
+    { "note_9", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 10", strings::kOffOnNames },
+    { "note_10", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 11", strings::kOffOnNames },
+    { "note_11", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 12", strings::kOffOnNames },
+    { "octaves", 0x000000, 0.0, 3.0, 1.0, 1.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Octaves", nullptr },
+    { "shape", 0x000000, 0.0, 5.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Shape", strings::kArpShapeNames },
+    { "sync", 0x000000, 0.0, 4.0, 1.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Rate Mode", strings::kFrequencySyncNames },
+    { "rate", 0x000000, 0.02, 10.0, 0.125, 0.0, 1.0,
+      ValueDetails::kLinear, false, " secs", "Rate", nullptr },
+    { "tempo", 0x000000, 0.0, 12.0, 10.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Rate Division", strings::kSyncedFrequencyNames },
+    { "keytrack_transpose", 0x000000, -60.0, 36.0, -12.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Rate Keytrack Transpose", nullptr },
+    { "keytrack_tune", 0x000000, -1.0, 1.0, 0.0, 0.0, 100.0,
+      ValueDetails::kLinear, false, " cents", "Rate Keytrack Tune", nullptr },
+    { "gate", 0x000000, 0.05, 1.0, 0.5, 0.0, 100.0,
+      ValueDetails::kLinear, false, "%", "Gate", nullptr },
+  };
+
+  const ValueDetails ValueDetailsLookup::scale_parameter_list[] = {
+    { "on", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Scale Lock", strings::kOffOnNames },
+    { "root", 0x000000, 0.0, 11.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Scale Root", strings::kNoteNames },
+    { "type", 0x000000, 0.0, 10.0, 1.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Scale Type", strings::kScaleNames },
+  };
+
+  const ValueDetails ValueDetailsLookup::chord_parameter_list[] = {
+    { "on", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Chord", strings::kOffOnNames },
+    { "note_0", 0x000000, 0.0, 1.0, 1.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 1", strings::kOffOnNames },
+    { "note_1", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 2", strings::kOffOnNames },
+    { "note_2", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 3", strings::kOffOnNames },
+    { "note_3", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 4", strings::kOffOnNames },
+    { "note_4", 0x000000, 0.0, 1.0, 1.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 5", strings::kOffOnNames },
+    { "note_5", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 6", strings::kOffOnNames },
+    { "note_6", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 7", strings::kOffOnNames },
+    { "note_7", 0x000000, 0.0, 1.0, 1.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 8", strings::kOffOnNames },
+    { "note_8", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 9", strings::kOffOnNames },
+    { "note_9", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 10", strings::kOffOnNames },
+    { "note_10", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 11", strings::kOffOnNames },
+    { "note_11", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Note 12", strings::kOffOnNames },
   };
 
   const ValueDetails ValueDetailsLookup::mod_parameter_list[] = {
@@ -547,6 +645,29 @@ namespace vital {
       VITAL_ASSERT(parameter_list[i].default_value >= parameter_list[i].min);
     }
 
+    for (int sampler = 1; sampler < kNumSamplers; ++sampler) {
+      for (const auto& entry : parameter_list) {
+        if (entry.name.compare(0, 7, "sample_") != 0)
+          continue;
+        ValueDetails details = entry;
+        details.version_added = std::max<int>(details.version_added, kNewOscillatorVersion + 1);
+        details.name = sampleControlPrefix(sampler) + entry.name.substr(7);
+        details.display_name = "SMP " + std::to_string(sampler + 1) + " " + entry.display_name;
+        details_lookup_[details.name] = details;
+        details_list_.push_back(&details_lookup_[details.name]);
+      }
+    }
+
+    ValueDetails rack = details_lookup_.at("sample_transpose_quantize");
+    rack.name = "voice_rack_slots";
+    rack.display_name = "Voice Rack Slots";
+    rack.min = -1;
+    rack.max = 32767;
+    rack.default_value = -1;
+    rack.version_added = kNewOscillatorVersion + 1;
+    details_lookup_[rack.name] = rack;
+    details_list_.push_back(&details_lookup_[rack.name]);
+
     int num_env_parameters = sizeof(env_parameter_list) / sizeof(ValueDetails);
     for (int env = 0; env < kNumEnvelopes; ++env)
       addParameterGroup(env_parameter_list, num_env_parameters, env, kEnvIdPrefix, kEnvNamePrefix);
@@ -567,11 +688,37 @@ namespace vital {
                         kOscNamePrefix, kNewOscillatorVersion);
     }
 
+
+    int num_arp_parameters = sizeof(arp_parameter_list) / sizeof(ValueDetails);
+    addParameterGroup(arp_parameter_list, num_arp_parameters, "1", "arp", "Arp");
+
+    int num_chord_parameters = sizeof(chord_parameter_list) / sizeof(ValueDetails);
+    addParameterGroup(chord_parameter_list, num_chord_parameters, "1", "chord", "Chord");
+
+    int num_scale_parameters = sizeof(scale_parameter_list) / sizeof(ValueDetails);
+    addParameterGroup(scale_parameter_list, num_scale_parameters, "1", "scale", "Scale");
+
     int num_filter_parameters = sizeof(filter_parameter_list) / sizeof(ValueDetails);
     for (int filter = 0; filter < kNumFilters; ++filter)
-      addParameterGroup(filter_parameter_list, num_filter_parameters, filter, kFilterIdPrefix, kFilterNamePrefix);
+      addParameterGroup(filter_parameter_list, num_filter_parameters, filter, kFilterIdPrefix, kFilterNamePrefix,
+                        filter < 2 ? 0 : kNewOscillatorVersion + 1);
 
     addParameterGroup(filter_parameter_list, num_filter_parameters, "fx", kFilterIdPrefix, kFilterNamePrefix);
+
+    for (int destination = 0; destination < kNumFilters; ++destination) {
+      for (int source = 0; source < kNumFilters; ++source) {
+        if (source == destination || (source < 2 && destination < 2))
+          continue;
+
+        const auto name = voiceFilterInputControl(destination, source);
+        const auto description = "Filter " + std::to_string(destination + 1) + " from Filter " +
+                                 std::to_string(source + 1);
+        ValueDetails details { name, 0x000700, 0.0, 1.0, 0.0, 0.0, 1.0,
+                               ValueDetails::kIndexed, false, "", description, strings::kOffOnNames };
+        details_lookup_[name] = details;
+        details_list_.push_back(&details_lookup_[name]);
+      }
+    }
 
     int num_mod_parameters = sizeof(mod_parameter_list) / sizeof(ValueDetails);
     for (int modulation = 0; modulation < kOldMaxModulations; ++modulation) {
@@ -583,9 +730,89 @@ namespace vital {
         kModulationIdPrefix, kModulationNamePrefix, kNewModulationVersion);
     }
 
+    // Effects can sit in the chain as many times as the pool allows, so every
+    // effect parameter gets a numbered copy ("chorus_voices" -> "chorus_2_voices").
+    // The engine and the interface both map through controlInstanceName, so the
+    // sets stay independent without a second parameter table to maintain.
+    static const char* kEffectPrefixes[] = {
+      "chorus", "compressor", "delay", "distortion", "eq",
+      "filter_fx", "flanger", "phaser", "reverb"
+    };
+
+    std::vector<std::string> base_names;
+    base_names.reserve(details_lookup_.size());
+    for (auto& entry : details_lookup_)
+      base_names.push_back(entry.first);
+
+    for (const std::string& name : base_names) {
+      for (const char* prefix : kEffectPrefixes) {
+        std::string start = std::string(prefix) + "_";
+        if (name.compare(0, start.size(), start) != 0)
+          continue;
+
+        for (int instance = 1; instance < constants::kMaxEffectInstances; ++instance) {
+          std::string number = std::to_string(instance + 1);
+          ValueDetails copy = details_lookup_[name];
+          copy.name = start + number + "_" + name.substr(start.size());
+          copy.display_name = copy.display_name + " " + number;
+          copy.local_description = copy.local_description + " " + number;
+          details_lookup_[copy.name] = copy;
+          details_list_.push_back(&details_lookup_[copy.name]);
+        }
+        break;
+      }
+    }
+
+    // The rack's own structure: which slots the chain holds, in order, and which
+    // panels are folded shut. These are not musical, so they stay out of host
+    // automation and are carried in the preset state instead.
+    for (int slot = 0; slot < constants::kMaxEffectSlots; ++slot) {
+      ValueDetails chain_slot;
+      chain_slot.name = constants::effectSlotControlName(slot);
+      chain_slot.min = 0.0f;
+      chain_slot.max = (mono_float)constants::kMaxEffectSlots;
+      chain_slot.default_value = 0.0f;
+      chain_slot.value_scale = ValueDetails::kIndexed;
+      chain_slot.display_name = "Effect Slot " + std::to_string(slot + 1);
+      details_lookup_[chain_slot.name] = chain_slot;
+      details_list_.push_back(&details_lookup_[chain_slot.name]);
+
+      ValueDetails collapsed;
+      collapsed.name = constants::effectCollapsedControlName(slot);
+      collapsed.min = 0.0f;
+      collapsed.max = 1.0f;
+      collapsed.default_value = 0.0f;
+      collapsed.value_scale = ValueDetails::kIndexed;
+      collapsed.display_name = "Effect Folded " + std::to_string(slot + 1);
+      details_lookup_[collapsed.name] = collapsed;
+      details_list_.push_back(&details_lookup_[collapsed.name]);
+    }
+
+    ValueDetails chain_bypass;
+    chain_bypass.name = "effect_chain_bypass";
+    chain_bypass.min = 0.0f;
+    chain_bypass.max = 1.0f;
+    chain_bypass.default_value = 0.0f;
+    chain_bypass.value_scale = ValueDetails::kIndexed;
+    chain_bypass.display_name = "Effect Bypass";
+    details_lookup_[chain_bypass.name] = chain_bypass;
+    details_list_.push_back(&details_lookup_[chain_bypass.name]);
+
+    ValueDetails chain_mix;
+    chain_mix.name = "effect_chain_mix";
+    chain_mix.min = 0.0f;
+    chain_mix.max = 1.0f;
+    chain_mix.default_value = 1.0f;
+    chain_mix.value_scale = ValueDetails::kLinear;
+    chain_mix.display_name = "Effect Mix";
+    details_lookup_[chain_mix.name] = chain_mix;
+    details_list_.push_back(&details_lookup_[chain_mix.name]);
+
     details_lookup_["osc_1_on"].default_value = 1.0f;
     details_lookup_["osc_2_destination"].default_value = 1.0f;
     details_lookup_["osc_3_destination"].default_value = 3.0f;
+    details_lookup_["osc_4_destination"].default_value = 3.0f;
+    details_lookup_["osc_5_destination"].default_value = 3.0f;
     details_lookup_["filter_1_osc1_input"].default_value = 1.0f;
     details_lookup_["filter_2_osc2_input"].default_value = 1.0f;
 

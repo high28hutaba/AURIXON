@@ -19,6 +19,7 @@
 #include "skin.h"
 #include "shaders.h"
 #include "fonts.h"
+#include "effect_graph_style.h"
 #include "synth_strings.h"
 #include "synth_button.h"
 #include "synth_gui_interface.h"
@@ -26,11 +27,13 @@
 #include "tempo_selector.h"
 #include "text_look_and_feel.h"
 
-PhaserResponse::PhaserResponse(const vital::output_map& mono_modulations) :
+PhaserResponse::PhaserResponse(const vital::output_map& mono_modulations,
+                               const std::string& cutoff_name) :
     OpenGlLineRenderer(kResolution), phaser_filter_(false) {
   parent_ = nullptr;
   active_ = true;
   mix_ = 1.0f;
+  cutoff_name_ = cutoff_name;
 
   setFill(true);
   setFillCenter(-1.0f);
@@ -67,7 +70,7 @@ void PhaserResponse::init(OpenGlWrapper& open_gl) {
     parent_ = findParentComponentOfClass<SynthGuiInterface>();
 
   if (parent_)
-    phaser_cutoff_ = parent_->getSynth()->getStatusOutput("phaser_cutoff");
+    phaser_cutoff_ = parent_->getSynth()->getStatusOutput(cutoff_name_);
 
   OpenGlLineRenderer::init(open_gl);
 
@@ -202,7 +205,15 @@ void PhaserResponse::drawFilterResponse(OpenGlWrapper& open_gl, bool animate) {
   Colour color_line = findColour(Skin::kWidgetPrimary2, true);
   Colour color_fill_to = findColour(Skin::kWidgetSecondary2, true);
   float fill_fade = findValue(Skin::kWidgetFillFade);
+
+  // Two passes are drawn so the L/R channels can separate; their fills stack,
+  // so each is dimmed to keep the grid readable underneath.
+  static constexpr float kFirstPassFill = 0.70f;
+  static constexpr float kSecondPassFill = 0.35f;
+
   Colour color_fill_from = color_fill_to.withMultipliedAlpha(1.0f - fill_fade);
+  color_fill_to = color_fill_to.withMultipliedAlpha(kFirstPassFill);
+  color_fill_from = color_fill_from.withMultipliedAlpha(kFirstPassFill);
 
   setLineWidth(findValue(Skin::kWidgetLineWidth));
   setFillCenter(findValue(Skin::kWidgetFillCenter));
@@ -225,6 +236,8 @@ void PhaserResponse::drawFilterResponse(OpenGlWrapper& open_gl, bool animate) {
     color_fill_to = findColour(Skin::kWidgetSecondaryDisabled, true);
   }
   color_fill_from = color_fill_to.withMultipliedAlpha(1.0f - fill_fade);
+  color_fill_to = color_fill_to.withMultipliedAlpha(kSecondPassFill);
+  color_fill_from = color_fill_from.withMultipliedAlpha(kSecondPassFill);
 
   bind(open_gl.context);
   loadShader(0);
@@ -239,7 +252,8 @@ void PhaserResponse::drawFilterResponse(OpenGlWrapper& open_gl, bool animate) {
   checkGlError();
 }
 
-PhaserSection::PhaserSection(String name, const vital::output_map& mono_modulations) : SynthSection(name) {
+PhaserSection::PhaserSection(String name, const vital::output_map& mono_modulations,
+                             int instance) : SynthSection(name) {
   static const double TEMPO_DRAG_SENSITIVITY = 0.3;
 
   phase_offset_ = std::make_unique<SynthSlider>("phaser_phase_offset");
@@ -287,7 +301,8 @@ PhaserSection::PhaserSection(String name, const vital::output_map& mono_modulati
   addSlider(dry_wet_.get());
   dry_wet_->setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
 
-  phaser_response_ = std::make_unique<PhaserResponse>(mono_modulations);
+  phaser_response_ = std::make_unique<PhaserResponse>(mono_modulations,
+                                                     vital::controlInstanceName("phaser_cutoff", instance));
   phaser_response_->setCutoffSlider(center_.get());
   phaser_response_->setResonanceSlider(feedback_.get());
   phaser_response_->setBlendSlider(blend_.get());
@@ -297,7 +312,16 @@ PhaserSection::PhaserSection(String name, const vital::output_map& mono_modulati
   on_ = std::make_unique<SynthButton>("phaser_on");
   addButton(on_.get());
   setActivator(on_.get());
+
+  expand_ = std::make_unique<OpenGlShapeButton>("phaser_expand");
+  expand_->setShape(Paths::expandGraph());
+  expand_->setClickingTogglesState(false);
+  expand_->addListener(this);
+  addAndMakeVisible(expand_.get());
+  addOpenGlComponent(expand_->getGlComponent());
+
   setSkinOverride(Skin::kPhaser);
+  setControlInstance(instance);
 }
 
 PhaserSection::~PhaserSection() { }
@@ -317,44 +341,108 @@ void PhaserSection::paintBackground(Graphics& g) {
   drawLabelForComponent(g, TRANS("CENTER"), center_.get());
   drawLabelForComponent(g, TRANS("DEPTH"), mod_depth_.get());
   drawLabelForComponent(g, TRANS("OFFSET"), phase_offset_.get());
+
+  paintGraphChrome(g);
+}
+
+void PhaserSection::paintGraphChrome(Graphics& g) {
+  if (graph_area_.getWidth() <= 8 || graph_area_.getHeight() <= 8)
+    return;
+
+  Colour accent = findColour(Skin::kWidgetPrimary1, true);
+  Colour text = findColour(Skin::kBodyText, true).withMultipliedAlpha(0.62f);
+  Colour grid = findColour(Skin::kLightenScreen, true);
+
+  effect_graph::paintFrame(g, graph_area_, findColour(Skin::kBackground, true), accent, isActive());
+
+  // The all-pass response spans the same 8..137 MIDI range the shader uses.
+  Rectangle<int> plot = phaser_response_->getBounds();
+  effect_graph::AxisStyle axis(grid, text, findValue(Skin::kButtonFontSize), true);
+  effect_graph::paintFrequencyAxis(g, graph_area_, plot, effect_graph::kFilterMinMidi,
+                                   effect_graph::kFilterMaxMidi, axis);
+  effect_graph::paintDbAxis(g, graph_area_, plot, effect_graph::kFilterMinDb,
+                            effect_graph::kFilterMaxDb, axis);
 }
 
 void PhaserSection::resized() {
   int title_width = getTitleWidth();
   int widget_margin = findValue(Skin::kWidgetMargin);
   Rectangle<int> bounds = getLocalBounds().withLeft(title_width);
-  Rectangle<int> knobs_area = getDividedAreaBuffered(bounds, 3, 2, widget_margin);
-  Rectangle<int> tempo_area = getDividedAreaUnbuffered(bounds, 4, 0, widget_margin);
-
   int section_height = getKnobSectionHeight();
 
-  int knobs_x = knobs_area.getX();
-  int knob_y2 = section_height - widget_margin;
-  int tempo_x = tempo_area.getX();
-  int tempo_width = tempo_area.getWidth();
+  if (graphExpanded()) {
+    // The blend slider sits under the second knob row, so it needs its own
+    // strip or the knob labels get clipped by the panel edge.
+    int controls_height = 2 * section_height + 2 * widget_margin + getSliderWidth();
+    graph_area_ = bounds.removeFromTop(std::max(0, bounds.getHeight() - controls_height))
+                        .reduced(widget_margin);
+    Rectangle<int> row1 = bounds.removeFromTop(section_height);
+    Rectangle<int> row2 = bounds.removeFromTop(section_height);
 
-  int widget_x = tempo_x + tempo_width + widget_margin;
-  int widget_width = knobs_x - widget_x;
+    int tempo_width = std::min(190, row1.getWidth() / 5);
+    placeTempoControls(row1.getX() + widget_margin, row1.getY() + widget_margin, tempo_width,
+                       section_height - 2 * widget_margin, frequency_.get(), sync_.get());
+    tempo_->setBounds(frequency_->getBounds());
+    tempo_->setModulationArea(frequency_->getModulationArea());
 
-  placeTempoControls(tempo_x, widget_margin, tempo_width, section_height - 2 * widget_margin,
-                     frequency_.get(), sync_.get());
-  tempo_->setBounds(frequency_->getBounds());
-  tempo_->setModulationArea(frequency_->getModulationArea());
+    int knob_x = tempo_->getRight() + widget_margin;
+    placeKnobsInArea(Rectangle<int>(knob_x, row1.getY(), row1.getRight() - knob_x, section_height),
+                     { feedback_.get(), dry_wet_.get() });
+    placeKnobsInArea(Rectangle<int>(row2.getX(), row2.getY(), row2.getWidth(), section_height),
+                     { center_.get(), mod_depth_.get(), phase_offset_.get() });
 
-  phase_offset_->setBounds(title_width + widget_margin, knob_y2, tempo_width, section_height - widget_margin);
+    // The blend slider gets its own row under the knobs; sitting it on the knob
+    // row's bottom edge covered the CENTER label.
+    Rectangle<int> row3 = bounds.removeFromTop(getSliderWidth() + widget_margin);
+    blend_->setBounds(row3.getX() + widget_margin, row3.getY(),
+                      std::min(240, row3.getWidth() / 3), getSliderWidth());
+  }
+  else {
+    Rectangle<int> knobs_area = getDividedAreaBuffered(bounds, 3, 2, widget_margin);
+    Rectangle<int> tempo_area = getDividedAreaUnbuffered(bounds, 4, 0, widget_margin);
 
-  blend_->setBounds(widget_x - widget_margin, widget_margin - getSliderOverlap(),
-                    widget_width + 2 * widget_margin, getSliderWidth());
-  int widget_y = blend_->getBottom() - getSliderOverlapWithSpace();
-  phaser_response_->setBounds(widget_x, widget_y, widget_width, getHeight() - widget_y - widget_margin);
+    int knobs_x = knobs_area.getX();
+    int knob_y2 = section_height - widget_margin;
+    int tempo_x = tempo_area.getX();
+    int tempo_width = tempo_area.getWidth();
 
-  placeKnobsInArea(Rectangle<int>(knobs_x, 0, knobs_area.getWidth(), section_height),
-                   { feedback_.get(), dry_wet_.get() });
+    int widget_x = tempo_x + tempo_width + widget_margin;
+    int widget_width = knobs_x - widget_x;
 
-  placeKnobsInArea(Rectangle<int>(knobs_x, knob_y2, knobs_area.getWidth(), section_height),
-                   { center_.get(), mod_depth_.get() });
+    placeTempoControls(tempo_x, widget_margin, tempo_width, section_height - 2 * widget_margin,
+                       frequency_.get(), sync_.get());
+    tempo_->setBounds(frequency_->getBounds());
+    tempo_->setModulationArea(frequency_->getModulationArea());
+
+    phase_offset_->setBounds(title_width + widget_margin, knob_y2, tempo_width,
+                             section_height - widget_margin);
+
+    blend_->setBounds(widget_x - widget_margin, widget_margin - getSliderOverlap(),
+                      widget_width + 2 * widget_margin, getSliderWidth());
+    int widget_y = blend_->getBottom() - getSliderOverlapWithSpace();
+    graph_area_ = Rectangle<int>(widget_x, widget_y, widget_width,
+                                 getHeight() - widget_y - widget_margin);
+
+    placeKnobsInArea(Rectangle<int>(knobs_x, 0, knobs_area.getWidth(), section_height),
+                     { feedback_.get(), dry_wet_.get() });
+
+    placeKnobsInArea(Rectangle<int>(knobs_x, knob_y2, knobs_area.getWidth(), section_height),
+                     { center_.get(), mod_depth_.get() });
+  }
+
+  phaser_response_->setBounds(effect_graph::plotArea(graph_area_));
+  expand_->setVisible(graphExpansionAvailable());
+  expand_->setBounds(graph_area_.getRight() - 25, graph_area_.getY() + 4, 20, 20);
 
   SynthSection::resized();
+}
+
+void PhaserSection::buttonClicked(Button* button) {
+  if (button == expand_.get()) {
+    toggleGraphExpanded();
+    return;
+  }
+  SynthSection::buttonClicked(button);
 }
 
 void PhaserSection::setActive(bool active) {

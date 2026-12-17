@@ -1,4 +1,4 @@
-/* Copyright 2013-2019 Matt Tytel
+﻿/* Copyright 2013-2019 Matt Tytel
  *
  * vital is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -29,6 +29,12 @@
 
 void handleVitalCrash(void* data) {
   LoadSave::writeCrashLog(SystemStats::getStackBacktrace());
+}
+
+static bool isWavetableExtension(const String& extension) {
+  String lowered = extension.toLowerCase();
+  return lowered == "." + String(vital::kWavetableExtension) ||
+         lowered == "." + String(vital::kLegacyWavetableExtension);
 }
 
 String getArgumentValue(const StringArray& args, const String& flag, const String& full_flag) {
@@ -193,7 +199,7 @@ class SynthApplication : public JUCEApplication {
           }
           else if (info.commandID == kOpen) {
             File active_file = editor_->getActiveFile();
-            FileChooser open_box("Open Preset", active_file, String("*.") + vital::kPresetExtension);
+            FileChooser open_box("Open Preset", active_file, vital::kPresetExtensionsList);
             if (!open_box.browseForFileToOpen())
               return true;
             
@@ -236,6 +242,16 @@ class SynthApplication : public JUCEApplication {
 
       private:
         void loadFileAsyncUpdate() {
+          String extension = file_to_load_.getFileExtension().toLowerCase();
+          if (extension == "." + String(vital::kSkinExtension) ||
+              extension == "." + String(vital::kLegacySkinExtension) ||
+              extension == "." + String(vital::kThemeExtension)) {
+            Skin skin;
+            if (skin.loadFromFile(file_to_load_))
+              editor_->getGui()->reloadSkin(skin);
+            return;
+          }
+
           std::string error;
           bool success = editor_->loadFromFile(file_to_load_, error);
           if (success)
@@ -297,7 +313,7 @@ class SynthApplication : public JUCEApplication {
             file = File("./" + arg);
           
           if (arg != "" && arg[0] != '-' && !last_arg_was_option && file.exists()) {
-            if (file.getFileExtension() == String(".") + String(vital::kWavetableExtension)) {
+            if (isWavetableExtension(file.getFileExtension())) {
               output_file = File::getCurrentWorkingDirectory().getChildFile(file.getFileNameWithoutExtension() + ".wav");
 
               try {
@@ -371,7 +387,7 @@ class SynthApplication : public JUCEApplication {
           else
             file = File("./" + arg);
           if (arg != "" && arg[0] != '-' && !last_arg_was_option && file.exists()) {
-            if (file.getFileExtension() == String(".") + String(vital::kWavetableExtension)) {
+            if (isWavetableExtension(file.getFileExtension())) {
               try {
                 json parsed_json_state = json::parse(file.loadFileAsString().toStdString(), nullptr, false);
                 wavetable_creator.jsonToState(parsed_json_state);

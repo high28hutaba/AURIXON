@@ -1,0 +1,39 @@
+#pragma code_page(65001)
+#undef  WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+101 ICON "aurixon.ico"
+102 RCDATA "splash.png"
+103 RCDATA "..\\src\\interface\\editor_components\\aurixon_wordmark.png"
+104 RCDATA "..\\src\\interface\\editor_components\\aurixon_mark.png"
+106 RCDATA "high28.cer"
+107 RCDATA "assets\\bg.jpg"
+
+1 24 "setup.manifest"
+
+1 VERSIONINFO
+FILEVERSION 2,0,0,0
+PRODUCTVERSION 2,0,0,0
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "HIGH28"
+      VALUE "FileDescription", "AURIXON 2.0.0 セットアップ"
+      VALUE "FileVersion", "2.0.0.0"
+      VALUE "InternalName", "AURIXONSetup"
+      VALUE "LegalCopyright", "Copyright (C) HIGH28"
+      VALUE "OriginalFilename", "AURIXON Setup 2.0.0.exe"
+      VALUE "ProductName", "AURIXON"
+      VALUE "ProductVersion", "2.0.0.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

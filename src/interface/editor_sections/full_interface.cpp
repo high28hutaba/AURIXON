@@ -27,6 +27,7 @@
 #include "effects_interface.h"
 #include "fonts.h"
 #include "sound_engine.h"
+#include "synth_base.h"
 #include "keyboard_interface.h"
 #include "load_save.h"
 #include "master_controls_interface.h"
@@ -42,7 +43,22 @@
 #include "synth_gui_interface.h"
 #include "text_look_and_feel.h"
 #include "update_check_section.h"
+#include "utils.h"
 #include "voice_section.h"
+
+namespace {
+  // True when `file` sits inside `root` (never true for root itself), used to
+  // decide which preset browser owns a file the menu just loaded.
+  bool isUnderDirectory(const File& root, const File& file) {
+    String root_path = root.getFullPathName();
+    String file_path = file.getFullPathName();
+    if (root_path.isEmpty() || file_path.isEmpty())
+      return false;
+
+    return file_path.startsWithIgnoreCase(root_path + File::getSeparatorString());
+  }
+}
+
 
 FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_interface"), width_(0), resized_width_(0),
                                                          last_render_scale_(0.0f), display_scale_(1.0f),
@@ -50,6 +66,18 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
                                                          unsupported_(false), animate_(true),
                                                          enable_redo_background_(true), needs_download_(false),
                                                          open_gl_(open_gl_context_) {
+  engine_ = synth_data->synth->getEngine();
+  keyboard_state_ = synth_data->synth->getKeyboardState();
+  for (int i = 0; i < kQwertyKeyCount; ++i)
+    qwerty_down_[i] = false;
+  qwerty_octave_ = 0;
+  qwerty_octave_down_ = false;
+  qwerty_octave_up_ = false;
+  setWantsKeyboardFocus(true);
+  // Nothing owns the keyboard when the editor first opens, so key events go
+  // nowhere until something is clicked. Watch for that and take focus back.
+  startTimerHz(4);
+
   full_screen_section_ = nullptr;
   Skin default_skin;
   setSkinValues(default_skin, true);
@@ -97,7 +125,7 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
   extra_mod_section_ = std::make_unique<ExtraModSection>("extra_mod_section", synth_data);
   addSubSection(extra_mod_section_.get());
 
-  keyboard_interface_ = std::make_unique<KeyboardInterface>(synth_data->synth->getKeyboardState());
+  keyboard_interface_ = std::make_unique<KeyboardInterface>(*keyboard_state_, *synth_data->synth->getEngine());
   addSubSection(keyboard_interface_.get());
 
   bend_section_ = std::make_unique<BendSection>("BEND");
@@ -119,9 +147,43 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
   addSubSection(preset_browser_.get());
   preset_browser_->setVisible(false);
 
+  preset_browser_legacy_ = std::make_unique<PresetBrowser>(true);
+  addSubSection(preset_browser_legacy_.get());
+  preset_browser_legacy_->setVisible(false);
+  header_->addLegacyBrowserListener(preset_browser_legacy_.get());
+
   popup_browser_ = std::make_unique<PopupBrowser>();
   addSubSection(popup_browser_.get());
   popup_browser_->setVisible(false);
+
+  preset_menu_ = std::make_unique<PresetMenu>();
+  addSubSection(preset_menu_.get());
+  preset_menu_->setVisible(false);
+  preset_menu_->setAlwaysOnTop(true);
+  preset_menu_->setWantsKeyboardFocus(true);
+  preset_menu_->setPresetCallback([this](File preset) {
+    if (header_)
+      header_->loadPresetFromMenu(preset);
+
+    // The menu can load a preset while a browser is open behind it. That browser
+    // keeps painting its own selection, which is now a lie, so hand it the file
+    // it just missed. Only the browser that owns the file gets told, otherwise a
+    // legacy preset would appear inside the AURIXON library view.
+    PresetBrowser* owner_browser = nullptr;
+    if (preset_browser_ && preset_browser_->isVisible() &&
+        isUnderDirectory(LoadSave::getDataDirectory(), preset))
+      owner_browser = preset_browser_.get();
+    else if (preset_browser_legacy_ && preset_browser_legacy_->isVisible() &&
+             isUnderDirectory(LoadSave::getLegacyDataDirectory(), preset))
+      owner_browser = preset_browser_legacy_.get();
+
+    if (owner_browser != nullptr) {
+      owner_browser->externalPresetLoaded(preset);
+      owner_browser->showLoadedPresetInfo();
+    }
+  });
+
+  preset_menu_->setCloseCallback([this]() { closePresetMenu(); });
 
   popup_selector_ = std::make_unique<SinglePopupSelector>();
   addSubSection(popup_selector_.get());
@@ -156,6 +218,7 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
   addSubSection(save_section_.get(), false);
   addChildComponent(save_section_.get());
   preset_browser_->setSaveSection(save_section_.get());
+  preset_browser_legacy_->setSaveSection(save_section_.get());
   header_->setSaveSection(save_section_.get());
   header_->setBrowser(preset_browser_.get());
 
@@ -163,6 +226,7 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
   addSubSection(delete_section_.get(), false);
   addChildComponent(delete_section_.get());
   preset_browser_->setDeleteSection(delete_section_.get());
+  preset_browser_legacy_->setDeleteSection(delete_section_.get());
 
   download_section_ = std::make_unique<DownloadSection>("download_section", &auth_);
   addSubSection(download_section_.get(), false);
@@ -170,6 +234,9 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
   download_section_->setAlwaysOnTop(true);
   download_section_->addListener(this);
 
+  rack_card_selector_ = std::make_unique<RackCardSelector>();
+  addSubSection(rack_card_selector_.get(), false);
+  addChildComponent(rack_card_selector_.get());
   about_section_ = std::make_unique<AboutSection>("about");
   addSubSection(about_section_.get(), false);
   addChildComponent(about_section_.get());
@@ -187,11 +254,13 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
   voice_section_->toFront(true);
   modulation_manager_->toFront(false);
   preset_browser_->toFront(false);
+  preset_browser_legacy_->toFront(false);
   bank_exporter_->toFront(false);
   about_section_->toFront(true);
   save_section_->toFront(true);
   delete_section_->toFront(true);
   popup_browser_->toFront(true);
+  preset_menu_->toFront(true);
   popup_selector_->toFront(true);
   dual_popup_selector_->toFront(true);
   popup_display_1_->toFront(true);
@@ -300,27 +369,17 @@ void FullInterface::dataDirectoryChanged() {
   preset_browser_->loadPresets();
 }
 
-void FullInterface::noDownloadNeeded() {
-  update_check_section_->startCheck();
-}
+void FullInterface::noDownloadNeeded() { }
 
-void FullInterface::needsUpdate() {
-  if (!download_section_->isVisible() && !update_check_section_->isVisible())
-    update_check_section_->setVisible(true);  
-}
+void FullInterface::needsUpdate() { }
 
-void FullInterface::loggedIn() {
-#if !defined(NO_TEXT_ENTRY)
-  if (needs_download_)
-    download_section_->triggerDownload();
-#endif
-}
+void FullInterface::loggedIn() { }
 
 void FullInterface::repaintChildBackground(SynthSection* child) {
   if (!background_image_.isValid() || setting_all_values_)
     return; 
 
-  if (child->getParentComponent() == synthesis_interface_.get()) {
+  if (synthesis_interface_ && synthesis_interface_->isParentOf(child)) {
     repaintSynthesisSection();
     return;
   }
@@ -333,6 +392,19 @@ void FullInterface::repaintChildBackground(SynthSection* child) {
   paintChildBackground(g, child);
   background_.updateBackgroundImage(background_image_);
   background_.unlock();
+}
+
+void FullInterface::closePresetMenu() {
+  if (preset_menu_ == nullptr)
+    return;
+
+  {
+    ScopedLock lock(open_gl_critical_section_);
+    if (!preset_menu_->isVisible())
+      return;
+    preset_menu_->setVisible(false);
+  }
+
 }
 
 void FullInterface::repaintSynthesisSection() {
@@ -360,6 +432,52 @@ void FullInterface::repaintOpenGlBackground(OpenGlComponent* component) {
   paintOpenGlBackground(g, component);
   background_.updateBackgroundImage(background_image_);
   background_.unlock();
+}
+
+void FullInterface::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) {
+  int index = 0;
+  for (auto& sub_section : sub_sections_) {
+    if (sub_section->isVisible() && !sub_section->isAlwaysOnTop()) {
+      const auto* section = sub_section;
+      const bool main_panel = section == synthesis_interface_.get() || section == effects_interface_.get() ||
+                              section == modulation_matrix_.get() || section == master_controls_interface_.get();
+      const float previous = open_gl.opacity;
+      if (animate && main_panel) {
+        const float time = float(Time::getMillisecondCounterHiRes() - last_tab_change_ms_.load());
+        const float remaining = 1.0f - jlimit(0.0f, 1.0f, time / 140.0f);
+        open_gl.opacity *= 1.0f - 0.21f * remaining * remaining;
+      }
+      sub_section->renderOpenGlComponents(open_gl, animate);
+      open_gl.opacity = previous;
+    }
+    index++;
+  }
+
+  index = 0;
+  for (auto& open_gl_component : open_gl_components_) {
+    if (open_gl_component->isVisible() && !open_gl_component->isAlwaysOnTop()) {
+      open_gl_component->render(open_gl, animate);
+    }
+    index++;
+  }
+
+  // Live destination meters belong above controls and below menus and tooltips.
+  modulation_manager_->renderMeters(open_gl, animate);
+
+  for (auto& sub_section : sub_sections_) {
+    if (sub_section->isVisible() && sub_section->isAlwaysOnTop()) {
+      sub_section->renderOpenGlComponents(open_gl, animate);
+    }
+  }
+
+  index = 0;
+  for (auto& open_gl_component : open_gl_components_) {
+    if (open_gl_component->isVisible() && open_gl_component->isAlwaysOnTop()) {
+      open_gl_component->render(open_gl, animate);
+    }
+    index++;
+  }
+
 }
 
 void FullInterface::redoBackground() {
@@ -432,10 +550,18 @@ void FullInterface::resized() {
     authentication_->setBounds(bounds);
 
   popup_browser_->setBounds(bounds);
+  preset_menu_->setBounds(bounds);
 
   int padding = getPadding();
   int voice_padding = findValue(Skin::kLargePadding);
-  int extra_mod_width = findValue(Skin::kModulationButtonWidth);
+  int mod_button_width = findValue(Skin::kModulationButtonWidth);
+  // Each macro row is two plates: the knob and its caption on the left, the
+  // modulation drop target on the right, split by a thin gutter. The reference
+  // layout splits its column 56.3 / 4.5 / 39.2, and the left plate keeps the
+  // 89 px it already measures here, which puts the column at 158 px -- 2.08x
+  // the scaled modulation button width (76 px). The wheel strip below shares
+  // this width.
+  int extra_mod_width = (int)(mod_button_width * 2.079f);
   int main_x = left + extra_mod_width + 2 * voice_padding;
   int top_height = kTopHeight * ratio;
 
@@ -448,7 +574,11 @@ void FullInterface::resized() {
   int audio_width = section_one_width + section_two_width + padding;
   int modulation_width = width - audio_width - extra_mod_width - 4 * voice_padding;
 
-  header_->setTabOffset(extra_mod_width + 2 * voice_padding);
+  // The badge is gone, so the tab strip starts at the window's own margin
+  // instead of after a logo that no longer exists. Vital's tabs begin a padding
+  // in from the edge; with the logo removed the old offset left a dead gutter
+  // the width of a macro button.
+  header_->setTabOffset(voice_padding);
   header_->setBounds(left, top, width, top_height);
   Rectangle<int> main_bounds(main_x, top + top_height, audio_width, voice_height);
 
@@ -476,11 +606,17 @@ void FullInterface::resized() {
   extra_mod_section_->setBounds(left + voice_padding, top + top_height, extra_mod_width, extra_mod_height);
 
   int keyboard_height = keyboard_section_height - voice_padding - padding;
-  int keyboard_x = extra_mod_section_->getRight() + voice_padding;
+  // The keys start at the right edge of the wheel panel, not under it. Vital
+  // 1.6.4 does run them underneath because its panel is part of the cached
+  // background image, which sits behind every OpenGL layer -- but this build
+  // draws the keys in OpenGL too, so a key that reaches into the panel punches
+  // through it. One black key was showing in the gutter between the two wheels.
+  int keyboard_x = left + voice_padding + extra_mod_width;
   int keyboard_width = modulation_interface_->getRight() - keyboard_x;
   keyboard_interface_->setBounds(keyboard_x, top + height - keyboard_height - padding, keyboard_width, keyboard_height);
 
   about_section_->setBounds(bounds);
+  rack_card_selector_->setBounds(bounds);
   update_check_section_->setBounds(bounds);
   save_section_->setBounds(bounds);
   delete_section_->setBounds(bounds);
@@ -489,6 +625,7 @@ void FullInterface::resized() {
   Rectangle<int> browse_bounds(main_bounds.getX(), main_bounds.getY(),
                                width - main_bounds.getX(), main_bounds.getHeight());
   preset_browser_->setBounds(browse_bounds);
+  preset_browser_legacy_->setBounds(browse_bounds);
   bank_exporter_->setBounds(browse_bounds);
   SynthSection::resized();
 
@@ -584,12 +721,7 @@ void FullInterface::setWavetableNames() {
   }
 }
 
-void FullInterface::startDownload() {
-  if (auth_.loggedIn() || authentication_ == nullptr)
-    download_section_->triggerDownload();
-  else
-    authentication_->setVisible(true);
-}
+void FullInterface::startDownload() { }
 
 void FullInterface::newOpenGLContextCreated() {
   double version_supported = OpenGLShaderProgram::getLanguageVersion();
@@ -623,8 +755,8 @@ void FullInterface::renderOpenGL() {
   ScopedLock lock(open_gl_critical_section_);
   open_gl_.display_scale = display_scale_;
   background_.render(open_gl_);
-  modulation_manager_->renderMeters(open_gl_, animate_);
   renderOpenGlComponents(open_gl_, animate_);
+
 }
 
 void FullInterface::openGLContextClosing() {
@@ -635,6 +767,129 @@ void FullInterface::openGLContextClosing() {
   destroyOpenGlComponents(open_gl_);
   open_gl_.shaders = nullptr;
   shaders_ = nullptr;
+}
+
+bool FullInterface::keyStateChanged(bool is_key_down) {
+  static const int kQwertyKeys[kQwertyKeyCount] = {
+    'A', 'W', 'S', 'E', 'D', 'F', 'T', 'G', 'Y', 'H', 'U', 'J', 'K', 'O', 'L', 'P', ';'
+  };
+
+  // Inside a plugin the host owns the computer keyboard. Reading QWERTY keys
+  // here fights the DAW for every shortcut and leaves notes stuck whenever the
+  // host swallows a key-up, so QWERTY performance is standalone-only.
+  if (!JUCEApplicationBase::isStandaloneApp())
+    return false;
+
+  if (keyboard_state_ == nullptr)
+    return false;
+
+  // A focused text field owns the keyboard; typing a preset name must not play notes.
+  Component* focused = Component::getCurrentlyFocusedComponent();
+  if (dynamic_cast<TextEditor*>(focused) != nullptr)
+    return false;
+
+  bool handled = false;
+
+  // z / x shift the computer keyboard down and up an octave, one step per press.
+  if (pollQwertyOctave())
+    handled = true;
+
+  for (int i = 0; i < kQwertyKeyCount; ++i) {
+    bool down = KeyPress::isKeyCurrentlyDown(kQwertyKeys[i]);
+    if (down == qwerty_down_[i])
+      continue;
+
+    qwerty_down_[i] = down;
+    int note = getQwertyNote(i);
+    if (down)
+      keyboard_state_->noteOn(kQwertyMidiChannel, note, 1.0f);
+    else
+      keyboard_state_->noteOff(kQwertyMidiChannel, note, 0.0f);
+    handled = true;
+  }
+
+  return handled;
+}
+
+int FullInterface::getQwertyNote(int index) const {
+  return vital::utils::iclamp(kQwertyBaseNote + qwerty_octave_ * vital::kNotesPerOctave + index,
+                              0, vital::kMidiSize - 1);
+}
+
+void FullInterface::releaseQwertyNotes() {
+  if (keyboard_state_ == nullptr)
+    return;
+
+  for (int i = 0; i < kQwertyKeyCount; ++i) {
+    if (!qwerty_down_[i])
+      continue;
+    keyboard_state_->noteOff(kQwertyMidiChannel, getQwertyNote(i), 0.0f);
+    qwerty_down_[i] = false;
+  }
+}
+
+void FullInterface::timerCallback() {
+  if (!isShowing() || keyboard_state_ == nullptr)
+    return;
+
+  // The whole tick exists to service QWERTY performance and to pull focus back
+  // for it. In a plugin the host owns the keyboard, so forcing focus four times
+  // a second steals the DAW's keystrokes.
+  if (!JUCEApplicationBase::isStandaloneApp())
+    return;
+
+  Component* top = getTopLevelComponent();
+  if (top == nullptr || top->getPeer() == nullptr || !top->getPeer()->isFocused())
+    return;
+
+  // A host can swallow the key-up for z or x while it has the keyboard, which
+  // left the octave flag latched and made the next press do nothing. Reading the
+  // physical key back every tick keeps the flags honest.
+  pollQwertyOctave();
+
+  // A key released while another window had the keyboard never reports its own
+  // key up, so clear anything that is no longer physically held.
+  for (int i = 0; i < kQwertyKeyCount; ++i) {
+    static const int kQwertyKeys[kQwertyKeyCount] = {
+      'A', 'W', 'S', 'E', 'D', 'F', 'T', 'G', 'Y', 'H', 'U', 'J', 'K', 'O', 'L', 'P', ';'
+    };
+    if (qwerty_down_[i] && !KeyPress::isKeyCurrentlyDown(kQwertyKeys[i])) {
+      keyboard_state_->noteOff(kQwertyMidiChannel, getQwertyNote(i), 0.0f);
+      qwerty_down_[i] = false;
+    }
+  }
+
+  Component* focused = Component::getCurrentlyFocusedComponent();
+  if (focused == nullptr || !isParentOf(focused))
+    grabKeyboardFocus();
+}
+
+bool FullInterface::pollQwertyOctave() {
+  bool handled = false;
+
+  bool octave_down = KeyPress::isKeyCurrentlyDown('Z');
+  if (octave_down != qwerty_octave_down_) {
+    qwerty_octave_down_ = octave_down;
+    if (octave_down)
+      shiftQwertyOctave(-1);
+    handled = true;
+  }
+
+  bool octave_up = KeyPress::isKeyCurrentlyDown('X');
+  if (octave_up != qwerty_octave_up_) {
+    qwerty_octave_up_ = octave_up;
+    if (octave_up)
+      shiftQwertyOctave(1);
+    handled = true;
+  }
+
+  return handled;
+}
+
+void FullInterface::shiftQwertyOctave(int octaves) {
+  // Release everything first: the held keys are about to point at new notes.
+  releaseQwertyNotes();
+  qwerty_octave_ = vital::utils::iclamp(qwerty_octave_ + octaves, -3, 3);
 }
 
 void FullInterface::showAboutSection() {
@@ -649,7 +904,9 @@ void FullInterface::deleteRequested(File preset) {
 
 void FullInterface::tabSelected(int index) {
   ScopedLock lock(open_gl_critical_section_);
-  bool make_visible = !preset_browser_->isVisible() && !bank_exporter_->isVisible();
+  last_tab_change_ms_ = Time::getMillisecondCounterHiRes();
+  bool make_visible = !preset_browser_->isVisible() && !preset_browser_legacy_->isVisible() &&
+                      !bank_exporter_->isVisible();
 
   if (synthesis_interface_)
     synthesis_interface_->setVisible(index == 0 && make_visible);
@@ -667,6 +924,8 @@ void FullInterface::tabSelected(int index) {
 void FullInterface::clearTemporaryTab(int current_tab) {
   ScopedLock lock(open_gl_critical_section_);
   preset_browser_->setVisible(false);
+  preset_browser_legacy_->setVisible(false);
+  header_->setLegacyButtonState(false);
   bank_exporter_->setVisible(false);
   modulation_interface_->setVisible(true);
   portamento_section_->setVisible(true);
@@ -677,6 +936,8 @@ void FullInterface::clearTemporaryTab(int current_tab) {
 void FullInterface::setPresetBrowserVisibility(bool visible, int current_tab) {
   ScopedLock lock(open_gl_critical_section_);
   preset_browser_->setVisible(visible);
+  if (visible)
+    preset_browser_legacy_->setVisible(false);
   modulation_interface_->setVisible(!visible);
   portamento_section_->setVisible(!visible);
   voice_section_->setVisible(!visible);
@@ -688,10 +949,35 @@ void FullInterface::setPresetBrowserVisibility(bool visible, int current_tab) {
     preset_browser_->repaintBackground();
     preset_browser_->grabKeyboardFocus();
     header_->setTemporaryTab("PRESET BROWSER");
+    header_->setLegacyButtonState(false);
   }
   else {
     tabSelected(current_tab);
     header_->setTemporaryTab("");
+  }
+}
+
+void FullInterface::setLegacyPresetBrowserVisibility(bool visible, int current_tab) {
+  ScopedLock lock(open_gl_critical_section_);
+  preset_browser_legacy_->setVisible(visible);
+  if (visible)
+    preset_browser_->setVisible(false);
+  modulation_interface_->setVisible(!visible);
+  portamento_section_->setVisible(!visible);
+  voice_section_->setVisible(!visible);
+  synthesis_interface_->setVisible(!visible);
+
+  if (visible) {
+    tabSelected(-1);
+    bank_exporter_->setVisible(false);
+    preset_browser_legacy_->repaintBackground();
+    preset_browser_legacy_->grabKeyboardFocus();
+    header_->setTemporaryTab("LEGACY PRESETS");
+  }
+  else {
+    tabSelected(current_tab);
+    header_->setTemporaryTab("");
+    header_->setLegacyButtonState(false);
   }
 }
 
@@ -706,6 +992,8 @@ void FullInterface::setBankExporterVisibility(bool visible, int current_tab) {
   if (visible) {
     tabSelected(-1);
     preset_browser_->setVisible(false);
+    preset_browser_legacy_->setVisible(false);
+    header_->setLegacyButtonState(false);
     bank_exporter_->repaintBackground();
     header_->setTemporaryTab("EXPORT BANK");
   }
@@ -747,6 +1035,8 @@ void FullInterface::notifyFresh() {
 void FullInterface::externalPresetLoaded(const File& preset) {
   if (preset_browser_)
     preset_browser_->externalPresetLoaded(preset);
+  if (preset_browser_legacy_)
+    preset_browser_legacy_->externalPresetLoaded(preset);
 }
 
 void FullInterface::showFullScreenSection(SynthSection* full_screen) {
@@ -883,6 +1173,11 @@ bool FullInterface::loadAudioAsWavetable(int index, const String& name, InputStr
   return true;
 }
 
+void FullInterface::showRackMenu(String title, const PopupItems& items, std::function<void(int)> callback) {
+  rack_card_selector_->open(std::move(title), items, std::move(callback));
+  open_gl_context_.triggerRepaint();
+}
+
 void FullInterface::popupBrowser(SynthSection* owner, Rectangle<int> bounds, std::vector<File> directories,
                                  String extensions, std::string passthrough_name,
                                  std::string additional_folders_name) {
@@ -899,6 +1194,29 @@ void FullInterface::popupBrowserUpdate(SynthSection* owner) {
     popup_browser_->setOwner(owner);
 }
 
+void FullInterface::popupPresetMenu(Component* source, Point<int> position, bool legacy) {
+  Rectangle<int> bounds(0, 0, std::ceil(display_scale_ * getWidth()),
+                        std::ceil(display_scale_ * getHeight()));
+
+  // The header's preset name is drawn on the GL layer above every section, so a
+  // menu that opens over it shows the name burned through the panel. Drop the
+  // menu under the header instead.
+  Point<int> local = getLocalPoint(source, position);
+  int header_bottom = 0;
+  if (header_ != nullptr)
+    header_bottom = header_->getBottom();
+
+  local.x = static_cast<int>(std::round(local.x * display_scale_));
+  local.y = static_cast<int>(std::round(local.y * display_scale_));
+  local.y = std::max(local.y, static_cast<int>(std::round(header_bottom * display_scale_)));
+
+  ScopedLock lock(open_gl_critical_section_);
+  preset_menu_->setPosition(local, bounds);
+  preset_menu_->showMenu(legacy);
+  preset_menu_->setVisible(true);
+  preset_menu_->toFront(true);
+}
+
 void FullInterface::popupSelector(Component* source, Point<int> position, const PopupItems& options,
                                   std::function<void(int)> callback, std::function<void()> cancel) {
   popup_selector_->setCallback(callback);
@@ -907,6 +1225,9 @@ void FullInterface::popupSelector(Component* source, Point<int> position, const 
   Rectangle<int> bounds(0, 0, std::ceil(display_scale_ * getWidth()), std::ceil(display_scale_ * getHeight()));
   popup_selector_->setPosition(getLocalPoint(source, position), bounds);
   popup_selector_->setVisible(true);
+  auto target = popup_selector_->getBounds();
+  popup_selector_->setBounds(target.translated(0, 7));
+  Desktop::getInstance().getAnimator().animateComponent(popup_selector_.get(), target, 1.0f, 130, false, 0.3, 1.0);
 }
 
 void FullInterface::dualPopupSelector(Component* source, Point<int> position, int width,

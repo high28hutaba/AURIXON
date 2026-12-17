@@ -300,9 +300,22 @@ void SaveSection::setVisible(bool should_be_visible) {
   paintOpenGlChildrenBackgrounds(g);
 
   Overlay::setVisible(should_be_visible);
-  
-  if (name_ && name_->isShowing())
-    name_->grabKeyboardFocus();
+
+  // At this point the overlay has been made visible but isn't on screen yet, so
+  // a direct grabKeyboardFocus() is silently dropped and the name field never
+  // receives keystrokes until the user clicks it. Defer one message, then take
+  // focus and select the existing name so typing replaces it.
+  if (should_be_visible && name_) {
+    Component::SafePointer<SaveSection> safe_this(this);
+    MessageManager::callAsync([safe_this]() {
+      if (safe_this == nullptr || !safe_this->isVisible() || safe_this->name_ == nullptr)
+        return;
+      if (!safe_this->name_->isShowing())
+        return;
+      safe_this->name_->grabKeyboardFocus();
+      safe_this->name_->selectAll();
+    });
+  }
 }
 
 void SaveSection::mouseUp(const MouseEvent &e) {

@@ -32,12 +32,16 @@ namespace {
 
 ExtraModSection::ExtraModSection(String name, SynthGuiData* synth_data) : SynthSection(name) {
   other_modulations_ = std::make_unique<ModulationTabSelector>("OTHER", 2, kModulationStrings);
-  other_modulations_->getButton(0)->overrideText("PITCH WHL");
-  other_modulations_->getButton(1)->overrideText("MOD WHL");
+  other_modulations_->getButton(0)->overrideText("PITCH");
+  other_modulations_->getButton(1)->overrideText("MOD");
+  // Keep each assignment tile centred over its wheel, with a separate outline.
+  other_modulations_->getButton(0)->setFlatPlate();
+  other_modulations_->getButton(1)->setFlatPlate();
+  other_modulations_->setVertical(false);
+  other_modulations_->useSquareButtons();
   other_modulations_->drawBorders(true);
   addSubSection(other_modulations_.get());
   other_modulations_->registerModulationButtons(this);
-  other_modulations_->setVertical(true);
 
   macro_knobs_ = std::make_unique<MacroKnobSection>("MACRO");
   addSubSection(macro_knobs_.get());
@@ -63,13 +67,16 @@ void ExtraModSection::paintBackgroundShadow(Graphics& g) {
 
 void ExtraModSection::resized() {
   int padding = getPadding();
-  int knob_section_height = getKnobSectionHeight();
-  int widget_margin = getWidgetMargin();
-  int macro_height = 4 * (2 * knob_section_height - widget_margin + padding) - padding;
-  int mod_height = getHeight() - macro_height - padding;
+  // Leave room for the caption and its modulation meters inside each square.
+  const int tile_side = std::min(getWidth() / 2, static_cast<int>(std::round(getWidth() * 0.34f)));
+  const int macro_height = std::max(0, getHeight() - tile_side - padding);
 
   macro_knobs_->setBounds(0, 0, getWidth(), macro_height);
-  other_modulations_->setBounds(0, macro_height + padding, getWidth(), mod_height);
+  other_modulations_->setBounds(0, macro_height + padding, getWidth(), tile_side);
+  // setBounds only triggers resized() when the size actually changes, and the
+  // selector keeps its own button layout. Force it so the cells land on the
+  // first paint too.
+  other_modulations_->resized();
 
   SynthSection::resized();
   other_modulations_->setFontSize(getModFontSize());

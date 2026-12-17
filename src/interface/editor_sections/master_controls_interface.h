@@ -18,12 +18,15 @@
 
 #include "JuceHeader.h"
 #include "memory.h"
+#include "open_gl_image.h"
+#include "open_gl_multi_quad.h"
 #include "oscillator_advanced_section.h"
 #include "synth_constants.h"
 #include "synth_section.h"
 
 class TextSelector;
 class DisplaySettings;
+class MasterControlsContainer;
 class OversampleSettings;
 class VoiceSettings;
 class OutputDisplays;
@@ -62,26 +65,47 @@ class TuningSelector : public TextSelector {
     std::string strings_[kNumTunings + 1];
 };
 
-class MasterControlsInterface  : public SynthSection {
+class MasterControlsInterface  : public SynthSection, public ScrollBar::Listener {
   public:
     MasterControlsInterface(const vital::output_map& mono_modulations,
                             const vital::output_map& poly_modulations, bool synth);
     virtual ~MasterControlsInterface();
 
     void paintBackground(Graphics& g) override;
+    void paintChildrenShadows(Graphics& g) override { }
     void resized() override;
+    void visibilityChanged() override;
 
-    void setOscillatorBounds(int index, Rectangle<int> bounds) { oscillator_advanceds_[index]->setBounds(bounds); }
+    void initOpenGlComponents(OpenGlWrapper& open_gl) override;
+    void renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) override;
+    void destroyOpenGlComponents(OpenGlWrapper& open_gl) override;
+
+    void scrollBarMoved(ScrollBar* scroll_bar, double range_start) override;
+    void setScrollBarRange();
+    void redoBackgroundImage();
+
+    void setOscillatorBounds(int index, Rectangle<int> bounds);
     void passOscillatorSection(int index, const OscillatorSection* oscillator);
     void setOscilloscopeMemory(const vital::poly_float* memory);
     void setAudioMemory(const vital::StereoMemory* memory);
 
   private:
+    int contentHeight() const;
+
     std::unique_ptr<OscillatorAdvancedSection> oscillator_advanceds_[vital::kNumOscillators];
     std::unique_ptr<DisplaySettings> display_settings_;
     std::unique_ptr<OversampleSettings> oversample_settings_;
     std::unique_ptr<VoiceSettings> voice_settings_;
     std::unique_ptr<OutputDisplays> output_displays_;
+
+    std::unique_ptr<MasterControlsContainer> container_;
+    std::unique_ptr<Viewport> viewport_;
+    std::unique_ptr<OpenGlScrollBar> scroll_bar_;
+    OpenGlImage background_;
+    CriticalSection open_gl_critical_section_;
+    int content_height_;
+    int last_background_width_ = 0;
+    int last_background_height_ = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MasterControlsInterface)
 };

@@ -17,6 +17,7 @@
 #include "distortion_section.h"
 
 #include "open_gl_line_renderer.h"
+#include "effect_graph_style.h"
 #include "distortion.h"
 #include "fonts.h"
 #include "synth_strings.h"
@@ -91,6 +92,11 @@ class DistortionViewer : public OpenGlLineRenderer {
 
     void mouseDown(const MouseEvent& e) override {
       last_mouse_position_ = e.getPosition();
+    }
+
+    void mouseDoubleClick(const MouseEvent& e) override {
+      if (SynthSection* section = findParentComponentOfClass<SynthSection>())
+        section->toggleGraphExpanded();
     }
 
     void mouseDrag(const MouseEvent& e) override {
@@ -288,7 +294,15 @@ void DistortionFilterResponse::drawFilterResponse(OpenGlWrapper& open_gl, bool a
   Colour color_line = findColour(Skin::kWidgetPrimary2, true);
   Colour color_fill_to = findColour(Skin::kWidgetSecondary2, true);
   float fill_fade = findValue(Skin::kWidgetFillFade);
+
+  // Two passes are drawn so the L/R channels can separate; their fills stack,
+  // so each is dimmed to keep the grid readable underneath.
+  static constexpr float kFirstPassFill = 0.70f;
+  static constexpr float kSecondPassFill = 0.35f;
+
   Colour color_fill_from = color_fill_to.withMultipliedAlpha(1.0f - fill_fade);
+  color_fill_to = color_fill_to.withMultipliedAlpha(kFirstPassFill);
+  color_fill_from = color_fill_from.withMultipliedAlpha(kFirstPassFill);
 
   setLineWidth(findValue(Skin::kWidgetLineWidth));
   setFillCenter(findValue(Skin::kWidgetFillCenter));
@@ -310,6 +324,8 @@ void DistortionFilterResponse::drawFilterResponse(OpenGlWrapper& open_gl, bool a
     color_fill_to = findColour(Skin::kWidgetSecondaryDisabled, true);
   }
   color_fill_from = color_fill_to.withMultipliedAlpha(1.0f - fill_fade);
+  color_fill_to = color_fill_to.withMultipliedAlpha(kSecondPassFill);
+  color_fill_from = color_fill_from.withMultipliedAlpha(kSecondPassFill);
 
   bind(open_gl.context);
   loadShader(0);
@@ -324,7 +340,8 @@ void DistortionFilterResponse::drawFilterResponse(OpenGlWrapper& open_gl, bool a
   checkGlError();
 }
 
-DistortionSection::DistortionSection(String name, const vital::output_map& mono_modulations) : SynthSection(name) {
+DistortionSection::DistortionSection(String name, const vital::output_map& mono_modulations,
+                                     int instance) : SynthSection(name) {
   type_ = std::make_unique<TextSelector>("distortion_type");
   addSlider(type_.get());
   type_->setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
@@ -373,8 +390,17 @@ DistortionSection::DistortionSection(String name, const vital::output_map& mono_
 
   on_ = std::make_unique<SynthButton>("distortion_on");
   addButton(on_.get());
+
+  expand_ = std::make_unique<OpenGlShapeButton>("distortion_expand");
+  expand_->setShape(Paths::expandGraph());
+  expand_->setClickingTogglesState(false);
+  expand_->addListener(this);
+  addAndMakeVisible(expand_.get());
+  addOpenGlComponent(expand_->getGlComponent());
+
   setActivator(on_.get());
   setSkinOverride(Skin::kDistortion);
+  setControlInstance(instance);
 }
 
 DistortionSection::~DistortionSection() = default;
@@ -392,40 +418,121 @@ void DistortionSection::paintBackground(Graphics& g) {
   drawLabelForComponent(g, TRANS("BLEND"), filter_blend_.get());
   drawLabelForComponent(g, TRANS("TYPE"), type_.get(), true);
   drawLabelForComponent(g, TRANS("FILTER"), filter_order_.get(), true);
+
+  paintGraphChrome(g);
+}
+
+void DistortionSection::paintGraphChrome(Graphics& g) {
+  Colour accent = findColour(Skin::kWidgetPrimary1, true);
+  Colour text = findColour(Skin::kBodyText, true).withMultipliedAlpha(0.62f);
+  Colour grid = findColour(Skin::kLightenScreen, true);
+  Colour background = findColour(Skin::kBackground, true);
+  float font_height = findValue(Skin::kButtonFontSize);
+
+  // Input against output. The diagonal is unity gain, so any deviation from it
+  // is exactly what the shaper does to the signal.
+  if (curve_area_.getWidth() > 8 && curve_area_.getHeight() > 8) {
+    effect_graph::paintFrame(g, curve_area_, background, accent, isActive());
+    effect_graph::paintLinearGrid(g, curve_area_, 4, 4, effect_graph::gridTone(grid));
+
+    g.setColour(accent.withMultipliedAlpha(0.35f));
+    int steps = 14;
+    for (int i = 0; i < steps; i += 2) {
+      float t0 = i / (float)steps;
+      float t1 = (i + 1) / (float)steps;
+      g.drawLine(curve_area_.getX() + t0 * curve_area_.getWidth(),
+                 curve_area_.getBottom() - t0 * curve_area_.getHeight(),
+                 curve_area_.getX() + t1 * curve_area_.getWidth(),
+                 curve_area_.getBottom() - t1 * curve_area_.getHeight(), 1.0f);
+    }
+
+    effect_graph::paintCornerLabel(g, curve_area_, "OUT", text, true, false);
+    effect_graph::paintCornerLabel(g, curve_area_, "IN", text, false, true);
+  }
+
+  if (response_area_.getWidth() > 8 && response_area_.getHeight() > 8) {
+    effect_graph::paintFrame(g, response_area_, background, accent, isActive());
+    Rectangle<int> plot = effect_graph::plotArea(response_area_);
+    effect_graph::AxisStyle axis(grid, text, font_height, true);
+    effect_graph::paintFrequencyAxis(g, response_area_, plot, effect_graph::kFilterMinMidi,
+                                     effect_graph::kFilterMaxMidi, axis);
+    effect_graph::paintDbAxis(g, response_area_, plot, effect_graph::kFilterMinDb,
+                              effect_graph::kFilterMaxDb, axis);
+  }
 }
 
 void DistortionSection::resized() {
   int widget_margin = findValue(Skin::kWidgetMargin);
   int title_width = getTitleWidth();
   int section_height = getKnobSectionHeight();
-  
+
   Rectangle<int> bounds = getLocalBounds().withLeft(title_width);
-  Rectangle<int> knobs_area = getDividedAreaBuffered(bounds, 2, 1, widget_margin);
-  Rectangle<int> settings_area = getDividedAreaUnbuffered(bounds, 4, 0, widget_margin);
 
-  int widget_x = settings_area.getRight() + widget_margin;
-  int widget_width = knobs_area.getX() - widget_x;
-  
-  int knob_y2 = section_height - widget_margin;
-  type_->setBounds(settings_area.getX(), widget_margin, settings_area.getWidth(), section_height - 2 * widget_margin);
-  filter_order_->setBounds(settings_area.getX(), knob_y2 + widget_margin,
-                           settings_area.getWidth(), section_height - 2 * widget_margin);
+  if (graphExpanded()) {
+    int controls_height = 2 * section_height + 2 * widget_margin;
+    Rectangle<int> graph_strip = bounds.removeFromTop(std::max(0, bounds.getHeight() - controls_height))
+                                       .reduced(widget_margin);
+    int half = graph_strip.getWidth() / 2;
+    curve_area_ = graph_strip.withWidth(std::max(0, half - widget_margin / 2));
+    response_area_ = graph_strip.withLeft(curve_area_.getRight() + widget_margin);
 
-  int distortion_viewer_height = (getHeight() - 3 * widget_margin) / 2;
-  distortion_viewer_->setBounds(widget_x, widget_margin, widget_width, distortion_viewer_height);
+    Rectangle<int> row1 = bounds.removeFromTop(section_height);
+    Rectangle<int> row2 = bounds.removeFromTop(section_height);
 
-  int response_height = getHeight() - distortion_viewer_height - 3 * widget_margin;
-  int filter_y = getHeight() - response_height - widget_margin;
-  filter_response_->setBounds(widget_x, filter_y, widget_width, response_height);
+    int text_width = std::min(160, row1.getWidth() / 6);
+    type_->setBounds(row1.getX() + widget_margin, row1.getY() + widget_margin,
+                     text_width, section_height - 2 * widget_margin);
+    filter_order_->setBounds(type_->getRight() + widget_margin, type_->getY(),
+                             text_width, type_->getHeight());
 
-  placeKnobsInArea(Rectangle<int>(knobs_area.getX(), 0, knobs_area.getWidth(), section_height),
-                   { drive_.get(), mix_.get() });
+    int knob_x = filter_order_->getRight() + widget_margin;
+    placeKnobsInArea(Rectangle<int>(knob_x, row1.getY(), row1.getRight() - knob_x, section_height),
+                     { drive_.get(), mix_.get() });
+    placeKnobsInArea(Rectangle<int>(row2.getX(), row2.getY(), row2.getWidth(), section_height),
+                     { filter_cutoff_.get(), filter_resonance_.get(), filter_blend_.get() });
+  }
+  else {
+    Rectangle<int> knobs_area = getDividedAreaBuffered(bounds, 2, 1, widget_margin);
+    Rectangle<int> settings_area = getDividedAreaUnbuffered(bounds, 4, 0, widget_margin);
 
-  placeKnobsInArea(Rectangle<int>(knobs_area.getX(), knob_y2, knobs_area.getWidth(), section_height),
-                   { filter_cutoff_.get(), filter_resonance_.get(), filter_blend_.get() });
+    int widget_x = settings_area.getRight() + widget_margin;
+    int widget_width = knobs_area.getX() - widget_x;
+
+    int knob_y2 = section_height - widget_margin;
+    type_->setBounds(settings_area.getX(), widget_margin, settings_area.getWidth(),
+                     section_height - 2 * widget_margin);
+    filter_order_->setBounds(settings_area.getX(), knob_y2 + widget_margin,
+                             settings_area.getWidth(), section_height - 2 * widget_margin);
+
+    int distortion_viewer_height = (getHeight() - 3 * widget_margin) / 2;
+    curve_area_ = Rectangle<int>(widget_x, widget_margin, widget_width, distortion_viewer_height);
+
+    int response_height = getHeight() - distortion_viewer_height - 3 * widget_margin;
+    int filter_y = getHeight() - response_height - widget_margin;
+    response_area_ = Rectangle<int>(widget_x, filter_y, widget_width, response_height);
+
+    placeKnobsInArea(Rectangle<int>(knobs_area.getX(), 0, knobs_area.getWidth(), section_height),
+                     { drive_.get(), mix_.get() });
+    placeKnobsInArea(Rectangle<int>(knobs_area.getX(), knob_y2, knobs_area.getWidth(), section_height),
+                     { filter_cutoff_.get(), filter_resonance_.get(), filter_blend_.get() });
+  }
+
+  distortion_viewer_->setBounds(curve_area_);
+  filter_response_->setBounds(effect_graph::plotArea(response_area_));
+  expand_->setVisible(graphExpansionAvailable());
+  expand_->setBounds(response_area_.getRight() - 25, response_area_.getY() + 4, 20, 20);
+
   setFilterActive(filter_order_->getValue() != 0.0f && isActive());
 
   SynthSection::resized();
+}
+
+void DistortionSection::buttonClicked(Button* button) {
+  if (button == expand_.get()) {
+    toggleGraphExpanded();
+    return;
+  }
+  SynthSection::buttonClicked(button);
 }
 
 void DistortionSection::setActive(bool active) {

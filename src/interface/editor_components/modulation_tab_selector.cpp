@@ -63,6 +63,9 @@ void ModulationTabSelector::paintBackground(Graphics& g) {
 }
 
 void ModulationTabSelector::paintTabShadow(Graphics& g) {
+  if (square_buttons_)
+    return;
+
   SynthSection* parent = findParentComponentOfClass<SynthSection>();
   if (parent == nullptr)
     return;
@@ -97,7 +100,12 @@ void ModulationTabSelector::checkNumShown(bool should_repaint) {
     for (int i = 0; i < num_to_show; ++i) {
       int last_x = x;
       x = std::round((i + 1) * cell_width);
-      modulation_buttons_[i]->setBounds(last_x, 0, x - last_x - 1, getHeight());
+      Rectangle<int> bounds(last_x, 0, x - last_x - 1, getHeight());
+      if (square_buttons_) {
+        const int side = std::min(bounds.getWidth(), bounds.getHeight());
+        bounds = bounds.withSizeKeepingCentre(side, side);
+      }
+      modulation_buttons_[i]->setBounds(bounds);
       modulation_buttons_[i]->setVisible(true);
     }
   }

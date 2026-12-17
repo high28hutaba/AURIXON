@@ -30,8 +30,9 @@ class ControlWheel : public SynthSlider {
 
     ControlWheel(String name);
 
-    void paintLine(Graphics& g, float y_percent, Colour line_color, Colour fill_color);
+    void paintLine(Graphics& g, float y_percent, Colour line_color, Colour fill_color, bool glow = false);
     void paint(Graphics& g) override;
+    void resized() override;
     void parentHierarchyChanged() override;
 
   protected:

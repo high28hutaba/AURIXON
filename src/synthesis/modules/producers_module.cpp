@@ -18,8 +18,7 @@
 
 namespace vital {
   ProducersModule::ProducersModule() :
-      SynthModule(kNumInputs, kNumOutputs), sample_destination_(nullptr),
-      filter1_on_(nullptr), filter2_on_(nullptr) {
+      SynthModule(kNumInputs, kNumOutputs) {
     for (int i = 0; i < kNumOscillators; ++i) {
       std::string number = std::to_string(i + 1);
       oscillators_[i] = new OscillatorModule("osc_" + number);
@@ -29,16 +28,19 @@ namespace vital {
       oscillator_destinations_[i] = nullptr;
     }
 
-    sampler_ = new SampleModule();
-    addSubmodule(sampler_);
-    addProcessor(sampler_);
-    sampler_->enable(false);
+    for (int i = 0; i < kNumSamplers; ++i) {
+      samplers_[i] = new SampleModule(i);
+      addSubmodule(samplers_[i]);
+      addProcessor(samplers_[i]);
+      samplers_[i]->enable(false);
+    }
   }
 
   void ProducersModule::init() {
     for (int i = 0; i < kNumOscillators; ++i) {
       std::string number = std::to_string(i + 1);
       oscillator_destinations_[i] = createBaseControl("osc_" + number + "_destination");
+      modulation_sources_[i] = createBaseControl("osc_" + number + "_mod_source");
 
       oscillators_[i]->useInput(input(kReset), OscillatorModule::kReset);
       oscillators_[i]->useInput(input(kRetrigger), OscillatorModule::kRetrigger);
@@ -46,10 +48,12 @@ namespace vital {
       oscillators_[i]->useInput(input(kActiveVoices), OscillatorModule::kActiveVoices);
     }
 
-    sample_destination_ = createBaseControl("sample_destination");
-    sampler_->useInput(input(kReset), SampleModule::kReset);
-    sampler_->useInput(input(kNoteCount), SampleModule::kNoteCount);
-    sampler_->useInput(input(kMidi), SampleModule::kMidi);
+    for (int i = 0; i < kNumSamplers; ++i) {
+      sample_destinations_[i] = createBaseControl(sampleControlPrefix(i) + "destination");
+      samplers_[i]->useInput(input(kReset), SampleModule::kReset);
+      samplers_[i]->useInput(input(kNoteCount), SampleModule::kNoteCount);
+      samplers_[i]->useInput(input(kMidi), SampleModule::kMidi);
+    }
 
     SynthModule::init();
     for (int i = 0; i < kNumOscillators; ++i) {
@@ -57,19 +61,29 @@ namespace vital {
       int index2 = getSecondModulationIndex(i);
       oscillators_[i]->oscillator()->setFirstOscillatorOutput(oscillators_[index1]->output(OscillatorModule::kRaw));
       oscillators_[i]->oscillator()->setSecondOscillatorOutput(oscillators_[index2]->output(OscillatorModule::kRaw));
-      oscillators_[i]->oscillator()->setSampleOutput(sampler_->output(SampleModule::kRaw));
+      oscillators_[i]->oscillator()->setSampleOutput(samplers_[0]->output(SampleModule::kRaw));
     }
   }
 
   void ProducersModule::process(int num_samples) {
     SynthModule::process(num_samples);
 
-    getLocalProcessor(sampler_)->process(num_samples);
+    for (auto* sampler : samplers_)
+      getLocalProcessor(sampler)->process(num_samples);
 
     SynthOscillator::DistortionType distortion_types[kNumOscillators];
     bool processed[kNumOscillators];
+    int first_sources[kNumOscillators];
     for (int i = 0; i < kNumOscillators; ++i) {
       distortion_types[i] = oscillators_[i]->getDistortionType();
+      const int source = modulation_sources_[i]->value();
+      first_sources[i] = source >= 0 && source < kNumOscillators && source != i ?
+                         source : getFirstModulationIndex(i);
+      oscillators_[i]->oscillator()->setFirstOscillatorOutput(
+          oscillators_[first_sources[i]]->output(OscillatorModule::kRaw));
+      const int sampler = source >= kNumOscillators && source < kNumOscillators + kNumSamplers ?
+                          source - kNumOscillators : 0;
+      oscillators_[i]->oscillator()->setSampleOutput(samplers_[sampler]->output(SampleModule::kRaw));
       processed[i] = false;
     }
    
@@ -77,7 +91,7 @@ namespace vital {
     int index = 0;
     for (int i = 0; i < kNumOscillators * kNumOscillators && num_processed < kNumOscillators; ++i) {
       OscillatorModule* module = oscillators_[index];
-      int first_source = getFirstModulationIndex(index);
+      int first_source = first_sources[index];
       int second_source = getSecondModulationIndex(index);
       if ((!SynthOscillator::isFirstModulation(distortion_types[index]) || processed[first_source]) &&
           (!SynthOscillator::isSecondModulation(distortion_types[index]) || processed[second_source]) &&
@@ -89,56 +103,33 @@ namespace vital {
       index = (index + 1) % kNumOscillators;
     }
 
-    poly_float* filter1_output = output(kToFilter1)->buffer;
-    poly_float* filter2_output = output(kToFilter2)->buffer;
-    poly_float* raw_output = output(kRawOut)->buffer;
-    poly_float* direct_output = output(kDirectOut)->buffer;
-    utils::zeroBuffer(filter1_output, num_samples);
-    utils::zeroBuffer(filter2_output, num_samples);
-    utils::zeroBuffer(raw_output, num_samples);
-    utils::zeroBuffer(direct_output, num_samples);
+    constexpr int filter_outputs[kNumFilters] = { kToFilter1, kToFilter2, kToFilter3, kToFilter4 };
+    for (int i = 0; i < kNumOutputs; ++i)
+      utils::zeroBuffer(output(i)->buffer, num_samples);
 
-    bool filter1_on = isFilter1On();
-    bool filter2_on = isFilter2On();
-
-    for (int i = 0; i < kNumOscillators; ++i) {
-      const poly_float* buffer = oscillators_[i]->output(OscillatorModule::kLevelled)->buffer;
-
-      int destination = oscillator_destinations_[i]->value();
-      bool raw = destination == constants::kEffects;
-      bool filter1 = destination == constants::kFilter1 || destination == constants::kDualFilters;
-      bool filter2 = destination == constants::kFilter2 || destination == constants::kDualFilters;
-      bool direct_out = destination == constants::kDirectOut;
-      if (raw || (!filter2 && filter1 && !filter1_on) ||
-                 (!filter1 && filter2 && !filter2_on) ||
-                 (filter1 && filter2 && !filter1_on && !filter2_on)) {
-        utils::addBuffers(raw_output, raw_output, buffer, num_samples);
+    auto route = [&](const poly_float* source, int destination) {
+      bool filtered = false;
+      for (int index = 0; index < kNumFilters; ++index) {
+        if (!constants::routesToVoiceFilter(destination, index))
+          continue;
+        auto* buffer = output(filter_outputs[index])->buffer;
+        utils::addBuffers(buffer, buffer, source, num_samples);
+        filtered |= filter_on_[index] == nullptr || filter_on_[index]->value() != 0.0f;
       }
-      if (filter1)
-        utils::addBuffers(filter1_output, filter1_output, buffer, num_samples);
-      if (filter2)
-        utils::addBuffers(filter2_output, filter2_output, buffer, num_samples);
-      if (direct_out)
-        utils::addBuffers(direct_output, direct_output, buffer, num_samples);
-    }
+      if (destination == constants::kDirectOut) {
+        auto* buffer = output(kDirectOut)->buffer;
+        utils::addBuffers(buffer, buffer, source, num_samples);
+      }
+      else if (!filtered &&
+               (destination < constants::kNumSourceDestinations || destination >= constants::kFilter3Destination)) {
+        auto* buffer = output(kRawOut)->buffer;
+        utils::addBuffers(buffer, buffer, source, num_samples);
+      }
+    };
 
-    const poly_float* sample = sampler_->output(SampleModule::kLevelled)->buffer;
-
-    int sample_destination = sample_destination_->value();
-    bool sample_raw = sample_destination == constants::kEffects;
-    bool filter1_sample = sample_destination == constants::kFilter1 || sample_destination == constants::kDualFilters;
-    bool filter2_sample = sample_destination == constants::kFilter2 || sample_destination == constants::kDualFilters;
-    bool sample_direct_out = sample_destination == constants::kDirectOut;
-    if (sample_raw || (!filter2_sample && filter1_sample && !filter1_on) ||
-                      (!filter1_sample && filter2_sample && !filter2_on) ||
-                      (filter1_sample && filter2_sample && !filter1_on && !filter2_on)) {
-      utils::addBuffers(raw_output, raw_output, sample, num_samples);
-    }
-    if (filter1_sample)
-      utils::addBuffers(filter1_output, filter1_output, sample, num_samples);
-    if (filter2_sample)
-      utils::addBuffers(filter2_output, filter2_output, sample, num_samples);
-    if (sample_direct_out)
-      utils::addBuffers(direct_output, direct_output, sample, num_samples);
+    for (int i = 0; i < kNumOscillators; ++i)
+      route(oscillators_[i]->output(OscillatorModule::kLevelled)->buffer, oscillator_destinations_[i]->value());
+    for (int i = 0; i < kNumSamplers; ++i)
+      route(samplers_[i]->output(SampleModule::kLevelled)->buffer, sample_destinations_[i]->value());
   }
 } // namespace vital

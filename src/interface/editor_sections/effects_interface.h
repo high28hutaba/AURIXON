@@ -24,6 +24,10 @@
 #include "synth_constants.h"
 #include "synth_section.h"
 
+#include <functional>
+#include <memory>
+#include <vector>
+
 class EffectsContainer;
 class ChorusSection;
 class CompressorSection;
@@ -56,8 +60,14 @@ class EffectsViewport : public Viewport {
     std::vector<Listener*> listeners_;
 };
 
+// The right hand side of the effects tab. One panel exists for every slot the
+// rack can hold; the chain decides which of them are laid out and in what order.
+// Panels are built once at startup because the parameter table is static, which
+// is what lets the host automate the third copy of a chorus as easily as the
+// first.
 class EffectsInterface : public SynthSection, public DragDropEffectOrder::Listener,
-                         public ScrollBar::Listener, EffectsViewport::Listener {
+                         public ScrollBar::Listener, EffectsViewport::Listener,
+                         public Timer {
   public:
     class Listener {
       public:
@@ -73,18 +83,33 @@ class EffectsInterface : public SynthSection, public DragDropEffectOrder::Listen
     void resized() override;
     void redoBackgroundImage();
 
-    void orderChanged(DragDropEffectOrder* order) override;
-    void effectEnabledChanged(int order_index, bool enabled) override;
+    // The rack calls this whenever the chain, the fold state or a power switch
+    // changes, so the panel column follows without knowing who moved.
+    void rackChanged() override;
+    void rackControlsReset() override;
+    void addMenuChanged() override;
 
     void setFocus() { grabKeyboardFocus(); }
     void setEffectPositions();
-    
+
+    // One panel at a time can be blown up to fill the tab. The panel keeps its
+    // component and its parameter bindings, so expanding never disturbs the DSP
+    // or the stored settings.
+    void toggleExpandedPanel(SynthSection* panel);
+    bool isPanelExpanded(const SynthSection* panel) const { return expanded_panel_ == panel; }
+
+    // Clicking anywhere on the tab that is not the browser closes it, which is
+    // what "click outside to dismiss" means when the popup lives on this panel.
+    void mouseDown(const MouseEvent& e) override;
+
     void initOpenGlComponents(OpenGlWrapper& open_gl) override;
     void renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) override;
     void destroyOpenGlComponents(OpenGlWrapper& open_gl) override;
 
     void scrollBarMoved(ScrollBar* scroll_bar, double range_start) override;
     void setScrollBarRange();
+
+    void timerCallback() override;
 
     void addListener(Listener* listener) { listeners_.push_back(listener); }
     void effectsScrolled(int position) override {
@@ -96,26 +121,39 @@ class EffectsInterface : public SynthSection, public DragDropEffectOrder::Listen
     }
 
   private:
+    SynthSection* createPanel(int type, int instance);
+    SynthSection* panelForSlot(int slot_id) const;
+    int slotEnabled(int slot_id) const;
+    void syncPanelActivation();
+    void paintEmptyState(Graphics& g);
+    Rectangle<int> emptyStateButtonBounds() const;
+    void redoAddMenuImage();
+    bool expandedPanelInChain() const;
+    void collapseExpandedPanel();
+
     std::vector<Listener*> listeners_;
     EffectsViewport viewport_;
     std::unique_ptr<EffectsContainer> container_;
     OpenGlImage background_;
+    // The add menu is wider than the rack column and has to sit over the panel
+    // column, which is drawn as a texture. Baking it into the background image
+    // would put it underneath that texture, so it gets its own layer on top.
+    OpenGlImage add_menu_image_;
     CriticalSection open_gl_critical_section_;
 
-    std::unique_ptr<ChorusSection> chorus_section_;
-    std::unique_ptr<CompressorSection> compressor_section_;
-    std::unique_ptr<DelaySection> delay_section_;
-    std::unique_ptr<DistortionSection> distortion_section_;
-    std::unique_ptr<EqualizerSection> equalizer_section_;
-    std::unique_ptr<FlangerSection> flanger_section_;
-    std::unique_ptr<PhaserSection> phaser_section_;
-    std::unique_ptr<ReverbSection> reverb_section_;
-    std::unique_ptr<FilterSection> filter_section_;
+    // One modulation map per instance. The panels look their readouts up by the
+    // unnumbered name, so a copy is handed the same map with its own entries
+    // folded down onto the base names.
+    std::vector<std::unique_ptr<vital::output_map>> instance_modulations_;
+    std::vector<std::unique_ptr<SynthSection>> panels_;
+    std::vector<bool> panel_on_;
     std::unique_ptr<DragDropEffectOrder> effect_order_;
     std::unique_ptr<OpenGlScrollBar> scroll_bar_;
-
-    SynthSection* effects_list_[vital::constants::kNumEffects];
+    // Height of the rack the current background bake was made from. The footer's
+    // pill is painted from this, so a mismatch means the image is stale.
+    int baked_rack_height_ = 0;
+    SynthSection* expanded_panel_ = nullptr;
+    Point<int> expanded_return_position_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(EffectsInterface)
 };
-

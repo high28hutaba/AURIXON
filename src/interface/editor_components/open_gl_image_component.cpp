@@ -70,6 +70,10 @@ void OpenGlImageComponent::redrawImage(bool force) {
 }
 
 void OpenGlImageComponent::init(OpenGlWrapper& open_gl) {
+  // The texture is uploaded once from image_ and then cleared, so a rebuilt
+  // GL context leaves it pointing at whatever was bound last. Rebuild the
+  // backing image here or the component paints with a stale texture.
+  redrawImage(true);
   image_.init(open_gl);
 }
 

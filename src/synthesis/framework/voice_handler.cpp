@@ -366,6 +366,13 @@ namespace vital {
     return active_voices_.size();
   }
 
+  void VoiceHandler::collectGatedNotes(KeyboardNoteState& state) const {
+    for (const auto voice : active_voices_) {
+      if (voice->key_state() < Voice::kReleased && voice->state().event != kVoiceKill)
+        state.addNote(KeyboardNoteState::kPlaying, voice->state().midi_note);
+    }
+  }
+
   bool VoiceHandler::isNotePlaying(int note) {
     for (Voice* voice : active_voices_) {
       if (voice->state().event != kVoiceKill && voice->state().midi_note == note)

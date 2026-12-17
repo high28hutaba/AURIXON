@@ -17,31 +17,145 @@
 #include "synthesis_interface.h"
 
 #include "filter_section.h"
+#include "full_interface.h"
+#include "synth_gui_interface.h"
+#include "note_section.h"
 #include "oscillator_section.h"
 #include "producers_module.h"
 #include "synth_oscillator.h"
+#include "open_gl_image.h"
 #include "sample_section.h"
+
+namespace {
+  constexpr int kSamplerStart = vital::kNumOscillators;
+  constexpr int kFilterStart = kSamplerStart + vital::kNumSamplers;
+  constexpr int kArpSlot = kFilterStart + vital::kNumFilters;
+  constexpr int kChordSlot = kArpSlot + 1;
+  constexpr int kScaleSlot = kChordSlot + 1;
+  constexpr int kVoiceRackSize = kScaleSlot + 1;
+}
+
+class VoiceRackAddButton : public OpenGlToggleButton {
+  public:
+    VoiceRackAddButton() : OpenGlToggleButton("Add Voice Module") { }
+    void mouseDown(const MouseEvent& e) override {
+      if (e.mods.isPopupMenu()) {
+        if (onShowRackActions)
+          onShowRackActions();
+        return;
+      }
+      OpenGlToggleButton::mouseDown(e);
+    }
+    std::function<void()> onShowRackActions;
+};
+
+class SynthesisContainer : public SynthSection {
+  public:
+    SynthesisContainer(String name) : SynthSection(name) { }
+    void registerRackControl(OpenGlComponent* component) { addOpenGlComponent(component); }
+
+    void paintBackground(Graphics& g) override {
+      g.fillAll(findColour(Skin::kBackground, true));
+      paintChildrenShadows(g);
+      paintChildrenBackgrounds(g);
+    }
+};
+
+// The stock Viewport swallows wheel events when the child is shorter than the
+// visible area. AURIXON always wants the wheel to reach the parent section so
+// the mouse can keep scrolling after the pointer crosses a child.
+class SynthesisViewport : public Viewport {
+  public:
+    void mouseWheelMove(const MouseEvent& e, const MouseWheelDetails& wheel) override {
+      // Scroll the synthesis view directly. The stock Viewport only reacts when
+      // its own scrollbar state allows it, which silently drops the wheel here.
+      if (wheel_callback_)
+        wheel_callback_(wheel);
+      else
+        Viewport::mouseWheelMove(e, wheel);
+    }
+
+    void visibleAreaChanged(const Rectangle<int>& visible_area) override {
+      Viewport::visibleAreaChanged(visible_area);
+      if (scrolled_)
+        scrolled_();
+    }
+
+    void setScrolledCallback(std::function<void()> scrolled) { scrolled_ = std::move(scrolled); }
+    void setWheelCallback(std::function<void(const MouseWheelDetails&)> callback) {
+      wheel_callback_ = std::move(callback);
+    }
+
+  private:
+    std::function<void()> scrolled_;
+    std::function<void(const MouseWheelDetails&)> wheel_callback_;
+};
 
 SynthesisInterface::SynthesisInterface(Authentication* auth,
                                        const vital::output_map& mono_modulations,
-                                       const vital::output_map& poly_modulations) : SynthSection("synthesis") {
-  filter_section_2_ = std::make_unique<FilterSection>(2, mono_modulations, poly_modulations);
-  addSubSection(filter_section_2_.get());
-  filter_section_2_->addListener(this);
+                                       const vital::output_map& poly_modulations) : SynthSection("synthesis"),
+                                                                                   content_height_(0) {
+  container_ = std::make_unique<SynthesisContainer>("synthesis_container");
 
-  filter_section_1_ = std::make_unique<FilterSection>(1, mono_modulations, poly_modulations);
-  addSubSection(filter_section_1_.get());
-  filter_section_1_->addListener(this);
+  viewport_ = std::make_unique<SynthesisViewport>();
+  addAndMakeVisible(viewport_.get());
+  viewport_->setViewedComponent(container_.get(), false);
+  viewport_->setScrollBarsShown(false, false, true, false);
+  viewport_->setScrolledCallback([this]() {
+    setScrollBarRange();
+  });
+  viewport_->setWheelCallback([this](const MouseWheelDetails& wheel) {
+    int delta = (int)std::round(-wheel.deltaY * 240.0f);
+    if (delta != 0)
+      scrollBy(delta);
+  });
+
+  for (int i = 0; i < vital::kNumFilters; ++i) {
+    filters_[i] = std::make_unique<FilterSection>(i + 1, mono_modulations, poly_modulations);
+    container_->addSubSection(filters_[i].get());
+    filters_[i]->addListener(this);
+  }
 
   for (int i = 0; i < vital::kNumOscillators; ++i) {
     oscillators_[i] = std::make_unique<OscillatorSection>(auth, i, mono_modulations, poly_modulations);
-    addSubSection(oscillators_[i].get());
+    container_->addSubSection(oscillators_[i].get());
     oscillators_[i]->addListener(this);
   }
 
-  sample_section_ = std::make_unique<SampleSection>("SMP");
-  addSubSection(sample_section_.get());
-  sample_section_->addListener(this);
+  for (int i = 0; i < vital::kNumSamplers; ++i) {
+    samplers_[i] = std::make_unique<SampleSection>(i);
+    container_->addSubSection(samplers_[i].get());
+    samplers_[i]->addListener(this);
+  }
+
+  arp_section_ = std::make_unique<ArpSection>();
+  container_->addSubSection(arp_section_.get());
+
+  chord_section_ = std::make_unique<ChordSection>();
+  container_->addSubSection(chord_section_.get());
+
+  scale_section_ = std::make_unique<ScaleSection>();
+  container_->addSubSection(scale_section_.get());
+
+  for (int slot = 0; slot < kVoiceRackSize; ++slot)
+    moduleAt(slot)->addMouseListener(this, false);
+
+  auto add_module = std::make_unique<VoiceRackAddButton>();
+  add_module->onShowRackActions = [this] { showRemoveModule(); };
+  add_module_ = std::move(add_module);
+  add_module_->setUiButton(true);
+  add_module_->setText("+  ADD MODULE");
+  add_module_->onClick = [this] { showAddModule(); };
+  container_->addAndMakeVisible(add_module_.get());
+  container_->registerRackControl(add_module_->getGlComponent());
+
+  addSubSection(container_.get(), false);
+
+  scroll_bar_ = std::make_unique<OpenGlScrollBar>();
+  scroll_bar_->setShrinkLeft(true);
+  addAndMakeVisible(scroll_bar_.get());
+  addOpenGlComponent(scroll_bar_->getGlComponent());
+  scroll_bar_->addListener(this);
 
   setOpaque(false);
 }
@@ -49,32 +163,165 @@ SynthesisInterface::SynthesisInterface(Authentication* auth,
 SynthesisInterface::~SynthesisInterface() { }
 
 void SynthesisInterface::paintBackground(Graphics& g) {
-  paintChildrenBackgrounds(g);
+  Colour background = findColour(Skin::kBackground, true);
+  g.setColour(background);
+  g.fillRect(getLocalBounds().withRight(getWidth() - findValue(Skin::kLargePadding) / 2));
+
+  redoBackgroundImage();
+}
+
+void SynthesisInterface::redoBackgroundImage() {
+  if (container_->getWidth() <= 0 || container_->getHeight() <= 0)
+    return;
+
+  Colour background = findColour(Skin::kBackground, true);
+  int mult = getPixelMultiple();
+  Image background_image = Image(Image::ARGB, container_->getWidth() * mult,
+                                 container_->getHeight() * mult, true);
+
+  Graphics background_graphics(background_image);
+  background_graphics.addTransform(AffineTransform::scale(mult));
+  background_graphics.fillAll(background);
+  container_->paintBackground(background_graphics);
+  background_.setOwnImage(background_image);
+}
+
+int SynthesisInterface::contentHeight() const {
+  return content_height_;
 }
 
 void SynthesisInterface::resized() {
+  ScopedLock lock(open_gl_critical_section_);
+  if (getWidth() <= 0 || getHeight() <= 0)
+    return;
+
+  int large_padding = findValue(Skin::kLargePadding);
   int padding = getPadding();
-  int active_width = getWidth() - padding;
-  int width_left = (active_width - padding) / 2;
-  int width_right = active_width - width_left;
-  int right_x = width_left + padding;
+  int shadow_width = getComponentShadowWidth();
 
-  int oscillator_margin = oscillators_[0]->findValue(Skin::kWidgetMargin);
-  int oscillator_height = 2 * (int)oscillators_[0]->getKnobSectionHeight() - oscillator_margin;
+  int viewport_width = getWidth() - large_padding + shadow_width;
+  viewport_->setBounds(0, 0, viewport_width, getHeight());
 
-  for (int i = 0; i < vital::kNumOscillators; ++i)
-    oscillators_[i]->setBounds(0, i * (oscillator_height + padding), getWidth(), oscillator_height);
+  int width = jmax(1, viewport_->getWidth() - padding);
+  const int oscillator_margin = oscillators_[0]->findValue(Skin::kWidgetMargin);
+  const int oscillator_height = jmax(1, 2 * (int)oscillators_[0]->getKnobSectionHeight() - oscillator_margin);
+  const int add_height = std::max(28, oscillator_height / 2);
+  add_module_->setBounds(0, 0, width, add_height);
+  int note_y = add_height + padding;
+  for (int slot = 0; slot < kVoiceRackSize; ++slot) {
+    SynthSection* module = moduleAt(slot);
+    if (!modulePresent(slot))
+      continue;
+    const int factor = slot < kSamplerStart ? 2 : slot < kFilterStart ? 1 :
+                       slot < kArpSlot ? 4 : slot < kScaleSlot ? 2 : 1;
+    const int height = slot < kSamplerStart ? oscillator_height :
+                         std::max(1, factor * (int)module->getKnobSectionHeight());
+    module->setBounds(0, note_y, width, height);
+    note_y += height + padding;
+  }
 
-  int sample_y = oscillators_[vital::kNumOscillators - 1]->getBottom() + padding;
-  int sample_height = sample_section_->getKnobSectionHeight();
-  int filter_y = sample_y + sample_height + findValue(Skin::kLargePadding);
-  int filter_height = getHeight() - filter_y;
+  content_height_ = note_y;
+  container_->setBounds(0, 0, viewport_->getWidth(), content_height_);
 
-  sample_section_->setBounds(0, sample_y, getWidth(), sample_height);
+  scroll_bar_->setBounds(getWidth() - large_padding + 1, 0, large_padding - 2, getHeight());
+  scroll_bar_->setColor(findColour(Skin::kBodyText, true).withAlpha(0.45f));
+  // The GL quad is registered with this section, so it lives in this section's
+  // coordinate space and has to be placed here instead of in ScrollBar::resized.
+  scroll_bar_->getGlComponent()->setBounds(scroll_bar_->getBounds());
 
-  filter_section_1_->setBounds(0, filter_y, width_left, filter_height);
-  filter_section_2_->setBounds(right_x, filter_y, width_right, filter_height);
+  container_->setScrollWheelEnabled(false);
+
+  int max_scroll = jmax(0, content_height_ - viewport_->getHeight());
+  Point<int> position = viewport_->getViewPosition();
+  viewport_->setViewPosition(Point<int>(0, jlimit(0, max_scroll, position.y)));
+
+  setScrollBarRange();
   SynthSection::resized();
+
+  // The background image holds every section frame and label, so it has to be
+  // regenerated whenever the container geometry changes. Without this the
+  // painted frames drift away from the live child bounds after a scroll or a
+  // resize.
+  if (last_background_width_ != container_->getWidth() ||
+      last_background_height_ != container_->getHeight()) {
+    last_background_width_ = container_->getWidth();
+    last_background_height_ = container_->getHeight();
+    redoBackgroundImage();
+  }
+}
+
+void SynthesisInterface::setScrollBarRange() {
+  if (scroll_bar_ == nullptr || viewport_ == nullptr)
+    return;
+
+  scroll_bar_->setRangeLimits(0.0, std::max(1, content_height_));
+  scroll_bar_->setCurrentRange(viewport_->getViewPositionY(), viewport_->getHeight(), dontSendNotification);
+}
+
+void SynthesisInterface::scrollBarMoved(ScrollBar* scroll_bar, double range_start) {
+  if (scroll_bar != scroll_bar_.get())
+    return;
+
+  viewport_->setViewPosition(Point<int>(0, (int)range_start));
+}
+
+void SynthesisInterface::mouseWheelMove(const MouseEvent& e, const MouseWheelDetails& wheel) {
+  // deltaY is about 0.1 per notch on Windows, so 240 lands on roughly 24px a
+  // notch. Reversed wheels report the sign already flipped by JUCE.
+  int delta = (int)std::round(-wheel.deltaY * 240.0f);
+  if (delta != 0)
+    scrollBy(delta);
+}
+
+void SynthesisInterface::scrollBy(int delta) {
+  int max_scroll = std::max(0, content_height_ - viewport_->getHeight());
+  int target = jlimit(0, max_scroll, viewport_->getViewPositionY() + delta);
+  viewport_->setViewPosition(Point<int>(0, target));
+}
+
+void SynthesisInterface::scrollToTop() {
+  viewport_->setViewPosition(Point<int>(0, 0));
+}
+
+Rectangle<int> SynthesisInterface::getOscillatorBounds(int index) {
+  Rectangle<int> bounds = oscillators_[index]->getBounds();
+  Point<int> offset = viewport_->getViewPosition();
+  return bounds.translated(viewport_->getX() - offset.x, viewport_->getY() - offset.y);
+}
+
+void SynthesisInterface::initOpenGlComponents(OpenGlWrapper& open_gl) {
+  background_.init(open_gl);
+  SynthSection::initOpenGlComponents(open_gl);
+}
+
+void SynthesisInterface::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) {
+  ScopedLock lock(open_gl_critical_section_);
+
+  OpenGlComponent::setViewPort(viewport_.get(), open_gl);
+
+  if (background_.getImageWidth() > 0 && container_->getWidth() > 0 && viewport_->getHeight() > 0) {
+    float image_width = vital::utils::nextPowerOfTwo(background_.getImageWidth());
+    float image_height = vital::utils::nextPowerOfTwo(background_.getImageHeight());
+    int mult = getPixelMultiple();
+    float width_ratio = image_width / (container_->getWidth() * mult);
+    float height_ratio = image_height / (viewport_->getHeight() * mult);
+    float y_offset = (2.0f * viewport_->getViewPositionY()) / jmax(1, getHeight());
+
+    background_.setTopLeft(-1.0f, 1.0f + y_offset);
+    background_.setTopRight(-1.0f + 2.0f * width_ratio, 1.0f + y_offset);
+    background_.setBottomLeft(-1.0f, 1.0f - 2.0f * height_ratio + y_offset);
+    background_.setBottomRight(-1.0f + 2.0f * width_ratio, 1.0f - 2.0f * height_ratio + y_offset);
+
+    background_.setColor(Colours::white);
+    background_.drawImage(open_gl);
+  }
+
+  SynthSection::renderOpenGlComponents(open_gl, animate);
+}
+
+void SynthesisInterface::destroyOpenGlComponents(OpenGlWrapper& open_gl) {
+  background_.destroy(open_gl);
+  SynthSection::destroyOpenGlComponents(open_gl);
 }
 
 void SynthesisInterface::visibilityChanged() {
@@ -96,7 +343,7 @@ void SynthesisInterface::distortionTypeChanged(OscillatorSection* section, int d
     last_index = index;
     int type = oscillators_[index]->getDistortion();
     if (vital::SynthOscillator::isFirstModulation(type))
-      index = vital::ProducersModule::getFirstModulationIndex(index);
+      index = oscillators_[index]->getFirstModulationSource();
     else if (vital::SynthOscillator::isSecondModulation(type))
       index = vital::ProducersModule::getSecondModulationIndex(index);
     else
@@ -107,37 +354,188 @@ void SynthesisInterface::distortionTypeChanged(OscillatorSection* section, int d
 }
 
 void SynthesisInterface::oscillatorDestinationChanged(OscillatorSection* section, int destination) {
-  bool filter1_on = destination == vital::constants::kFilter1 || destination == vital::constants::kDualFilters;
-  bool filter2_on = destination == vital::constants::kFilter2 || destination == vital::constants::kDualFilters;
-  for (int i = 0; i < vital::kNumOscillators; ++i) {
-    if (oscillators_[i].get() == section) {
-      filter_section_1_->setOscillatorInput(i, filter1_on);
-      filter_section_2_->setOscillatorInput(i, filter2_on);
+  for (auto& filter : filters_)
+    filter->setOscillatorInput(section->index(), vital::constants::routesToVoiceFilter(destination, filter->voiceIndex()));
+}
+
+bool SynthesisInterface::filterSerialInputSelected(FilterSection* section, int source) {
+  const int destination = section->voiceIndex();
+  vital::VoiceFilterRouting routing;
+  for (int filter = 0; filter < vital::kNumFilters; ++filter) {
+    for (int input = 0; input < vital::kNumFilters; ++input) {
+      const bool replaced = (filter == source && input == destination) ||
+                            (filter == destination && input == source);
+      if (!replaced && filters_[filter]->hasFilterInput(input))
+        routing.connect(filter, input);
+    }
+  }
+
+  if (!routing.connect(destination, source))
+    return false;
+  filters_[source]->clearFilterInput(destination);
+  return true;
+}
+
+void SynthesisInterface::oscInputToggled(FilterSection* section, int index, bool on) {
+  oscillators_[index]->toggleFilterInput(section->voiceIndex(), on);
+}
+
+void SynthesisInterface::sampleInputToggled(FilterSection* section, int index, bool on) {
+  samplers_[index]->toggleFilterInput(section->voiceIndex(), on);
+}
+
+void SynthesisInterface::sampleDestinationChanged(SampleSection* section, int destination) {
+  for (int i = 0; i < vital::kNumSamplers; ++i) {
+    if (samplers_[i].get() == section) {
+      for (auto& filter : filters_)
+        filter->setSampleInput(i, vital::constants::routesToVoiceFilter(destination, filter->voiceIndex()));
+      break;
     }
   }
 }
 
-void SynthesisInterface::filterSerialSelected(FilterSection* section) {
-  if (section == filter_section_1_.get())
-    filter_section_2_->clearFilterInput();
+SynthSection* SynthesisInterface::moduleAt(int slot) const {
+  if (slot < kSamplerStart)
+    return oscillators_[slot].get();
+  if (slot < kFilterStart)
+    return samplers_[slot - kSamplerStart].get();
+  if (slot < kArpSlot)
+    return filters_[slot - kFilterStart].get();
+  if (slot == kArpSlot)
+    return arp_section_.get();
+  if (slot == kChordSlot)
+    return chord_section_.get();
+  return scale_section_.get();
+}
+
+std::string SynthesisInterface::moduleControl(int slot) const {
+  if (slot < kSamplerStart)
+    return "osc_" + std::to_string(slot + 1) + "_on";
+  if (slot < kFilterStart)
+    return vital::sampleControlPrefix(slot - kSamplerStart) + "on";
+  if (slot < kArpSlot)
+    return "filter_" + std::to_string(slot - kFilterStart + 1) + "_on";
+  if (slot == kArpSlot)
+    return "arp_1_on";
+  return slot == kChordSlot ? "chord_1_on" : "scale_1_on";
+}
+
+void SynthesisInterface::setAllValues(vital::control_map& controls) {
+  SynthSection::setAllValues(controls);
+  const auto rack_value = controls.find("voice_rack_slots");
+  rack_slots_ = rack_value == controls.end() ? -1 : int(rack_value->second->value());
+  if (rack_slots_ < 0)
+    rack_slots_ = 1;
+  for (int slot = 0; slot < kVoiceRackSize; ++slot) {
+    const auto on = controls.find(moduleControl(slot));
+    if (on != controls.end() && on->second->value() != 0)
+      rack_slots_ |= 1 << slot;
+  }
+  updateRack();
+}
+
+void SynthesisInterface::setModuleSlot(int slot, bool present) {
+  auto* parent = findParentComponentOfClass<SynthGuiInterface>();
+  if (parent == nullptr || slot < 0 || slot >= kVoiceRackSize)
+    return;
+  if (present)
+    rack_slots_ |= 1 << slot;
   else
-    filter_section_1_->clearFilterInput();
+    rack_slots_ &= ~(1 << slot);
+
+  auto* synth = parent->getSynth();
+  synth->valueChangedInternal("voice_rack_slots", rack_slots_);
+  const auto control = moduleControl(slot);
+  if (slot >= kArpSlot && slot < kScaleSlot && present) {
+    int other = slot == kArpSlot ? kChordSlot : kArpSlot;
+    auto other_control = moduleControl(other);
+    synth->valueChangedInternal(other_control, 0);
+    parent->updateGuiControl(other_control, 0);
+    moduleAt(other)->setActive(false);
+  }
+  synth->valueChangedInternal(control, present ? 1.0f : 0.0f);
+  parent->updateGuiControl(control, present ? 1.0f : 0.0f);
+  moduleAt(slot)->setActive(present);
+  if (!present && slot >= kFilterStart && slot < kArpSlot) {
+    const int removed = slot - kFilterStart;
+    for (int filter = 0; filter < vital::kNumFilters; ++filter) {
+      filters_[removed]->clearFilterInput(filter);
+      filters_[filter]->clearFilterInput(removed);
+    }
+  }
+  updateRack();
 }
 
-void SynthesisInterface::oscInputToggled(FilterSection* section, int index, bool on) {
-  int filter_index = section == filter_section_1_.get() ? 0 : 1;
-  oscillators_[index]->toggleFilterInput(filter_index, on);
+void SynthesisInterface::updateRack() {
+  for (int slot = 0; slot < kVoiceRackSize; ++slot)
+    moduleAt(slot)->setVisible(modulePresent(slot));
+  const int osc_mask = rack_slots_ & ((1 << vital::kNumOscillators) - 1);
+  const int sample_mask = (rack_slots_ >> kSamplerStart) & ((1 << vital::kNumSamplers) - 1);
+  const int filter_mask = (rack_slots_ >> kFilterStart) & ((1 << vital::kNumFilters) - 1);
+  for (auto& filter : filters_) {
+    filter->setRackInputs(osc_mask, sample_mask, filter_mask);
+    if (filter->getWidth() > 0)
+      filter->resized();
+  }
+  for (auto& oscillator : oscillators_)
+    oscillator->setFilterAvailability(filter_mask);
+  for (auto& sampler : samplers_)
+    sampler->setFilterAvailability(filter_mask);
+  last_background_height_ = 0;
+  resized();
 }
 
-void SynthesisInterface::sampleInputToggled(FilterSection* section, bool on) {
-  int filter_index = section == filter_section_1_.get() ? 0 : 1;
-  sample_section_->toggleFilterInput(filter_index, on);
+void SynthesisInterface::mouseDown(const MouseEvent& e) {
+  if (!e.mods.isPopupMenu())
+    return;
+
+  for (int slot = 0; slot < kVoiceRackSize; ++slot) {
+    auto* module = moduleAt(slot);
+    if (e.eventComponent != module || !modulePresent(slot))
+      continue;
+
+    PopupItems actions;
+    actions.addItem(slot, "Remove " + module->getName().toStdString());
+    showPopupSelector(this, getLocalPoint(module, e.getPosition()), actions,
+                      [this](int selection) { setModuleSlot(selection, false); });
+    return;
+  }
 }
 
-void SynthesisInterface::sampleDestinationChanged(SampleSection* section, int destination) {
-  bool filter1_on = destination == vital::constants::kFilter1 || destination == vital::constants::kDualFilters;
-  bool filter2_on = destination == vital::constants::kFilter2 || destination == vital::constants::kDualFilters;
-  filter_section_1_->setSampleInput(filter1_on);
-  filter_section_2_->setSampleInput(filter2_on);
+void SynthesisInterface::showRemoveModule() {
+  auto* full = findParentComponentOfClass<FullInterface>();
+  if (full == nullptr)
+    return;
+  PopupItems modules;
+  for (int slot = 0; slot < kVoiceRackSize; ++slot) {
+    if (modulePresent(slot))
+      modules.addItem(slot, moduleAt(slot)->getName().toStdString());
+  }
+  full->showRackMenu("Remove voice module", modules, [this](int slot) { setModuleSlot(slot, false); });
 }
 
+void SynthesisInterface::showAddModule() {
+  auto* full = findParentComponentOfClass<FullInterface>();
+  if (full == nullptr)
+    return;
+  PopupItems items;
+  for (int slot = 0; slot < kVoiceRackSize; ++slot) {
+    if (modulePresent(slot))
+      continue;
+    const auto label = slot == kArpSlot ? "Arpeggiator" : slot == kChordSlot ? "Chord" :
+                       slot == kScaleSlot ? "Scale" : slot < kSamplerStart ? "Oscillator" :
+                       slot < kFilterStart ? "Sampler" : "Filter";
+    items.addItem(slot, label);
+    if (slot < kSamplerStart)
+      slot = kSamplerStart - 1;
+    else if (slot < kFilterStart)
+      slot = kFilterStart - 1;
+    else if (slot < kArpSlot)
+      slot = kArpSlot - 1;
+  }
+  full->showRackMenu("Add voice module", items, [this](int slot) {
+    setModuleSlot(slot, true);
+    if (auto* component = moduleAt(slot))
+      scrollBy(component->getY() - viewport_->getViewPositionY() - add_module_->getHeight());
+  });
+}

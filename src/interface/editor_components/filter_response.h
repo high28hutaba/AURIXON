@@ -79,7 +79,14 @@ class FilterResponse : public OpenGlLineRenderer {
     void mouseExit(const MouseEvent& e) override;
     void mouseWheelMove(const MouseEvent& e, const MouseWheelDetails& wheel) override;
 
-    void setActive(bool active) { active_ = active; }
+    void setActive(bool active) {
+      // The curve is rebuilt only when the filter state changes. A panel that was
+      // drawn while switched off has already consumed that change, so activation
+      // forces one rebuild or the response stays blank.
+      if (active && !active_)
+        last_filter_style_ = -1;
+      active_ = active;
+    }
     void setModel(vital::constants::FilterModel model) { filter_model_ = model; }
     void setStyle(int style) { filter_state_.style = style; }
 

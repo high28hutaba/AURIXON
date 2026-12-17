@@ -19,6 +19,7 @@
 #include "wave_frame.h"
 #include "wave_source.h"
 #include "wavetable.h"
+#include "wavetable_component_factory.h"
 
 int WavetableGroup::getComponentIndex(WavetableComponent* component) {
   for (int i = 0; i < components_.size(); ++i) {
@@ -124,8 +125,21 @@ void WavetableGroup::jsonToState(json data) {
 
   json json_components = data["components"];
   for (json json_component : json_components) {
-    std::string type = json_component["type"];
-    WavetableComponent* component = WavetableComponentFactory::createComponent(type);
+    WavetableComponent* component = nullptr;
+    if (json_component.count("type")) {
+      const json& type = json_component["type"];
+      if (type.is_string())
+        component = WavetableComponentFactory::createComponent(type.get<std::string>());
+      else if (type.is_number_integer())
+        component = WavetableComponentFactory::createComponent(
+            WavetableComponentFactory::getLegacyTypeName(type.get<int>()));
+    }
+
+    // An unknown component used to abort the whole table. Skip it instead so a
+    // single unreadable strip does not take the rest of the wavetable with it.
+    if (component == nullptr)
+      continue;
+
     component->jsonToState(json_component);
     addComponent(component);
   }

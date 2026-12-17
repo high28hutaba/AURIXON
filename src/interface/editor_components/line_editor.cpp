@@ -786,6 +786,25 @@ void LineEditor::renderPoints(OpenGlWrapper& open_gl, bool animate) {
   if (!active_)
     center = findColour(Skin::kWidgetPrimaryDisabled, true);
 
+  const bool gradient = active_ && !findColour(Skin::kThemeLighting, true).isTransparent();
+  point_circles_.setModColor(gradient ? Colours::white : Colours::transparentBlack);
+  if (gradient && getWidth() > 0 && getHeight() > 0) {
+    const Colour tl = findColour(Skin::kCurveStrokeTopLeft, true);
+    const Colour tr = findColour(Skin::kCurveStrokeTopRight, true);
+    const Colour bl = findColour(Skin::kCurveStrokeBottomLeft, true);
+    const Colour br = findColour(Skin::kCurveStrokeBottomRight, true);
+    for (int i = 0; i < model_->getNumPoints(); ++i) {
+      const auto point = pairToPoint(model_->getPoint(i));
+      const float x = jlimit(0.0f, 1.0f, padX(getWidth() * point.x) / getWidth());
+      const float y = jlimit(0.0f, 1.0f, 1.0f - padY(getHeight() * point.y) / getHeight());
+      const Colour tint = bl.interpolatedWith(br, x).interpolatedWith(tl.interpolatedWith(tr, x), y);
+      point_circles_.setShaderValue(i, tint.getFloatRed(), 0);
+      point_circles_.setShaderValue(i, tint.getFloatGreen(), 1);
+      point_circles_.setShaderValue(i, tint.getFloatBlue(), 2);
+      point_circles_.setShaderValue(i, tint.getFloatAlpha(), 3);
+    }
+  }
+
   Colour background = findColour(Skin::kWidgetBackground, true);
   point_circles_.setColor(center);
   point_circles_.setAltColor(background);

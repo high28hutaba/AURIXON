@@ -99,6 +99,10 @@ namespace vital {
       static const ValueDetails random_lfo_parameter_list[];
       static const ValueDetails filter_parameter_list[];
       static const ValueDetails osc_parameter_list[];
+      static const ValueDetails rack_parameter_list[];
+      static const ValueDetails arp_parameter_list[];
+      static const ValueDetails chord_parameter_list[];
+      static const ValueDetails scale_parameter_list[];
       static const ValueDetails mod_parameter_list[];
 
     private:

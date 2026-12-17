@@ -43,6 +43,11 @@ class DistortionFilterResponse : public OpenGlLineRenderer {
       last_mouse_position_ = e.getPosition();
     }
 
+    void mouseDoubleClick(const MouseEvent& e) override {
+      if (SynthSection* section = findParentComponentOfClass<SynthSection>())
+        section->toggleGraphExpanded();
+    }
+
     void mouseDrag(const MouseEvent& e) override {
       Point<int> delta = e.getPosition() - last_mouse_position_;
       last_mouse_position_ = e.getPosition();
@@ -108,7 +113,7 @@ class DistortionSection : public SynthSection {
   public:
     static constexpr int kViewerResolution = 124;
 
-    DistortionSection(String name, const vital::output_map& mono_modulations);
+    DistortionSection(String name, const vital::output_map& mono_modulations, int instance = 0);
     virtual ~DistortionSection();
 
     void paintBackground(Graphics& g) override;
@@ -116,11 +121,15 @@ class DistortionSection : public SynthSection {
     void resized() override;
     void setActive(bool active) override;
     void sliderValueChanged(Slider* changed_slider) override;
+    void buttonClicked(Button* button) override;
     void setAllValues(vital::control_map& controls) override;
     void setFilterActive(bool active);
 
   private:
+    void paintGraphChrome(Graphics& g);
+
     std::unique_ptr<SynthButton> on_;
+    std::unique_ptr<OpenGlShapeButton> expand_;
     std::unique_ptr<TextSelector> type_;
     std::unique_ptr<TextSelector> filter_order_;
     std::unique_ptr<SynthSlider> drive_;
@@ -130,6 +139,8 @@ class DistortionSection : public SynthSection {
     std::unique_ptr<SynthSlider> filter_blend_;
     std::unique_ptr<DistortionViewer> distortion_viewer_;
     std::unique_ptr<DistortionFilterResponse> filter_response_;
+    Rectangle<int> curve_area_;
+    Rectangle<int> response_area_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DistortionSection)
 };

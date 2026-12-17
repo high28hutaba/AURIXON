@@ -86,9 +86,12 @@ void CurveLookAndFeel::drawCurve(Graphics& g, Slider& slider, int x, int y, int 
     }
   }
 
+  // Vital 1.6.4 draws an idle curve in the same grey as a knob that is not
+  // touched (#3E4A59 in Neo Minimal) and only takes the accent once the curve is
+  // moved, so the disabled state borrows the rotary's unselected colour.
   Colour line = slider.findColour(Skin::kRotaryArc, true);
   if (!active)
-    line = slider.findColour(Skin::kWidgetPrimaryDisabled, true);
+    line = slider.findColour(Skin::kRotaryArcUnselectedDisabled, true);
 
   g.setColour(line);
   g.strokePath(path, stroke);

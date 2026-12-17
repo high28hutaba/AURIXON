@@ -167,7 +167,7 @@ void WavetableComponentList::positionGroups() {
   viewport_.setScrollBarThickness(0.0f);
   viewport_.setBounds(0, 0, getWidth(), getHeight());
 
-  float rounding = findValue(Skin::kLabelBackgroundRounding);
+  float rounding = findValue(Skin::kLabelBackgroundRounding) * 0.5f;
   component_backgrounds_.setRounding(rounding);
 
   int total_rows = 0;

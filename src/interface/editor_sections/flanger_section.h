@@ -33,7 +33,7 @@ class FlangerResponse : public OpenGlLineRenderer {
     static constexpr int kDefaultVisualSampleRate = 200000;
     static constexpr int kCombAlternatePeriod = 2;
 
-    FlangerResponse(const vital::output_map& mono_modulations);
+    FlangerResponse(const vital::output_map& mono_modulations, const std::string& frequency_name);
     virtual ~FlangerResponse();
 
     void init(OpenGlWrapper& open_gl) override;
@@ -42,6 +42,11 @@ class FlangerResponse : public OpenGlLineRenderer {
 
     void mouseDown(const MouseEvent& e) override {
       last_mouse_position_ = e.getPosition();
+    }
+
+    void mouseDoubleClick(const MouseEvent& e) override {
+      if (SynthSection* section = findParentComponentOfClass<SynthSection>())
+        section->toggleGraphExpanded();
     }
 
     void mouseDrag(const MouseEvent& e) override {
@@ -95,6 +100,7 @@ class FlangerResponse : public OpenGlLineRenderer {
     SynthSlider* mix_slider_;
 
     const vital::StatusOutput* flanger_frequency_;
+    std::string frequency_name_;
     vital::Output* feedback_output_;
     vital::Output* mix_output_;
 
@@ -109,16 +115,20 @@ class FlangerResponse : public OpenGlLineRenderer {
 
 class FlangerSection : public SynthSection {
   public:
-    FlangerSection(String name, const vital::output_map& mono_modulations);
+    FlangerSection(String name, const vital::output_map& mono_modulations, int instance = 0);
     virtual ~FlangerSection();
 
     void paintBackground(Graphics& g) override;
     void paintBackgroundShadow(Graphics& g) override { if (isActive()) paintTabShadow(g); }
     void resized() override;
     void setActive(bool active) override;
+    void buttonClicked(Button* button) override;
 
   private:
+    void paintGraphChrome(Graphics& g);
+
     std::unique_ptr<SynthButton> on_;
+    std::unique_ptr<OpenGlShapeButton> expand_;
     std::unique_ptr<SynthSlider> frequency_;
     std::unique_ptr<SynthSlider> tempo_;
     std::unique_ptr<TempoSelector> sync_;
@@ -129,6 +139,7 @@ class FlangerSection : public SynthSection {
     std::unique_ptr<SynthSlider> dry_wet_;
 
     std::unique_ptr<FlangerResponse> flanger_response_;
+    Rectangle<int> graph_area_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(FlangerSection)
 };

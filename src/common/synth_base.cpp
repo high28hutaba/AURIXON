@@ -24,6 +24,7 @@
 #include "startup.h"
 #include "synth_gui_interface.h"
 #include "synth_parameters.h"
+#include "synth_strings.h"
 #include "utils.h"
 
 SynthBase::SynthBase() : expired_(false) {
@@ -64,8 +65,12 @@ SynthBase::SynthBase() : expired_(false) {
 SynthBase::~SynthBase() { }
 
 void SynthBase::valueChanged(const std::string& name, vital::mono_float value) {
-  controls_[name]->set(value);
+  auto control = controls_.find(name);
+  if (control == controls_.end() || control->second == nullptr)
+    return;
+  control->second->set(value);
 }
+
 
 void SynthBase::valueChangedInternal(const std::string& name, vital::mono_float value) {
   valueChanged(name, value);
@@ -287,8 +292,8 @@ WavetableCreator* SynthBase::getWavetableCreator(int index) {
   return wavetable_creators_[index].get();
 }
 
-vital::Sample* SynthBase::getSample() {
-  return engine_->getSample();
+vital::Sample* SynthBase::getSample(int index) {
+  return engine_->getSample(index);
 }
 
 LineGenerator* SynthBase::getLfoSource(int index) {
@@ -309,7 +314,8 @@ void SynthBase::initEngine() {
     for (int i = 0; i < vital::kNumOscillators; ++i)
       getWavetableCreator(i)->init();
 
-    engine_->getSample()->init();
+    for (int index = 0; index < vital::kNumSamplers; ++index)
+      engine_->getSample(index)->init();
   }
 
   for (int i = 0; i < vital::kNumLfos; ++i)
@@ -698,6 +704,51 @@ void SynthBase::setAuthor(const String& author) {
   save_info_["author"] = author;
 }
 
+void SynthBase::copyEffectInstance(int type_index, int from_instance, int to_instance) {
+  if (type_index < 0 || type_index >= vital::constants::kNumEffects)
+    return;
+  if (from_instance == to_instance || from_instance < 0 || to_instance < 0)
+    return;
+
+  std::string start = strings::kEffectOrder[type_index] + "_";
+  std::vector<std::string> base_names;
+  for (auto& control : controls_) {
+    if (control.first.compare(0, start.size(), start) != 0)
+      continue;
+    // Names that already carry an instance number are copies, not bases.
+    if (vital::controlInstanceName(control.first, 1) == control.first)
+      continue;
+    base_names.push_back(control.first);
+  }
+
+  for (const std::string& base : base_names) {
+    std::string from = vital::controlInstanceName(base, from_instance);
+    std::string to = vital::controlInstanceName(base, to_instance);
+    auto from_control = controls_.find(from);
+    if (from_control == controls_.end() || controls_.count(to) == 0)
+      continue;
+    valueChangedInternal(to, from_control->second->value());
+  }
+}
+
+void SynthBase::resetEffectInstance(int type_index, int instance) {
+  if (type_index < 0 || type_index >= vital::constants::kNumEffects || instance < 0)
+    return;
+
+  std::string start = strings::kEffectOrder[type_index] + "_";
+  for (auto& control : controls_) {
+    if (control.first.compare(0, start.size(), start) != 0)
+      continue;
+    if (vital::controlInstanceName(control.first, 1) == control.first)
+      continue;
+
+    std::string name = vital::controlInstanceName(control.first, instance);
+    if (controls_.count(name) == 0)
+      continue;
+    valueChangedInternal(name, vital::Parameters::getDetails(control.first).default_value);
+  }
+}
+
 void SynthBase::setComments(const String& comments) {
   save_info_["comments"] = comments;
 }
@@ -737,10 +788,22 @@ String SynthBase::getMacroName(int index) {
   return name;
 }
 
-const vital::StereoMemory* SynthBase::getEqualizerMemory() {
+const vital::StereoMemory* SynthBase::getEqualizerMemory(int instance) {
   if (engine_)
-    return engine_->getEqualizerMemory();
+    return engine_->getEqualizerMemory(instance);
   return nullptr;
+}
+
+int SynthBase::getArpStep() {
+  if (engine_)
+    return engine_->getArpStep();
+  return -1;
+}
+
+int SynthBase::getArpNote() {
+  if (engine_)
+    return engine_->getArpNote();
+  return -1;
 }
 
 vital::ModulationConnectionBank& SynthBase::getModulationBank() {

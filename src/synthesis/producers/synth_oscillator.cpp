@@ -534,7 +534,8 @@ namespace vital {
       Processor(kNumInputs, kNumOutputs), random_generator_(-1.0f, 1.0f),
       transpose_quantize_(0), last_quantized_transpose_(0.0f), last_quantize_ratio_(1.0f),
       unison_(1), active_oscillators_(2), wavetable_(wavetable), wavetable_version_(wavetable->getVersion()),
-      first_mod_oscillator_(nullptr), second_mod_oscillator_(nullptr), sample_(nullptr),
+      first_mod_oscillator_(std::make_shared<Output*>(nullptr)), second_mod_oscillator_(nullptr),
+      sample_(std::make_shared<Output*>(nullptr)),
       fourier_frames1_(), fourier_frames2_() {
     pan_amplitude_ = 0.0f;
     center_amplitude_ = 0.0f;
@@ -790,8 +791,9 @@ namespace vital {
       int last_harmonic = std::max<int>(0, WaveFrame::kWaveformSize * futils::exp2(-bin_shift));
       last_harmonic = std::min(last_harmonic, WaveFrame::kWaveformSize / 2);
 
+      const auto* random_values = RandomValues::instance()->buffer(voice_block_.random_amplitude_pattern);
       spectralMorph(wavetable_data, table_index, fourier_buffer,
-                    fourier_transform_.get(), shift, last_harmonic, RandomValues::instance()->buffer());
+                    fourier_transform_.get(), shift, last_harmonic, random_values);
       wave_buffers_[buffer_index] = ((mono_float*)fourier_buffer) + poly_float::kSize - 1;
 
       if (i == index && morph_amount[i] == morph_amount[i + 1] && wave_index[i] == wave_index[i + 1]) {
@@ -1120,7 +1122,8 @@ namespace vital {
   
   void SynthOscillator::runSpectralMorph(SpectralMorph morph_type, float morph_amount,
                                          const Wavetable::WavetableData* wavetable_data,
-                                         int wavetable_index, poly_float* dest, FourierTransform* transform) {
+                                         int wavetable_index, poly_float* dest, FourierTransform* transform,
+                                         int random_amplitude_pattern) {
     int h = Wavetable::kNumHarmonics;
     switch (morph_type) {
       case kVocode:
@@ -1138,7 +1141,8 @@ namespace vital {
         break;
       case kRandomAmplitudes:
         randomAmplitudeMorph(wavetable_data, wavetable_index,
-                             dest, transform, morph_amount, h, RandomValues::instance()->buffer());
+                             dest, transform, morph_amount, h,
+                             RandomValues::instance()->buffer(random_amplitude_pattern));
         break;
       case kShepardTone:
         shepardMorph(wavetable_data, wavetable_index, dest, transform, morph_amount, h, nullptr);
@@ -1221,6 +1225,8 @@ namespace vital {
     setDistortionValues(distortion_type);
     voice_block_.phase_inc_buffer = phase_inc_buffer_->buffer;
     voice_block_.spectral_morph = spectral_morph;
+    voice_block_.random_amplitude_pattern = spectral_morph == kRandomAmplitudes ?
+                                           int(input(kRandomAmplitudePattern)->at(0)[0]) : 0;
 
     switch (distortion_type) {
       case kSync:
@@ -1247,9 +1253,9 @@ namespace vital {
         if (distortion_type == kFmOscillatorB)
           voice_block_.modulation_buffer = second_mod_oscillator_->buffer;
         else if (distortion_type == kFmSample)
-          voice_block_.modulation_buffer = sample_->buffer;
+          voice_block_.modulation_buffer = (*sample_)->buffer;
         else
-          voice_block_.modulation_buffer = first_mod_oscillator_->buffer;
+          voice_block_.modulation_buffer = (*first_mod_oscillator_)->buffer;
         
         if (left_active && right_active)
           processOscillators<fmPhase, passThroughWindow>(num_samples, distortion_type);
@@ -1264,9 +1270,9 @@ namespace vital {
         if (distortion_type == kRmOscillatorB)
           voice_block_.modulation_buffer = second_mod_oscillator_->buffer;
         else if (distortion_type == kRmSample)
-          voice_block_.modulation_buffer = sample_->buffer;
+          voice_block_.modulation_buffer = (*sample_)->buffer;
         else
-          voice_block_.modulation_buffer = first_mod_oscillator_->buffer;
+          voice_block_.modulation_buffer = (*first_mod_oscillator_)->buffer;
 
         if (left_active && right_active)
           processOscillators<passThroughPhase, rmWindow>(num_samples, distortion_type);

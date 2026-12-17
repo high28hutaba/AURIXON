@@ -1,4 +1,4 @@
-/* Copyright 2013-2019 Matt Tytel
+﻿/* Copyright 2013-2019 Matt Tytel
  *
  * vital is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,6 +17,8 @@
 #include "line_generator.h"
 #include "poly_utils.h"
 #include "futils.h"
+
+#include <cmath>
 
 LineGenerator::LineGenerator(int resolution) : points_(), powers_(), num_points_(2), resolution_(resolution),
                                                loop_(false), smooth_(false), linear_(true), render_count_(0) {
@@ -162,7 +164,63 @@ void LineGenerator::jsonToState(json data) {
   render();
 }
 
+void LineGenerator::updateShapeName() {
+  // Only a name that claims one of the built-in curves can be wrong. A name
+  // loaded from a file or typed by the user is left alone.
+  static const char* kBuiltInNames[] = { "Linear", "Triangle", "Square", "Sin",
+                                          "Saw Up", "Saw Down" };
+  bool built_in = false;
+  for (const char* built_in_name : kBuiltInNames) {
+    if (name_ == built_in_name) {
+      built_in = true;
+      break;
+    }
+  }
+  if (!built_in)
+    return;
+
+  // The point lists each init writes, in the same order.
+  static const std::pair<float, float> kLinear[] = { { 0.0f, 1.0f }, { 1.0f, 0.0f } };
+  static const std::pair<float, float> kTriangle[] = { { 0.0f, 1.0f }, { 0.5f, 0.0f }, { 1.0f, 1.0f } };
+  static const std::pair<float, float> kSquare[] = {
+      { 0.0f, 1.0f }, { 0.0f, 0.0f }, { 0.5f, 0.0f }, { 0.5f, 1.0f }, { 1.0f, 1.0f } };
+  static const std::pair<float, float> kSin[] = { { 0.0f, 1.0f }, { 0.5f, 0.0f }, { 1.0f, 1.0f } };
+  static const std::pair<float, float> kSawUp[] = { { 0.0f, 1.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f } };
+  static const std::pair<float, float> kSawDown[] = { { 0.0f, 0.0f }, { 1.0f, 1.0f }, { 1.0f, 0.0f } };
+
+  struct ShapeCheck {
+    const std::pair<float, float>* points;
+    int num_points;
+  };
+  static const ShapeCheck kShapes[] = {
+      { kLinear, 2 }, { kTriangle, 3 }, { kSquare, 5 },
+      { kSin, 3 }, { kSawUp, 3 }, { kSawDown, 3 }
+  };
+
+  static constexpr float kTolerance = 1.0e-4f;
+  for (const ShapeCheck& shape : kShapes) {
+    if (shape.num_points != num_points_)
+      continue;
+
+    bool matches = true;
+    for (int i = 0; i < num_points_ && matches; ++i) {
+      if (fabsf(points_[i].first - shape.points[i].first) > kTolerance ||
+          fabsf(points_[i].second - shape.points[i].second) > kTolerance)
+        matches = false;
+    }
+
+    // Sin and Triangle share the same point list, so a match here means the
+    // points are still one of the built-ins and the name is not a lie. Which of
+    // the two it calls itself is decided by smooth_, not by this check.
+    if (matches)
+      return;
+  }
+
+  name_ = "Custom";
+}
+
 void LineGenerator::render() {
+  updateShapeName();
   render_count_++;
 
   int point_index = 0;

@@ -50,6 +50,7 @@ class SynthPresetSelector : public SynthSection,
       kOpenSkinDesigner,
       kLoadSkin,
       kClearSkin,
+      kAboutAurixon,
       kLogOut,
       kLogIn,
       kNumMenuItems
@@ -73,6 +74,7 @@ class SynthPresetSelector : public SynthSection,
 
     void showPopupMenu(Component* anchor);
     void showAlternatePopupMenu(Component* anchor);
+    void loadPresetFromMenu(File preset);
 
     void setModified(bool modified);
     void setSaveSection(SaveSection* save_section) { save_section_ = save_section; }

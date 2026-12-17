@@ -20,22 +20,22 @@
 
 namespace vital {
 
-  SampleModule::SampleModule() : SynthModule(kNumInputs, kNumOutputs), on_(nullptr) {
+  SampleModule::SampleModule(int index) : SynthModule(kNumInputs, kNumOutputs), prefix_(sampleControlPrefix(index)), on_(nullptr) {
     sampler_ = new SampleSource();
     was_on_ = std::make_shared<bool>(true);
   }
 
   void SampleModule::init() {
-    on_ = createBaseControl("sample_on");
-    Value* random_phase = createBaseControl("sample_random_phase");
-    Value* loop = createBaseControl("sample_loop");
-    Value* bounce = createBaseControl("sample_bounce");
-    Value* keytrack = createBaseControl("sample_keytrack");
-    Value* transpose_quantize = createBaseControl("sample_transpose_quantize");
-    Output* transpose = createPolyModControl("sample_transpose");
-    Output* tune = createPolyModControl("sample_tune");
-    Output* level = createPolyModControl("sample_level", true, true);
-    Output* pan = createPolyModControl("sample_pan");
+    on_ = createBaseControl(prefix_ + "on");
+    Value* random_phase = createBaseControl(prefix_ + "random_phase");
+    Value* loop = createBaseControl(prefix_ + "loop");
+    Value* bounce = createBaseControl(prefix_ + "bounce");
+    Value* keytrack = createBaseControl(prefix_ + "keytrack");
+    Value* transpose_quantize = createBaseControl(prefix_ + "transpose_quantize");
+    Output* transpose = createPolyModControl(prefix_ + "transpose");
+    Output* tune = createPolyModControl(prefix_ + "tune");
+    Output* level = createPolyModControl(prefix_ + "level", true, true);
+    Output* pan = createPolyModControl(prefix_ + "pan");
 
     sampler_->useInput(input(kReset), SampleSource::kReset);
     sampler_->useInput(input(kMidi), SampleSource::kMidi);

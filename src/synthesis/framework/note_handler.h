@@ -18,7 +18,30 @@
 
 #include "common.h"
 
+#include <array>
+#include <cstdint>
+
 namespace vital {
+  struct KeyboardNoteState {
+    static constexpr int kNotesPerWord = 32;
+    static constexpr int kNumWords = (kMidiSize + kNotesPerWord - 1) / kNotesPerWord;
+    using NoteMask = std::array<std::uint32_t, kNumWords>;
+    enum Layer { kPlaying, kChord, kArp, kChordInput, kNumLayers };
+
+    std::array<NoteMask, kNumLayers> notes {};
+    unsigned int scale_pitch_classes = 0;
+    bool uses_transformed_notes = false;
+
+    void addNote(Layer layer, int midi) {
+      if (midi >= 0 && midi < kMidiSize)
+        notes[layer][midi / kNotesPerWord] |= std::uint32_t{1} << (midi % kNotesPerWord);
+    }
+
+    bool hasNote(Layer layer, int midi) const {
+      return (notes[layer][midi / kNotesPerWord] & (std::uint32_t{1} << (midi % kNotesPerWord))) != 0;
+    }
+  };
+
 
   class NoteHandler {
     public:

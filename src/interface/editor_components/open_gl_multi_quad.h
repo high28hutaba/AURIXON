@@ -146,6 +146,8 @@ class OpenGlMultiQuad : public OpenGlComponent {
 
     void setShaderValue(int i, float shader_value, int value_index = 0) {
       VITAL_ASSERT(i < max_quads_);
+      if (i < 0 || i >= max_quads_)
+        return;
       int index = i * kNumFloatsPerQuad + 6 + value_index;
       data_[index] = shader_value;
       data_[kNumFloatsPerVertex + index] = shader_value;
@@ -155,6 +157,8 @@ class OpenGlMultiQuad : public OpenGlComponent {
     }
 
     void setDimensions(int i, float quad_width, float quad_height, float full_width, float full_height) {
+      if (i < 0 || i >= max_quads_)
+        return;
       int index = i * kNumFloatsPerQuad;
       float w = quad_width * full_width / 2.0f;
       float h = quad_height * full_height / 2.0f;
@@ -171,6 +175,8 @@ class OpenGlMultiQuad : public OpenGlComponent {
 
     void setQuadHorizontal(int i, float x, float w) {
       VITAL_ASSERT(i < max_quads_);
+      if (i < 0 || i >= max_quads_)
+        return;
       int index = i * kNumFloatsPerQuad;
       data_[index] = x;
       data_[kNumFloatsPerVertex + index] = x;
@@ -182,6 +188,8 @@ class OpenGlMultiQuad : public OpenGlComponent {
 
     void setQuadVertical(int i, float y, float h) {
       VITAL_ASSERT(i < max_quads_);
+      if (i < 0 || i >= max_quads_)
+        return;
       int index = i * kNumFloatsPerQuad;
       data_[index + 1] = y;
       data_[kNumFloatsPerVertex + index + 1] = y + h;
@@ -193,6 +201,10 @@ class OpenGlMultiQuad : public OpenGlComponent {
 
     void setQuad(int i, float x, float y, float w, float h) {
       VITAL_ASSERT(i < max_quads_);
+      // VITAL_ASSERT compiles out in release, so the check has to be real: an
+      // index past the allocation writes over the heap.
+      if (i < 0 || i >= max_quads_)
+        return;
       int index = i * kNumFloatsPerQuad;
       data_[index] = x;
       data_[index + 1] = y;
@@ -232,6 +244,12 @@ class OpenGlMultiQuad : public OpenGlComponent {
       scissor_component_ = scissor_component;
     }
 
+    // Grows the glViewport by this fraction of the component size on every
+    // side, so quads scaled past -1..1 actually rasterise.
+    void setViewportExpansion(float expansion) {
+      viewport_expansion_ = expansion;
+    }
+
     OpenGLShaderProgram* shader() { return shader_; }
 
     void setAdditive(bool additive) { additive_blending_ = additive; }
@@ -246,6 +264,7 @@ class OpenGlMultiQuad : public OpenGlComponent {
   protected:
     Component* target_component_;
     Component* scissor_component_;
+    float viewport_expansion_ = 0.0f;
     Shaders::FragmentShader fragment_shader_;
     int max_quads_;
     int num_quads_;

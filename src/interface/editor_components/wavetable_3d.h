@@ -53,7 +53,7 @@ class Wavetable3d : public OpenGlComponent, public AudioFileDropSource {
                             float wave_range_x, float frame_range_x, float wave_range_y, float frame_range_y,
                             float start_x, float start_y, float offset_x, float offset_y);
   
-    static void paint3dBackground(Graphics& g, vital::Wavetable* wavetable, bool active,
+    static void paint3dBackground(Graphics& g, vital::Wavetable* wavetable, bool active, bool themed,
                                   Colour background_color, Colour wave_color1, Colour wave_color2,
                                   float width, float height,
                                   float wave_height_percent,
@@ -118,6 +118,7 @@ class Wavetable3d : public OpenGlComponent, public AudioFileDropSource {
     void setRenderType(RenderType render_type);
     RenderType getRenderType() const { return render_type_; }
     void setSpectralMorphType(int spectral_morph_type) { spectral_morph_type_ = spectral_morph_type; }
+    void setRandomAmplitudePatternSlider(SynthSlider* slider) { random_amplitude_pattern_slider_ = slider; }
     void setDistortionType(int distortion_type) { distortion_type_ = distortion_type; }
 
     void respondToMenuCallback(int option);
@@ -143,7 +144,15 @@ class Wavetable3d : public OpenGlComponent, public AudioFileDropSource {
 
     void addListener(Listener* listener) { listeners_.push_back(listener); }
     void setLoadingWavetable(bool loading) { loading_wavetable_ = loading; }
-    void setDirty() { last_spectral_morph_type_ = -1; }
+    void setDirty() {
+      last_spectral_morph_type_ = -1;
+      last_distortion_type_ = -1;
+      last_render_type_ = kNumRenderTypes;
+      last_loading_wavetable_ = !loading_wavetable_;
+      last_wavetable_version_ = -1;
+      left_line_renderer_.setDirty();
+      right_line_renderer_.setDirty();
+    }
     vital::Wavetable* getWavetable() { return wavetable_; }
 
   private:
@@ -186,6 +195,8 @@ class Wavetable3d : public OpenGlComponent, public AudioFileDropSource {
     std::pair<vital::Output*, vital::Output*> distortion_phase_outputs_;
 
     int last_spectral_morph_type_;
+    int random_amplitude_pattern_ = 0;
+    SynthSlider* random_amplitude_pattern_slider_ = nullptr;
     int last_distortion_type_;
     int spectral_morph_type_;
     int distortion_type_;
@@ -209,6 +220,7 @@ class Wavetable3d : public OpenGlComponent, public AudioFileDropSource {
     bool animate_;
     bool loading_wavetable_;
     bool last_loading_wavetable_;
+    int last_wavetable_version_;
     RenderType render_type_;
     RenderType last_render_type_;
     bool active_;

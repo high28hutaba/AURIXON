@@ -32,6 +32,8 @@
 #include "wavetable_overlay_factory.h"
 #include "wavetable_component_overlay.h"
 
+#include <cmath>
+
 namespace {
   void barViewerCallback(int result, WavetableEditSection* edit_section) {
     if (result == WavetableEditSection::kCancel)
@@ -93,6 +95,9 @@ namespace {
       wavetable_edit_section->exportToWav();
     else if (result == WavetableEditSection::kResynthesizeWavetable)
       wavetable_edit_section->resynthesizeToWavetable();
+    else if (result >= WavetableEditSection::kTransformNormalize &&
+             result <= WavetableEditSection::kTransformRandomPhase)
+      wavetable_edit_section->applyTransform(result);
   }
 }
 
@@ -412,6 +417,14 @@ void WavetableEditSection::showPopupMenu() {
   options.addItem(kExportWavetable, "Export Wavetable");
   options.addItem(kExportWav, "Export to .wav File");
   options.addItem(kResynthesizeWavetable, "Synthesize Preset to Table");
+  options.addItem(kTransformNormalize, "Normalize Table");
+  options.addItem(kTransformInvert, "Invert Phase");
+  options.addItem(kTransformReverse, "Reverse Time");
+  options.addItem(kTransformRemoveDc, "Remove DC Offset");
+  options.addItem(kTransformShiftQuarter, "Shift Phase 90 Degrees");
+  options.addItem(kTransformShiftHalf, "Shift Phase 180 Degrees");
+  options.addItem(kTransformSmooth, "Smooth Frames");
+  options.addItem(kTransformRandomPhase, "Randomize Phase");
 
   showPopupSelector(this, Point<int>(menu_button_->getX(), menu_button_->getBottom()), options,
                                      [=](int selection) { menuCallback(selection, this); });
@@ -627,7 +640,8 @@ void WavetableEditSection::exportToWav() {
 
 void WavetableEditSection::loadFile(const File& wavetable_file) {
   clear();
-  if (wavetable_file.getFileExtension() == ".wav") {
+  String extension = wavetable_file.getFileExtension().toLowerCase();
+  if (extension == ".wav" || extension == ".flac") {
     FileInputStream* input_stream = new FileInputStream(wavetable_file);
     loadAudioAsWavetable(wavetable_file.getFileNameWithoutExtension(), input_stream,
                          WavetableCreator::kWavetableSplice);
@@ -640,6 +654,14 @@ void WavetableEditSection::loadFile(const File& wavetable_file) {
       wavetable_creator_->jsonToState(wavetable_data);
     }
     catch (const json::exception& e) {
+      // Leaving the editor half cleared means the oscillator keeps whatever
+      // wave it had while the timeline shows nothing. Render Init instead so
+      // both sides show the same table.
+      wavetable_creator_->clear();
+      wavetable_creator_->loadDefaultCreator();
+      wavetable_creator_->render();
+      setPresetSelectorText();
+      reset();
       return;
     }
 
@@ -658,7 +680,11 @@ void WavetableEditSection::loadWavetable(json& wavetable_data) {
   try {
     wavetable_creator_->jsonToState(wavetable_data);
   }
-  catch (const json::exception& e) { }
+  catch (const json::exception& e) {
+    wavetable_creator_->clear();
+    wavetable_creator_->loadDefaultCreator();
+    wavetable_creator_->render();
+  }
   reset();
 }
 
@@ -702,6 +728,111 @@ void WavetableEditSection::resynthesizeToWavetable() {
     file_source->setWindowSize(sample_rate / vital::utils::midiNoteToFrequency(kResynthesizeNote));
   wavetable_creator_->render();
   reset();
+}
+
+void WavetableEditSection::applyTransform(int transform) {
+  static constexpr int kSize = vital::WaveFrame::kWaveformSize;
+  static constexpr float kTwoPi = 6.28318530718f;
+
+  wavetable_creator_->render();
+
+  vital::Wavetable* table = wavetable_creator_->getWavetable();
+  if (table == nullptr)
+    return;
+
+  int num_frames = table->numFrames();
+  if (num_frames <= 0)
+    return;
+
+  std::vector<vital::WaveFrame> frames(num_frames);
+  for (int f = 0; f < num_frames; ++f) {
+    frames[f].index = f;
+    frames[f].loadTimeDomain(table->getBuffer(f));
+  }
+
+  if (transform == kTransformSmooth) {
+    std::vector<vital::WaveFrame> smoothed(num_frames);
+    for (int f = 0; f < num_frames; ++f) {
+      int prev = std::max(0, f - 1);
+      int next = std::min(num_frames - 1, f + 1);
+      smoothed[f].index = f;
+      for (int s = 0; s < kSize; ++s) {
+        smoothed[f].time_domain[s] = 0.25f * frames[prev].time_domain[s] +
+                                     0.5f * frames[f].time_domain[s] +
+                                     0.25f * frames[next].time_domain[s];
+      }
+    }
+    frames.swap(smoothed);
+    for (int f = 0; f < num_frames; ++f)
+      frames[f].toFrequencyDomain();
+  }
+  else if (transform == kTransformRandomPhase) {
+    juce::Random random;
+    for (int f = 0; f < num_frames; ++f) {
+      frames[f].toFrequencyDomain();
+      frames[f].frequency_domain[0] = std::complex<float>(0.0f, 0.0f);
+      for (int i = 1; i < vital::WaveFrame::kWaveformSize; ++i) {
+        float magnitude = std::abs(frames[f].frequency_domain[i]);
+        if (magnitude <= 0.0f)
+          continue;
+        float phase = random.nextFloat() * kTwoPi;
+        frames[f].frequency_domain[i] = std::polar(magnitude, phase);
+      }
+      frames[f].toTimeDomain();
+    }
+  }
+  else {
+    for (int f = 0; f < num_frames; ++f) {
+      vital::mono_float* wave = frames[f].time_domain;
+
+      if (transform == kTransformInvert) {
+        for (int s = 0; s < kSize; ++s)
+          wave[s] = -wave[s];
+      }
+      else if (transform == kTransformReverse) {
+        std::vector<vital::mono_float> temp(wave, wave + kSize);
+        for (int s = 0; s < kSize; ++s)
+          wave[s] = temp[kSize - 1 - s];
+      }
+      else if (transform == kTransformRemoveDc) {
+        double sum = 0.0;
+        for (int s = 0; s < kSize; ++s)
+          sum += wave[s];
+        vital::mono_float mean = static_cast<vital::mono_float>(sum / kSize);
+        for (int s = 0; s < kSize; ++s)
+          wave[s] -= mean;
+      }
+      else if (transform == kTransformShiftQuarter || transform == kTransformShiftHalf) {
+        int shift = transform == kTransformShiftQuarter ? kSize / 4 : kSize / 2;
+        std::vector<vital::mono_float> temp(wave, wave + kSize);
+        for (int s = 0; s < kSize; ++s)
+          wave[s] = temp[(s + shift) % kSize];
+      }
+      else if (transform == kTransformNormalize) {
+        vital::mono_float peak = 0.0f;
+        for (int s = 0; s < kSize; ++s)
+          peak = std::max(peak, std::fabs(wave[s]));
+        if (peak > 0.0f) {
+          vital::mono_float scale = 1.0f / peak;
+          for (int s = 0; s < kSize; ++s)
+            wave[s] *= scale;
+        }
+      }
+
+      frames[f].toFrequencyDomain();
+    }
+  }
+
+  float max_span = 0.0f;
+  for (int f = 0; f < num_frames; ++f) {
+    table->loadWaveFrame(&frames[f], f);
+    for (int s = 0; s < kSize; ++s)
+      max_span = std::max(max_span, 2.0f * std::fabs(frames[f].time_domain[s]));
+  }
+
+  wavetable_creator_->postRender(max_span);
+  updateGlDisplay();
+  repaint();
 }
 
 void WavetableEditSection::buttonClicked(Button* clicked_button) {

@@ -34,9 +34,9 @@ class FilterSection : public SynthSection, public PresetSelector::Listener {
     class Listener {
       public:
         virtual ~Listener() { }
-        virtual void filterSerialSelected(FilterSection* section) = 0;
+        virtual bool filterSerialInputSelected(FilterSection* section, int source) = 0;
         virtual void oscInputToggled(FilterSection* section, int index, bool on) = 0;
-        virtual void sampleInputToggled(FilterSection* section, bool on) = 0;
+        virtual void sampleInputToggled(FilterSection* section, int index, bool on) = 0;
     };
 
     FilterSection(String suffix, const vital::output_map& mono_modulations);
@@ -63,9 +63,12 @@ class FilterSection : public SynthSection, public PresetSelector::Listener {
     void setActive(bool active) override;
     void addListener(Listener* listener) { listeners_.push_back(listener); }
     void setFilterSelected(int menu_id);
-    void clearFilterInput() { filter_input_->setToggleState(false, sendNotification); }
+    bool hasFilterInput(int source) const;
+    void clearFilterInput(int source);
     void setOscillatorInput(int oscillator_index, bool input);
-    void setSampleInput(bool input);
+    void setSampleInput(int index, bool input);
+    void setRackInputs(int oscillators, int samplers, int filters);
+    int voiceIndex() const { return voice_index_; }
 
   private:
     FilterSection(String name, String suffix);
@@ -99,11 +102,10 @@ class FilterSection : public SynthSection, public PresetSelector::Listener {
     std::unique_ptr<SynthSlider> formant_resonance_;
     std::unique_ptr<SynthSlider> formant_spread_;
 
-    std::unique_ptr<OpenGlToggleButton> osc1_input_;
-    std::unique_ptr<OpenGlToggleButton> osc2_input_;
-    std::unique_ptr<OpenGlToggleButton> osc3_input_;
-    std::unique_ptr<OpenGlToggleButton> sample_input_;
-    std::unique_ptr<SynthButton> filter_input_;
+    int voice_index_ = -1;
+    std::unique_ptr<OpenGlToggleButton> osc_inputs_[vital::kNumOscillators];
+    std::unique_ptr<OpenGlToggleButton> sample_inputs_[vital::kNumSamplers];
+    std::unique_ptr<SynthButton> filter_inputs_[vital::kNumFilters];
 
     std::unique_ptr<PlainTextComponent> filter_label_1_;
     std::unique_ptr<PlainTextComponent> filter_label_2_;

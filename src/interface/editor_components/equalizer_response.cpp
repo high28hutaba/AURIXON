@@ -22,14 +22,21 @@
 
 EqualizerResponse::EqualizerResponse() : OpenGlLineRenderer(kResolution),
                                          unselected_points_(2, Shaders::kRingFragment),
-                                         selected_point_(Shaders::kCircleFragment),
-                                         dragging_point_(Shaders::kCircleFragment), shader_(nullptr) {
-  unselected_points_.setThickness(1.0f);
+                                         selected_point_(Shaders::kRingFragment),
+                                         dragging_point_(Shaders::kCircleFragment),
+                                         band_bars_(3, Shaders::kColorFragment), shader_(nullptr) {
+  unselected_points_.setThickness(3.5f);
+  selected_point_.setThickness(4.0f);
+  unselected_points_.setInterceptsMouseClicks(false, false);
+  selected_point_.setInterceptsMouseClicks(false, false);
+  dragging_point_.setInterceptsMouseClicks(false, false);
+  band_bars_.setInterceptsMouseClicks(false, false);
   setFill(true);
 
   addAndMakeVisible(unselected_points_);
   addAndMakeVisible(selected_point_);
   addAndMakeVisible(dragging_point_);
+  addAndMakeVisible(band_bars_);
 
   low_cutoff_ = nullptr;
   low_resonance_ = nullptr;
@@ -110,6 +117,7 @@ void EqualizerResponse::init(OpenGlWrapper& open_gl) {
   unselected_points_.init(open_gl);
   selected_point_.init(open_gl);
   dragging_point_.init(open_gl);
+  band_bars_.init(open_gl);
 
   open_gl.context.extensions.glGenVertexArrays(1, &vertex_array_object_);
   open_gl.context.extensions.glBindVertexArray(vertex_array_object_);
@@ -152,9 +160,11 @@ void EqualizerResponse::drawResponse(OpenGlWrapper& open_gl, int index) {
     color_fill_to = findColour(Skin::kWidgetSecondary2, true);
   }
 
-  setColor(color_line);
-  float fill_fade = findValue(Skin::kWidgetFillFade);
-  setFillColors(color_fill_to.withMultipliedAlpha(1.0f - fill_fade), color_fill_to);
+  const float fill_opacity = index == 0 ? 0.30f : 0.16f;
+  setColor(index == 0 ? color_line : color_line.withMultipliedAlpha(0.62f));
+  setGlowAmount(active_ && index == 0 ? 0.55f : 0.0f);
+  setFillColors(color_fill_to.withMultipliedAlpha(0.22f * fill_opacity),
+                color_fill_to.withMultipliedAlpha(fill_opacity));
 
   shader_->use();
   open_gl.context.extensions.glBindVertexArray(vertex_array_object_);
@@ -215,6 +225,7 @@ void EqualizerResponse::render(OpenGlWrapper& open_gl, bool animate) {
 
   checkGlError();
 
+  drawBandBars(open_gl);
   drawControlPoints(open_gl);
   renderCorners(open_gl, animate);
 }
@@ -225,6 +236,7 @@ void EqualizerResponse::destroy(OpenGlWrapper& open_gl) {
   unselected_points_.destroy(open_gl);
   selected_point_.destroy(open_gl);
   dragging_point_.destroy(open_gl);
+  band_bars_.destroy(open_gl);
 
   open_gl.context.extensions.glDeleteBuffers(1, &line_buffer_);
   open_gl.context.extensions.glDeleteBuffers(1, &response_buffer_);
@@ -243,27 +255,75 @@ void EqualizerResponse::destroy(OpenGlWrapper& open_gl) {
 void EqualizerResponse::setControlPointBounds(float selected_x, float selected_y,
                                               float unselected_x1, float unselected_y1,
                                               float unselected_x2, float unselected_y2) {
-  static constexpr float kHandleRadius = 0.06f;
-  static constexpr float kDraggingRadius = 0.18f;
+  static constexpr float kHandleRadius = 0.065f;
+  static constexpr float kDraggingRadius = 0.12f;
 
   float width = getWidth();
   float height = getHeight();
-  float handle_radius = kHandleRadius * height;
+  // The handles are drawn in pixels, not in graph units: a blown-up panel must
+  // not turn them into discs that cover the curve.
+  float handle_radius = vital::utils::clamp(kHandleRadius * height, 6.5f, 11.0f);
   float handle_width = handle_radius * 4.0f / width;
   float handle_height = handle_radius * 4.0f / height;
 
-  float dragging_radius = kDraggingRadius * height;
+  float dragging_radius = vital::utils::clamp(kDraggingRadius * height, 8.0f, 18.0f);
   float dragging_width = dragging_radius * 4.0f / width;
   float dragging_height = dragging_radius * 4.0f / height;
 
-  selected_point_.setQuad(0, selected_x - handle_width * 0.5f, selected_y - handle_height * 0.5f,
-                          handle_width, handle_height);
+  const float selected_width = 1.18f * handle_width;
+  const float selected_height = 1.18f * handle_height;
+  selected_point_.setQuad(0, selected_x - selected_width * 0.5f, selected_y - selected_height * 0.5f,
+                          selected_width, selected_height);
   dragging_point_.setQuad(0, selected_x - dragging_width * 0.5f, selected_y - dragging_height * 0.5f,
                           dragging_width, dragging_height);
   unselected_points_.setQuad(0, unselected_x1 - handle_width * 0.5f, unselected_y1 - handle_height * 0.5f,
                              handle_width, handle_height);
   unselected_points_.setQuad(1, unselected_x2 - handle_width * 0.5f, unselected_y2 - handle_height * 0.5f,
                              handle_width, handle_height);
+}
+
+void EqualizerResponse::drawBandBars(OpenGlWrapper& open_gl) {
+  if (low_cutoff_ == nullptr || low_gain_ == nullptr)
+    return;
+
+  float width = getWidth();
+  float height = getHeight();
+  if (width <= 2.0f || height <= 2.0f)
+    return;
+
+  float min_frequency = vital::utils::midiNoteToFrequency(low_cutoff_->getMinimum());
+  float max_frequency = vital::utils::midiNoteToFrequency(low_cutoff_->getMaximum());
+  float max_octave = std::max(log2f(max_frequency / min_frequency), 0.001f);
+
+  Point<float> positions[3] = { getLowPosition(), getBandPosition(), getHighPosition() };
+  Slider* resonances[3] = { low_resonance_, band_resonance_, high_resonance_ };
+  bool present[3] = { true, band_cutoff_output_ != nullptr, true };
+
+  static constexpr float kBarPixels = 3.0f;
+  float bar_height = 2.0f * kBarPixels / height;
+
+  for (int i = 0; i < 3; ++i) {
+    if (!present[i]) {
+      band_bars_.setQuad(i, -2.0f, 0.0f, 0.0f, 0.0f);
+      continue;
+    }
+
+    // The filter maps the resonance percent to a Q of 0.5..16, so the visible
+    // span is the octave width that Q actually covers around the cutoff.
+    float percent = resonances[i] ? resonances[i]->getValue() : 0.0f;
+    percent = vital::utils::clamp(percent, 0.0f, 1.0f);
+    float q = 0.5f + 15.5f * percent * percent * percent;
+    float octaves = 2.0f / sqrtf(std::max(q, 0.05f));
+
+    float center_x = 2.0f * positions[i].x / width - 1.0f;
+    float center_y = 1.0f - 2.0f * positions[i].y / height;
+    float span = 2.0f * octaves / max_octave;
+    band_bars_.setQuad(i, center_x - span * 0.5f, center_y - bar_height * 0.5f,
+                       span, bar_height);
+  }
+
+  band_bars_.setColor(findColour(Skin::kWidgetPrimary1, true).withMultipliedAlpha(0.22f));
+  band_bars_.render(open_gl, true);
 }
 
 void EqualizerResponse::drawControlPoints(OpenGlWrapper& open_gl) {
@@ -292,13 +352,20 @@ void EqualizerResponse::drawControlPoints(OpenGlWrapper& open_gl) {
   else if (selected_band_ == 2)
     setControlPointBounds(high_x, high_y, low_x, low_y, band_x, band_y);
 
-  dragging_point_.setColor(findColour(Skin::kLightenScreen, true));
+  const Colour accent = findColour(Skin::kWidgetPrimary1, true).withAlpha(1.0f);
+  const Colour outline = accent.getPerceivedBrightness() < 0.60f ? accent.interpolatedWith(Colours::white, 0.56f) : accent;
+  const Colour dark = Colour::fromRGB(18, 21, 28).interpolatedWith(findColour(Skin::kWidgetBackground, true), 0.28f)
+      .withAlpha(1.0f);
+  dragging_point_.setColor(outline.withAlpha(0.15f));
   if (current_cutoff_ && current_gain_)
     dragging_point_.render(open_gl, true);
-  selected_point_.setColor(findColour(Skin::kWidgetPrimary1, true));
-  selected_point_.render(open_gl, true);
-  unselected_points_.setColor(findColour(Skin::kWidgetPrimary1, true));
+
+  unselected_points_.setColor(outline);
+  unselected_points_.setAltColor(dark);
   unselected_points_.render(open_gl, true);
+  selected_point_.setColor(dark);
+  selected_point_.setAltColor(outline);
+  selected_point_.render(open_gl, true);
 }
 
 void EqualizerResponse::paintBackground(Graphics& g) {
@@ -392,8 +459,16 @@ void EqualizerResponse::mouseExit(const MouseEvent& e) {
   OpenGlLineRenderer::mouseExit(e);
 }
 
+void EqualizerResponse::mouseDoubleClick(const MouseEvent& e) {
+  if (getHoveredBand(e) >= 0)
+    return;
+
+  if (SynthSection* section = findParentComponentOfClass<SynthSection>())
+    section->toggleGraphExpanded();
+}
+
 int EqualizerResponse::getHoveredBand(const MouseEvent& e) {
-  const float grab_distance = 0.06f * getWidth();
+  const float grab_distance = std::max(12.0f, 0.06f * getWidth());
   
   float delta_low = e.position.getDistanceSquaredFrom(getLowPosition());
   float delta_band = e.position.getDistanceSquaredFrom(getBandPosition());

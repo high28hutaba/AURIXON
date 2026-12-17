@@ -80,7 +80,7 @@ void TransposeQuantizeCallOut::paint(Graphics& g) {
   g.drawText("TRANSPOSE SNAP", 0, 0, getWidth(), title_height, Justification::centred);
 
   g.setColour(parent_->findColour(Skin::kLabelBackground, true));
-  float rounding = findValue(Skin::kLabelBackgroundRounding);
+  float rounding = findValue(Skin::kLabelBackgroundRounding) * 0.5f;
   g.fillRoundedRectangle(global_snap_button_->getBounds().toFloat(), rounding);
 
   for (int i = 0; i < vital::kNotesPerOctave; ++i) {

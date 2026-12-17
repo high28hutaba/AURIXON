@@ -27,8 +27,7 @@ class VolumeSection : public SynthSection {
     VolumeSection(String name);
     ~VolumeSection();
 
-    int getMeterHeight();
-    int getBuffer();
+    int getBuffer() const;
     void resized() override;
     void paintBackground(Graphics& g) override;
 

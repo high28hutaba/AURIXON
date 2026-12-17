@@ -22,12 +22,15 @@
 #include "synth_base.h"
 #include "synth_constants.h"
 #include "synth_oscillator.h"
+#include "synth_strings.h"
+
+#include <cmath>
 
 #define QUOTE(x) #x
 #define STRINGIFY(x) QUOTE(x)
 
 namespace {
-  const std::string kLinuxUserDataDirectory = "~/.local/share/vital/";
+  const std::string kLinuxUserDataDirectory = "~/.local/share/aurixon/";
   const std::string kAvailablePacksFile = "available_packs.json";
   const std::string kInstalledPacksFile = "packs.json";
 
@@ -100,6 +103,10 @@ json LoadSave::stateToJson(SynthBase* synth, const CriticalSection& critical_sec
   vital::Sample* sample = synth->getSample();
   if (sample)
     settings_data["sample"] = sample->stateToJson();
+  json extra_samples = json::array();
+  for (int index = 1; index < vital::kNumSamplers; ++index)
+    extra_samples.push_back(synth->getSample(index)->stateToJson());
+  settings_data["additional_samples"] = std::move(extra_samples);
 
   json modulations;
   vital::ModulationConnectionBank& modulation_bank = synth->getModulationBank();
@@ -165,6 +172,42 @@ void LoadSave::loadControls(SynthBase* synth, const json& data) {
   }
 
   synth->modWheelGuiChanged(controls["mod_wheel"]->value());
+
+  // Presets written before the rack kept a fixed slot list store a permutation
+  // of the nine effect types plus one on/off switch per type. Fold that into the
+  // slot chain so every old preset keeps its effects, in its own order.
+  if (data.count(vital::constants::effectSlotControlName(0)) == 0)
+    migrateLegacyEffectChain(data, controls);
+}
+
+void LoadSave::migrateLegacyEffectChain(const json& data, vital::control_map& controls) {
+  int order[vital::constants::kNumEffects];
+  vital::utils::decodeFloatToOrder(order, data.value("effect_chain_order", 0.0f),
+                                   vital::constants::kNumEffects);
+
+  std::vector<int> chain;
+  for (int i = 0; i < vital::constants::kNumEffects; ++i) {
+    int type = order[i];
+    if (type < 0 || type >= vital::constants::kNumEffects)
+      continue;
+
+    for (int instance = 0; instance < vital::constants::kMaxEffectInstances; ++instance) {
+      std::string on = vital::controlInstanceName(
+          strings::kEffectOrder[type] + "_on", instance);
+      auto found = data.find(on);
+      if (found == data.end() || (float)*found <= 0.5f)
+        continue;
+      chain.push_back(vital::constants::effectSlotId(type, instance));
+    }
+  }
+
+  for (int i = 0; i < vital::constants::kMaxEffectSlots; ++i) {
+    std::string name = vital::constants::effectSlotControlName(i);
+    auto control = controls.find(name);
+    if (control == controls.end())
+      continue;
+    control->second->set(i < (int)chain.size() ? (float)chain[i] : 0.0f);
+  }
 }
 
 void LoadSave::loadModulations(SynthBase* synth, const json& modulations) {
@@ -208,8 +251,17 @@ void LoadSave::loadWavetables(SynthBase* synth, const json& wavetables) {
   int i = 0;
   for (const json& wavetable : wavetables) {
     WavetableCreator* wavetable_creator = synth->getWavetableCreator(i);
-    wavetable_creator->jsonToState(wavetable);
-    wavetable_creator->render();
+    // One bad table used to abort the whole preset load.
+    try {
+      wavetable_creator->jsonToState(wavetable);
+      wavetable_creator->render();
+    }
+    catch (const json::exception& e) {
+      wavetable_creator->clear();
+      wavetable_creator->loadDefaultCreator();
+      wavetable_creator->render();
+    }
+
     i++;
   }
 }
@@ -1026,11 +1078,11 @@ json LoadSave::updateFromOldVersion(json state) {
 
 bool LoadSave::jsonToState(SynthBase* synth, std::map<std::string, String>& save_info, json data) {
   std::string version = data["synth_version"];
-  
-  int compare_feature_versions = compareFeatureVersionStrings(version, ProjectInfo::versionString);
-  if (compare_feature_versions > 0)
-    return false;
-  
+
+  // Newer presets are a superset of this schema: loadControls only consumes the
+  // keys it knows and leaves everything else at its default, and the effect rack
+  // falls back to the legacy chain order. The old feature gate rejected every
+  // file written by 1.5 and later, which is most of the library now.
   int compare_versions = compareVersionStrings(version, ProjectInfo::versionString);
   if (compare_versions < 0 || data["settings"].count("sub_octave"))
     data = updateFromOldVersion(data);
@@ -1044,6 +1096,15 @@ bool LoadSave::jsonToState(SynthBase* synth, std::map<std::string, String>& save
   loadControls(synth, settings);
   loadModulations(synth, modulations);
   loadSample(synth, sample);
+  const json& extra_samples = settings["additional_samples"];
+  for (int index = 1; index < vital::kNumSamplers; ++index) {
+    auto* extra = synth->getSample(index);
+    if (extra_samples.is_array() && index - 1 < static_cast<int>(extra_samples.size()) &&
+        extra_samples[index - 1].is_object())
+      extra->jsonToState(extra_samples[index - 1]);
+    else
+      extra->init();
+  }
   loadWavetables(synth, wavetables);
   loadLfos(synth, lfos);
   loadSaveState(save_info, data);
@@ -1129,7 +1190,7 @@ std::string LoadSave::getLicense(json data) {
 File LoadSave::getConfigFile() {
 #if defined(JUCE_DATA_STRUCTURES_H_INCLUDED)
   PropertiesFile::Options config_options;
-  config_options.applicationName = "Vial";
+  config_options.applicationName = ProjectInfo::projectName;
   config_options.osxLibrarySubFolder = "Application Support";
   config_options.filenameSuffix = "config";
 
@@ -1165,7 +1226,7 @@ void LoadSave::writeErrorLog(String error_log) {
 File LoadSave::getFavoritesFile() {
 #if defined(JUCE_DATA_STRUCTURES_H_INCLUDED)
   PropertiesFile::Options config_options;
-  config_options.applicationName = "Vial";
+  config_options.applicationName = ProjectInfo::projectName;
   config_options.osxLibrarySubFolder = "Application Support";
   config_options.filenameSuffix = "favorites";
 
@@ -1184,7 +1245,7 @@ File LoadSave::getFavoritesFile() {
 File LoadSave::getDefaultSkin() {
 #if defined(JUCE_DATA_STRUCTURES_H_INCLUDED)
   PropertiesFile::Options config_options;
-  config_options.applicationName = "Vial";
+  config_options.applicationName = ProjectInfo::projectName;
   config_options.osxLibrarySubFolder = "Application Support";
   config_options.filenameSuffix = "skin";
 
@@ -1745,14 +1806,47 @@ File LoadSave::getDataDirectory() {
   String xdg_data_home = SystemStats::getEnvironmentVariable ("XDG_DATA_HOME", {});
 
   if (!xdg_data_home.trim().isEmpty())
-    directory = File(xdg_data_home).getChildFile("vial");
+    directory = File(xdg_data_home).getChildFile("aurixon");
 
 #elif defined(__APPLE__)
   File home_directory = File::getSpecialLocation(File::userHomeDirectory);
-  File directory = home_directory.getChildFile("Music").getChildFile("Vial");
+  File directory = home_directory.getChildFile("Music").getChildFile("AURIXON");
 #else
   File documents_dir = File::getSpecialLocation(File::userDocumentsDirectory);
-  File directory = documents_dir.getChildFile("Vial");
+  File directory = documents_dir.getChildFile("AURIXON");
+#endif
+
+  if (!directory.exists())
+    directory.createDirectory();
+
+  if (directory.exists() && directory.isDirectory()) {
+    static const char* kInitialFolders[] = { "Presets", "Wavetables", "Skins", "LFOs", "Samples" };
+    for (const char* folder : kInitialFolders) {
+      File child = directory.getChildFile(folder);
+      if (!child.exists())
+        child.createDirectory();
+    }
+  }
+
+  return directory;
+}
+
+// Vital's original folder. Read only, kept so the legacy browser can list
+// every preset that was saved before AURIXON existed.
+File LoadSave::getLegacyDataDirectory() {
+#ifdef LINUX
+  File directory = File("~/.local/share/vital/");
+  String xdg_data_home = SystemStats::getEnvironmentVariable ("XDG_DATA_HOME", {});
+
+  if (!xdg_data_home.trim().isEmpty())
+    directory = File(xdg_data_home).getChildFile("vital");
+
+#elif defined(__APPLE__)
+  File home_directory = File::getSpecialLocation(File::userHomeDirectory);
+  File directory = home_directory.getChildFile("Music").getChildFile("Vital");
+#else
+  File documents_dir = File::getSpecialLocation(File::userDocumentsDirectory);
+  File directory = documents_dir.getChildFile("Vital");
 #endif
 
   return directory;
@@ -1777,12 +1871,84 @@ std::vector<File> LoadSave::getDirectories(const String& folder_name) {
   return directories;
 }
 
+namespace {
+  constexpr int kMaxFolderSearchDepth = 4;
+
+  void addFoldersNamed(const File& root, const String& folder_name, int depth,
+                       std::vector<File>& directories) {
+    if (depth < 0 || !root.exists() || !root.isDirectory())
+      return;
+
+    File direct = root.getChildFile(folder_name);
+    if (direct.exists() && direct.isDirectory()) {
+      bool duplicate = false;
+      for (const File& known : directories) {
+        if (known == direct) {
+          duplicate = true;
+          break;
+        }
+      }
+      if (!duplicate)
+        directories.push_back(direct);
+    }
+
+    Array<File> children;
+    root.findChildFiles(children, File::findDirectories, false);
+    for (const File& child : children) {
+      if (child.getFileName().equalsIgnoreCase(folder_name))
+        continue;
+      addFoldersNamed(child, folder_name, depth - 1, directories);
+    }
+  }
+}
+
+// Wavetable packs nest deeper than presets do: the Vital installer puts the
+// factory tables in Vital/Factory/Wavetables/<category>/, and the 1.5 packs
+// ship as Vital/<pack>/Wavetables/. Vital itself and a dozen older packs spell
+// the folder "Wavetable" singular, so both names count. The legacy Vital root
+// is walked as well - the tables the user already owns live there, and a
+// wavetable browser that cannot see them is an empty browser.
+std::vector<File> LoadSave::getWavetableDirectories() {
+  static const String kWavetableFolderNameSingular = "Wavetable";
+
+  std::vector<File> directories;
+  addFoldersNamed(getDataDirectory(), kWavetableFolderName, kMaxFolderSearchDepth, directories);
+  addFoldersNamed(getDataDirectory(), kWavetableFolderNameSingular, kMaxFolderSearchDepth, directories);
+  addFoldersNamed(getLegacyDataDirectory(), kWavetableFolderName, kMaxFolderSearchDepth, directories);
+  addFoldersNamed(getLegacyDataDirectory(), kWavetableFolderNameSingular, kMaxFolderSearchDepth, directories);
+  return directories;
+}
+
+std::vector<File> LoadSave::getLibraryDirectories(const String& category, bool vital_library) {
+  const File root = vital_library ? getLegacyDataDirectory() : getDataDirectory();
+  std::vector<File> folders;
+  addFoldersNamed(root, category, kMaxFolderSearchDepth, folders);
+  if (category == String(kWavetableFolderName))
+    addFoldersNamed(root, "Wavetable", kMaxFolderSearchDepth, folders);
+  return folders;
+}
+
 std::vector<File> LoadSave::getPresetDirectories() {
   return getDirectories(kPresetFolderName);
 }
 
-std::vector<File> LoadSave::getWavetableDirectories() {
-  return getDirectories(kWavetableFolderName);
+std::vector<File> LoadSave::getLegacyPresetDirectories() {
+  File data_dir = getLegacyDataDirectory();
+  std::vector<File> directories;
+
+  if (!data_dir.exists() || !data_dir.isDirectory())
+    return directories;
+
+  Array<File> sub_folders;
+  sub_folders.add(data_dir);
+  data_dir.findChildFiles(sub_folders, File::findDirectories, false);
+  for (const File& sub_folder : sub_folders) {
+    File directory = sub_folder.getChildFile(kPresetFolderName);
+    if (directory.exists() && directory.isDirectory())
+      directories.push_back(directory);
+  }
+
+  return directories;
 }
 
 std::vector<File> LoadSave::getSkinDirectories() {
@@ -1849,7 +2015,11 @@ void LoadSave::getAllFilesOfTypeInDirectories(Array<File>& files, const String& 
 }
 
 void LoadSave::getAllPresets(Array<File>& presets) {
-  getAllFilesOfTypeInDirectories(presets, String("*.") + vital::kPresetExtension, getPresetDirectories());
+  getAllFilesOfTypeInDirectories(presets, vital::kPresetExtensionsList, getPresetDirectories());
+}
+
+void LoadSave::getAllLegacyPresets(Array<File>& presets) {
+  getAllFilesOfTypeInDirectories(presets, vital::kPresetExtensionsList, getLegacyPresetDirectories());
 }
 
 void LoadSave::getAllWavetables(Array<File>& wavetables) {
@@ -1857,15 +2027,15 @@ void LoadSave::getAllWavetables(Array<File>& wavetables) {
 }
 
 void LoadSave::getAllSkins(Array<File>& skins) {
-  getAllFilesOfTypeInDirectories(skins, String("*.") + vital::kSkinExtension, getSkinDirectories());
+  getAllFilesOfTypeInDirectories(skins, vital::kSkinExtensionsList, getSkinDirectories());
 }
 
 void LoadSave::getAllLfos(Array<File>& lfos) {
-  getAllFilesOfTypeInDirectories(lfos, String("*.") + vital::kLfoExtension, getLfoDirectories());
+  getAllFilesOfTypeInDirectories(lfos, vital::kLfoExtensionsList, getLfoDirectories());
 }
 
 void LoadSave::getAllSamples(Array<File>& samples) {
-  getAllFilesOfTypeInDirectories(samples, "*.wav", getSampleDirectories());
+  getAllFilesOfTypeInDirectories(samples, vital::kSampleExtensionsList, getSampleDirectories());
 }
 
 void LoadSave::getAllUserPresets(Array<File>& presets) {
@@ -1873,7 +2043,7 @@ void LoadSave::getAllUserPresets(Array<File>& presets) {
     getDataDirectory().getChildFile(kPresetFolderName),
     getUserPresetDirectory()
   };
-  getAllFilesOfTypeInDirectories(presets, String("*.") + vital::kPresetExtension, directories);
+  getAllFilesOfTypeInDirectories(presets, vital::kPresetExtensionsList, directories);
 }
 
 void LoadSave::getAllUserWavetables(Array<File>& wavetables) {
@@ -1889,7 +2059,7 @@ void LoadSave::getAllUserLfos(Array<File>& lfos) {
     getDataDirectory().getChildFile(kLfoFolderName),
     getUserLfoDirectory()
   };
-  getAllFilesOfTypeInDirectories(lfos, String("*.") + vital::kLfoExtension, directories);
+  getAllFilesOfTypeInDirectories(lfos, vital::kLfoExtensionsList, directories);
 }
 
 void LoadSave::getAllUserSamples(Array<File>& samples) {
@@ -1897,7 +2067,7 @@ void LoadSave::getAllUserSamples(Array<File>& samples) {
     getDataDirectory().getChildFile(kSampleFolderName),
     getUserSampleDirectory()
   }; 
-  getAllFilesOfTypeInDirectories(samples, "*.wav", directories);
+  getAllFilesOfTypeInDirectories(samples, vital::kSampleExtensionsList, directories);
 }
 
 int LoadSave::compareFeatureVersionStrings(String a, String b) {

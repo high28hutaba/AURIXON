@@ -17,6 +17,7 @@
 #pragma once
 
 #include "JuceHeader.h"
+#include "aurixon_logo_data.h"
 #include "fonts.h"
 #include "paths.h"
 #include "open_gl_image_component.h"
@@ -116,7 +117,23 @@ class AppLogo : public OpenGlImageComponent {
       logo_ring_ = Paths::vitalRing();
     }
 
+    void paintToImage(Graphics& g) override {
+      // Paint only the mark itself. Running the default paintEntireComponent
+      // path drew an opaque block behind the transparent mask.
+      g.setColour(Colours::white);
+      paint(g);
+    }
+
     void paint(Graphics& g) override {
+      const Image& wordmark = wordmarkImage();
+      if (wordmark.isValid()) {
+        // drawImage tints the alpha channel with the current brush, and the
+        // default brush is black. Without this the mark renders solid black.
+        g.setColour(Colours::white);
+        g.drawImage(wordmark, getLocalBounds().toFloat(), RectanglePlacement::centred, false);
+        return;
+      }
+
       const DropShadow shadow(findColour(Skin::kShadow, true), 10.0f, Point<int>(0, 0));
 
       logo_letter_.applyTransform(logo_letter_.getTransformToScaleToFit(getLocalBounds().toFloat(), true));
@@ -139,6 +156,12 @@ class AppLogo : public OpenGlImageComponent {
     }
 
   private:
+    static const Image& wordmarkImage() {
+      static Image image = ImageCache::getFromMemory(aurixon_logo::kWordmarkPng,
+                                                     (int)aurixon_logo::kWordmarkPng_size);
+      return image;
+    }
+
     Path logo_letter_;
     Path logo_ring_;
 
@@ -160,6 +183,7 @@ class SynthSection : public Component, public Slider::Listener,
     static constexpr float kJointLabelBorderRatioX = 0.05f;
 
     static constexpr int kDefaultBodyRounding = 4;
+    static constexpr float kDefaultOffOverlayAmount = 0.8f;
     static constexpr int kDefaultLabelHeight = 10;
     static constexpr int kDefaultLabelBackgroundHeight = 16;
     static constexpr int kDefaultLabelBackgroundWidth = 56;
@@ -203,11 +227,20 @@ class SynthSection : public Component, public Slider::Listener,
     virtual void paintHeadingText(Graphics& g);
     virtual void paintBackground(Graphics& g);
     virtual void setSkinValues(const Skin& skin, bool top_level);
-    void setSkinOverride(Skin::SectionOverride skin_override) { skin_override_ = skin_override; }
+    void setSkinOverride(Skin::SectionOverride skin_override) {
+      skin_override_ = skin_override;
+      // OpenGL children are built before the section knows which override it
+      // wants, so they start at kNone and keep whatever colour the parent
+      // section happened to have. Push the override down so a panel's knobs and
+      // graphs use the panel's own section colour.
+      for (auto& open_gl_component : open_gl_components_)
+        open_gl_component->setSkinOverride(skin_override);
+    }
     virtual void repaintBackground();
     void showPopupBrowser(SynthSection* owner, Rectangle<int> bounds, std::vector<File> directories,
                           String extensions, std::string passthrough_name, std::string additional_folders_name);
     void updatePopupBrowser(SynthSection* owner);
+    void showPresetMenu(bool legacy, Point<int> position);
 
     void showPopupSelector(Component* source, Point<int> position, const PopupItems& options,
                            std::function<void(int)> callback, std::function<void()> cancel = { });
@@ -273,6 +306,18 @@ class SynthSection : public Component, public Slider::Listener,
 
     virtual void setActive(bool active);
     bool isActive() const { return active_; }
+
+    // Effect panels can be blown up to fill the whole effects tab. The layout
+    // lives in each section's resized(); this only carries the flag and routes
+    // the toggle to the EffectsInterface that owns the viewport.
+    bool graphExpanded() const { return graph_expanded_; }
+    virtual void setGraphExpanded(bool expanded);
+    void toggleGraphExpanded();
+
+    // Only the effects rack can blow a panel up, so the button stays hidden on
+    // the voice tab copies of the same sections instead of doing nothing.
+    bool graphExpansionAvailable();
+
     virtual void animate(bool animate);
     virtual void setAllValues(vital::control_map& controls);
     virtual void setValue(const std::string& name, vital::mono_float value, NotificationType notification);
@@ -280,6 +325,12 @@ class SynthSection : public Component, public Slider::Listener,
     void addModulationButton(ModulationButton* button, bool show = true);
     void addSubSection(SynthSection* section, bool show = true);
     void removeSubSection(SynthSection* section);
+
+    // Effects can sit in the chain twice. The second copy renames every control
+    // it holds through controlInstanceName so it drives its own parameter set
+    // instead of the first copy's.
+    void setControlInstance(int instance);
+    int controlInstance() const { return control_instance_; }
     virtual void setScrollWheelEnabled(bool enabled);
     ToggleButton* activator() const { return activator_; }
 
@@ -315,6 +366,15 @@ class SynthSection : public Component, public Slider::Listener,
     void addOpenGlComponent(OpenGlComponent* open_gl_component, bool to_beginning = false);
     void setActivator(SynthButton* activator);
     void createOffOverlay();
+
+    // The inactive scrim is 80% by default, which is what makes an off OSC row
+    // read as off. A keyboard row has nothing but its keys, and an 80% scrim
+    // left them two values off the panel, so those rows carry a lighter one.
+    //
+    // No resized() here: the note sections override resized() and walk their key
+    // array, which is empty when this is called from the constructor. The scrim
+    // colour is picked up on the layout pass that follows.
+    void setOffOverlayAmount(float amount) { off_overlay_amount_ = amount; }
     void setPresetSelector(PresetSelector* preset_selector, bool half = false) {
       preset_selector_ = preset_selector;
       preset_selector_half_width_ = half;
@@ -349,9 +409,9 @@ class SynthSection : public Component, public Slider::Listener,
     std::map<std::string, SynthSlider*> all_sliders_;
     std::map<std::string, ToggleButton*> all_buttons_;
     std::map<std::string, ModulationButton*> all_modulation_buttons_;
-
     const SynthSection* parent_;
     SynthButton* activator_;
+    int control_instance_ = 0;
     PresetSelector* preset_selector_;
     bool preset_selector_half_width_;
     std::unique_ptr<OffOverlay> off_overlay_;
@@ -359,7 +419,9 @@ class SynthSection : public Component, public Slider::Listener,
     Skin::SectionOverride skin_override_;
     float size_ratio_;
     bool active_;
+    bool graph_expanded_;
     bool sideways_heading_;
+    float off_overlay_amount_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SynthSection)
 };

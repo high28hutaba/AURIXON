@@ -1,4 +1,4 @@
-/* Copyright 2013-2019 Matt Tytel
+﻿/* Copyright 2013-2019 Matt Tytel
  *
  * vital is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -18,23 +18,95 @@
 
 #include "value.h"
 
+#include <array>
 #include <string>
 
 namespace vital {
 
   constexpr int kNumLfos = 8;
-  constexpr int kNumOscillators = 3;
+  constexpr int kNumOscillators = 5;
+      constexpr int kNumNotes = 12;
   constexpr int kNumOscillatorWaveFrames = 257;
   constexpr int kNumEnvelopes = 6;
   constexpr int kNumRandomLfos = 4;
-  constexpr int kNumMacros = 4;
-  constexpr int kNumFilters = 2;
+  constexpr int kNumMacros = 8;
+  constexpr int kNumFilters = 4;
+  constexpr int kNumSamplers = 3;
+
+  inline std::string voiceFilterInputControl(int destination, int source) {
+    std::string control = "filter_" + std::to_string(destination + 1) + "_filter_input";
+    if (destination >= 2 || source >= 2)
+      control += "_" + std::to_string(source + 1);
+    return control;
+  }
+
+  struct VoiceFilterRouting {
+    std::array<unsigned int, kNumFilters> inputs {};
+
+    bool connect(int destination, int source) {
+      if (destination == source)
+        return false;
+
+      // If the proposed source already depends on the destination, adding
+      // this input would create an audio feedback loop.
+      unsigned int dependencies = inputs[source];
+      for (int depth = 0; depth < kNumFilters; ++depth) {
+        if (dependencies & (1u << destination))
+          return false;
+
+        unsigned int next = dependencies;
+        for (int filter = 0; filter < kNumFilters; ++filter) {
+          if (dependencies & (1u << filter))
+            next |= inputs[filter];
+        }
+        if (next == dependencies)
+          break;
+        dependencies = next;
+      }
+
+      inputs[destination] |= 1u << source;
+      return true;
+    }
+  };
+
+  inline std::string sampleControlPrefix(int slot) {
+    return slot == 0 ? "sample_" : "sample_" + std::to_string(slot + 1) + "_";
+  }
   constexpr int kNumFormants = 4;
   constexpr int kNumChannels = 2;
   constexpr int kMaxPolyphony = 33;
   constexpr int kMaxActivePolyphony = 32;
   constexpr int kLfoDataResolution = 2048;
   constexpr int kMaxModulationConnections = 64;
+
+  // Effects can sit in the chain twice. The second copy owns a full parameter
+  // set under a numbered name: "chorus_voices" -> "chorus_2_voices". The insert
+  // happens after the first token, and applying it twice is a no-op so every
+  // create path can map its name without tracking who already did.
+  inline std::string controlInstanceName(const std::string& name, int instance) {
+    if (instance <= 0)
+      return name;
+
+    std::string token = std::to_string(instance + 1);
+    size_t split = name.find('_');
+    // A bare prefix ("chorus") is handed to createTempoSyncSwitch, which appends
+    // the tail itself, so the number has to go on the end.
+    if (split == std::string::npos)
+      return name + "_" + token;
+
+    // "filter_fx" is one name, not a filter with an fx tail.
+    size_t token_start = split + 1;
+    if (name.compare(0, 10, "filter_fx_") == 0)
+      token_start = 10;
+
+    if (name.compare(token_start, token.size(), token) == 0) {
+      size_t after = token_start + token.size();
+      if (after == name.size() || name[after] == '_')
+        return name;
+    }
+
+    return name.substr(0, token_start) + token + "_" + name.substr(token_start);
+  }
 
   constexpr int kOscilloscopeMemorySampleRate = 22000;
   constexpr int kOscilloscopeMemoryResolution = 512;
@@ -49,13 +121,38 @@ namespace vital {
   constexpr wchar_t kDefaultKeyboardOctaveDown = 'z';
   const std::wstring kDefaultKeyboard = L"awsedftgyhujkolp;'";
 
-  const std::string kPresetExtension = "vital";
-  const std::string kWavetableExtension = "vitaltable";
-  const std::string kWavetableExtensionsList = "*." + vital::kWavetableExtension + ";*.wav;*.flac";
+  // AURIXON uses its own extensions and folders. The legacy Vital extensions stay
+  // readable so every existing .vital / .vitalbank keeps loading.
+  const std::string kPluginName = "AURIXON";
+  const std::string kPresetExtension = "aurixon";
+  const std::string kLegacyPresetExtension = "vital";
+  const std::string kPresetExtensionsList =
+      "*." + kPresetExtension + ";*." + kLegacyPresetExtension;
+
+  const std::string kWavetableExtension = "aurixontable";
+  const std::string kLegacyWavetableExtension = "vitaltable";
+  const std::string kWavetableExtensionsList =
+      "*." + kWavetableExtension + ";*." + kLegacyWavetableExtension + ";*.wav;*.flac";
+
   const std::string kSampleExtensionsList = "*.wav;*.flac";
-  const std::string kSkinExtension = "vitalskin";
-  const std::string kLfoExtension = "vitallfo";
-  const std::string kBankExtension = "vitalbank";
+
+  const std::string kSkinExtension = "aurixonskin";
+  const std::string kLegacySkinExtension = "vitalskin";
+  // .vitaltheme is the palette-indirection skin shipped by later Vital builds.
+  // Skin::stringToState folds it down to the flat 1.0.6 form on load.
+  const std::string kThemeExtension = "vitaltheme";
+  const std::string kSkinExtensionsList =
+      "*." + kSkinExtension + ";*." + kLegacySkinExtension + ";*." + kThemeExtension;
+
+  const std::string kLfoExtension = "aurixonlfo";
+  const std::string kLegacyLfoExtension = "vitallfo";
+  const std::string kLfoExtensionsList =
+      "*." + kLfoExtension + ";*." + kLegacyLfoExtension;
+
+  const std::string kBankExtension = "aurixonbank";
+  const std::string kLegacyBankExtension = "vitalbank";
+  const std::string kBankExtensionsList =
+      "*." + kBankExtension + ";*." + kLegacyBankExtension;
 
   namespace constants {
     enum SourceDestination {
@@ -109,6 +206,64 @@ namespace vital {
       kReverb,
       kNumEffects
     };
+
+    // The rack keeps a fixed pool of instances per effect type. Host automation
+    // needs the parameter list to be static, so the pool is allocated up front
+    // and the chain is a list of slots picked out of it. Eight per type gives
+    // seventy-two chain slots, which is more than the ear can tell apart.
+    constexpr int kMaxEffectInstances = 8;
+    constexpr int kFilter3Destination = kNumSourceDestinations + kNumEffects;
+    constexpr int kFilter4Destination = kFilter3Destination + 1;
+    constexpr int kNumVoiceDestinations = kFilter4Destination + 1;
+
+    inline bool routesToVoiceFilter(int destination, int filter) {
+      if (filter < 2)
+        return destination == filter || destination == kDualFilters;
+      return destination == kFilter3Destination + filter - 2;
+    }
+
+    inline int stepVoiceDestination(int destination, int filter_mask, int direction) {
+      constexpr int choices[] = { kFilter1, kFilter2, kDualFilters, kFilter3Destination,
+                                  kFilter4Destination, kEffects, kDirectOut };
+      constexpr int required[] = { 1, 2, 3, 4, 8, 0, 0 };
+      constexpr int count = sizeof(choices) / sizeof(choices[0]);
+      int index = count - 1;
+      for (int i = 0; i < count; ++i) {
+        if (choices[i] == destination)
+          index = i;
+      }
+      do {
+        index = (index + direction + count) % count;
+      } while ((filter_mask & required[index]) != required[index]);
+      return choices[index];
+    }
+
+    inline int changeVoiceFilterRoute(int destination, int filter, bool on) {
+      if (filter == 0)
+        return toggleFilter1(static_cast<SourceDestination>(destination), on);
+      if (filter == 1)
+        return toggleFilter2(static_cast<SourceDestination>(destination), on);
+      if (on)
+        return kFilter3Destination + filter - 2;
+      return routesToVoiceFilter(destination, filter) ? kEffects : destination;
+    }
+
+    constexpr int kMaxEffectSlots = kNumEffects * kMaxEffectInstances;
+
+    // A slot id is 1-based so zero can mean "empty slot" in a stored chain.
+    inline int effectSlotId(int type, int instance) { return instance * kNumEffects + type + 1; }
+    inline int effectSlotType(int slot_id) { return (slot_id - 1) % kNumEffects; }
+    inline int effectSlotInstance(int slot_id) { return (slot_id - 1) / kNumEffects; }
+    inline std::string effectSlotControlName(int index) {
+      return "effect_slot_" + std::to_string(index);
+    }
+    inline std::string effectCollapsedControlName(int index) {
+      return "effect_collapsed_" + std::to_string(index);
+    }
+    inline bool isStructuralEffectControl(const std::string& name) {
+      return name.compare(0, 12, "effect_slot_") == 0 ||
+             name.compare(0, 17, "effect_collapsed_") == 0;
+    }
 
     enum FilterModel {
       kAnalog,

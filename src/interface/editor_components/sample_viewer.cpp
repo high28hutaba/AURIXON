@@ -1,4 +1,4 @@
-/* Copyright 2013-2019 Matt Tytel
+﻿/* Copyright 2013-2019 Matt Tytel
  *
  * vital is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -19,11 +19,12 @@
 #include "skin.h"
 #include "synth_gui_interface.h"
 
-SampleViewer::SampleViewer() : OpenGlLineRenderer(kResolution), bottom_(kResolution),
+SampleViewer::SampleViewer(int slot) : OpenGlLineRenderer(kResolution), bottom_(kResolution),
                                dragging_overlay_(Shaders::kColorFragment) {
   addAndMakeVisible(bottom_);
   animate_ = false;
   active_ = true;
+  sampler_slot_ = slot;
   sample_phase_output_ = nullptr;
   last_phase_ = 0.0f;
   sample_ = nullptr;
@@ -89,7 +90,7 @@ void SampleViewer::resized() {
   if (sample_phase_output_ == nullptr) {
     SynthGuiInterface* parent = findParentComponentOfClass<SynthGuiInterface>();
     if (parent)
-      sample_phase_output_ = parent->getSynth()->getStatusOutput("sample_phase");
+      sample_phase_output_ = parent->getSynth()->getStatusOutput(vital::sampleControlPrefix(sampler_slot_) + "phase");
   }
 
   OpenGlLineRenderer::resized();
@@ -99,12 +100,25 @@ void SampleViewer::resized() {
 void SampleViewer::render(OpenGlWrapper& open_gl, bool animate) {
   animate_ = animate;
 
+  // The preview is two mirrored halves, one per channel, and each fills from its
+  // curve back to the centre line. Two full-alpha layers over the same pixels
+  // turned the sample view into a solid band where 1.6.4 keeps the peaks
+  // readable over a dim body.
+  static constexpr float kSampleFillScale = 0.55f;
+  Colour fill_faded;
+  Colour fill_solid;
+
   float boost_amount = findValue(Skin::kWidgetLineBoost);
   float fill_boost_amount = findValue(Skin::kWidgetFillBoost);
   setBoostAmount(boost_amount);
   bottom_.setBoostAmount(boost_amount);
   setFillBoostAmount(fill_boost_amount);
   bottom_.setFillBoostAmount(fill_boost_amount);
+  const bool themed = !findColour(Skin::kThemeLighting, true).isTransparent();
+  useThemeFillGradient(isActive());
+  bottom_.useThemeFillGradient(isActive());
+  setGlowAmount(isActive() ? (themed ? 0.82f : 0.09f) : 0.0f);
+  bottom_.setGlowAmount(isActive() ? (themed ? 0.82f : 0.09f) : 0.0f);
   
   if (sample_ == nullptr)
     return;
@@ -158,8 +172,10 @@ void SampleViewer::render(OpenGlWrapper& open_gl, bool animate) {
 
   setColor(line);
   bottom_.setColor(line);
-  setFillColors(fill.withMultipliedAlpha(1.0f - fill_fade), fill);
-  bottom_.setFillColors(fill.withMultipliedAlpha(1.0f - fill_fade), fill);
+  fill_faded = fill.withMultipliedAlpha((1.0f - fill_fade) * kSampleFillScale);
+  fill_solid = fill.withMultipliedAlpha(kSampleFillScale);
+  setFillColors(fill_faded, fill_solid);
+  bottom_.setFillColors(fill_faded, fill_solid);
   
   drawLines(open_gl, false);
   bottom_.drawLines(open_gl, false);
@@ -175,8 +191,10 @@ void SampleViewer::render(OpenGlWrapper& open_gl, bool animate) {
   
   setColor(line);
   bottom_.setColor(line);
-  setFillColors(fill.withMultipliedAlpha(1.0f - fill_fade), fill);
-  bottom_.setFillColors(fill.withMultipliedAlpha(1.0f - fill_fade), fill);
+  fill_faded = fill.withMultipliedAlpha((1.0f - fill_fade) * kSampleFillScale);
+  fill_solid = fill.withMultipliedAlpha(kSampleFillScale);
+  setFillColors(fill_faded, fill_solid);
+  bottom_.setFillColors(fill_faded, fill_solid);
   
   drawLines(open_gl, anyBoostValue());
   bottom_.drawLines(open_gl, anyBoostValue());

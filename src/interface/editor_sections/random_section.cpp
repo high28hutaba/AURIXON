@@ -128,10 +128,10 @@ class RandomViewer : public OpenGlLineRenderer {
 
       Colour fill_color = findColour(Skin::kWidgetSecondary1, true);
       float fill_fade = findValue(Skin::kWidgetFillFade);
-      Colour fill_color_fade = fill_color.withMultipliedAlpha(1.0f - fill_fade);
+      Colour fill_color_fade = fill_color.withMultipliedAlpha(1.0f - fill_fade + Skin::kFillCurveLift);
 
       Colour fill_color_stereo = findColour(Skin::kWidgetSecondary2, true);
-      Colour fill_color_stereo_fade = fill_color_stereo.withMultipliedAlpha(1.0f - fill_fade);
+      Colour fill_color_stereo_fade = fill_color_stereo.withMultipliedAlpha(1.0f - fill_fade + Skin::kFillCurveLift);
 
       stereo_line_.setColor(findColour(Skin::kWidgetPrimary2, true));
       stereo_line_.setFillColors(fill_color_stereo_fade, fill_color_stereo);
@@ -246,7 +246,7 @@ void RandomSection::paintBackground(Graphics& g) {
   drawTempoDivider(g, sync_.get());
 
   drawLabel(g, TRANS("STYLE"), style_->getBounds(), true);
-  drawLabel(g, TRANS("FREQUENCY"), frequency_bounds, true);
+  drawLabel(g, TRANS("TEMPO"), frequency_bounds, true);
 
   transpose_tune_divider_->setColor(findColour(Skin::kLightenScreen, true));
 

@@ -1,0 +1,9 @@
+# Build for Windows
+
+Build the x64 Release configuration in **plugin/builds/vs17/Vial.sln** with the MSVC v145 toolset and a Windows SDK. Build Vial_SharedCode, Vial_VST3, and Vial_StandalonePlugin in that order. When building with MSBuild, pass **/p:PlatformToolset=v145** and **/p:PostBuildEventUseInBuild=false**. Disabling the post-build event leaves the build output in the project directory.
+
+The build outputs are **x64/Release/VST3/AURIXON.vst3** and **x64/Release/Standalone Plugin/AURIXON.exe** under the project directory.
+
+From an x64 Visual Studio developer command prompt, run **installer/build.cmd**. The default build signs the release with the publisher certificate provisioned on the build machine. Run **set AURIXON_SKIP_SIGNING=1** first to create an unsigned local build from the same source. The updater accepts signed releases from the configured publisher.
+
+The Windows installer source contains the installer, payload packer, icons, and assets used in the release. Official installers add the included self-signed publisher certificate to Windows. The private signing key is kept by the publisher.

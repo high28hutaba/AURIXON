@@ -1,4 +1,4 @@
-/* Copyright 2013-2019 Matt Tytel
+﻿/* Copyright 2013-2019 Matt Tytel
  *
  * vital is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -52,10 +52,19 @@ namespace {
     { "osc_1_", "Oscillator 1", true },
     { "osc_2_", "Oscillator 2", true },
     { "osc_3_", "Oscillator 3", true },
-    { "sample_", "Sample" },
+    { "osc_4_", "Oscillator 4", true },
+    { "osc_5_", "Oscillator 5", true },
+    { "sample_", "Sampler 1", true },
+    { "sample_2_", "Sampler 2", true },
+    { "sample_3_", "Sampler 3", true },
     { "filter_1_", "Filter 1", true },
     { "filter_2_", "Filter 2", true },
+    { "filter_3_", "Filter 3", true },
+    { "filter_4_", "Filter 4", true },
     { "filter_fx_", "Filter FX", true },
+    { "arp_1_", "Arpeggiator", true },
+    { "chord_1_", "Chord", true },
+    { "scale_1_", "Scale", true },
     { "", "" },
     { "lfo_", "LFOs" },
     { "random_", "Randoms" },
@@ -69,7 +78,6 @@ namespace {
     { "phaser_", "Phaser" },
     { "flanger_", "Flanger" },
     { "reverb_", "Reverb" },
-    { "delay_", "Delay" },
     { "eq_", "Equalizer" },
   };
 
@@ -79,13 +87,12 @@ namespace {
     int prefix_length = static_cast<int>(prefix.length());
     int index = 0;
     for (const String& parameter_name : parameter_names) {
-      if (parameter_name.substring(0, prefix_length) == prefix) {
-        std::string display_name;
-        if (local)
-          display_name = vital::Parameters::getDetails(parameter_name.toStdString()).local_description;
-        else
-          display_name = vital::Parameters::getDetails(parameter_name.toStdString()).display_name;
-        items.addItem(index, display_name);
+      const bool extra_sampler = prefix == "sample_" &&
+                                 (parameter_name.startsWith("sample_2_") || parameter_name.startsWith("sample_3_"));
+      if (parameter_name.substring(0, prefix_length) == prefix && !extra_sampler) {
+        const auto& details = vital::Parameters::getDetails(parameter_name.toStdString());
+        items.addItem(index, local && !details.local_description.empty() ? details.local_description :
+                                                                        details.display_name);
       }
 
       index++;
@@ -528,12 +535,20 @@ String ModulationMatrix::getMenuSourceDisplayName(const String& original) {
   if (original == "aftertouch")
     return "After Touch";
 
+  // 1.6.4 shortens the random sources to RAND in the tab rail and the source
+  // menus. "Random 1" pushed the tab's glyphs up against the neighbouring
+  // ENV/LFO cells, so the release trimmed the word instead of the type size.
+  // The aggregate handle is named plain "random", so it has to be caught too.
+  bool is_random = original == "random" || original.startsWith("random_");
+
   String modified = original.replaceFirstOccurrenceOf("control_", "");
   StringArray tokens;
   tokens.addTokens(modified, "_", "");
   String result;
   for (const String& token : tokens) {
     String capitalized = String(token.substring(0, 1)).toUpperCase() + token.substring(1);
+    if (is_random && capitalized == "Random")
+      capitalized = "Rand";
     result += capitalized + " ";
   }
 
@@ -585,7 +600,8 @@ ModulationMatrix::ModulationMatrix(const vital::output_map& sources, const vital
       bool local = sub_menu_prefix.local_description;
       PopupItems sub_items = createSubMenuForParameterPrefix(sub_menu_prefix.name, sub_menu_prefix.prefix,
                                                              destination_strings_, local);
-      destination_popup_items_.addItem(sub_items);
+      if (sub_items.size() > 0)
+        destination_popup_items_.addItem(sub_items);
     }
   }
 
@@ -1148,7 +1164,7 @@ void ModulationMatrix::destroyOpenGlComponents(OpenGlWrapper& open_gl) {
 }
 
 void ModulationMatrix::prevClicked() {
-  File lfo_file = LoadSave::getShiftedFile(LoadSave::kLfoFolderName, String("*.") + vital::kLfoExtension,
+  File lfo_file = LoadSave::getShiftedFile(LoadSave::kLfoFolderName, vital::kLfoExtensionsList,
                                            "", getCurrentFile(), -1);
   if (lfo_file.exists())
     loadFile(lfo_file);
@@ -1157,7 +1173,7 @@ void ModulationMatrix::prevClicked() {
 }
 
 void ModulationMatrix::nextClicked() {
-  File lfo_file = LoadSave::getShiftedFile(LoadSave::kLfoFolderName, String("*.") + vital::kLfoExtension,
+  File lfo_file = LoadSave::getShiftedFile(LoadSave::kLfoFolderName, vital::kLfoExtensionsList,
                                            "", getCurrentFile(), 1);
   if (lfo_file.exists())
     loadFile(lfo_file);
@@ -1173,7 +1189,7 @@ void ModulationMatrix::textMouseDown(const MouseEvent& e) {
   int browser_height = kBrowserHeight * size_ratio_;
   Rectangle<int> bounds(preset_selector_->getRight(), preset_selector_->getY(), browser_width, browser_height);
   bounds = getLocalArea(this, bounds);
-  showPopupBrowser(this, bounds, LoadSave::getLfoDirectories(), String("*.") + vital::kLfoExtension,
+  showPopupBrowser(this, bounds, LoadSave::getLfoDirectories(), vital::kLfoExtensionsList,
                    LoadSave::kLfoFolderName, "");
 }
 
@@ -1190,7 +1206,7 @@ void ModulationMatrix::togglePaintMode(bool enabled, bool temporary_switch) {
 }
 
 void ModulationMatrix::importLfo() {
-  FileChooser import_box("Import LFO", LoadSave::getUserLfoDirectory(), String("*.") + vital::kLfoExtension);
+  FileChooser import_box("Import LFO", LoadSave::getUserLfoDirectory(), vital::kLfoExtensionsList);
   if (!import_box.browseForFileToOpen())
     return;
 

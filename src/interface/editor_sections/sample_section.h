@@ -35,7 +35,7 @@ class SampleSection : public SynthSection, public SampleViewer::Listener, public
         virtual void sampleDestinationChanged(SampleSection* sample, int destination) = 0;
     };
 
-    SampleSection(String name);
+    explicit SampleSection(int slot);
     ~SampleSection();
 
     void parentHierarchyChanged() override;
@@ -50,6 +50,7 @@ class SampleSection : public SynthSection, public SampleViewer::Listener, public
     void setDestinationSelected(int selection);
     void setupDestination();
     void toggleFilterInput(int filter_index, bool on);
+    void setFilterAvailability(int mask) { filter_mask_ = mask; }
 
     void loadFile(const File& file) override;
     void sampleLoaded(const File& file) override { loadFile(file); }
@@ -72,6 +73,9 @@ class SampleSection : public SynthSection, public SampleViewer::Listener, public
     std::unique_ptr<SampleViewer> sample_viewer_;
     std::unique_ptr<PresetSelector> preset_selector_;
 
+    int filter_mask_ = 3;
+    int sampler_slot_;
+    std::string control_prefix_;
     int current_destination_;
     std::string destination_control_name_;
     std::unique_ptr<PlainTextComponent> destination_text_;

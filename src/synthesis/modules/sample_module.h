@@ -35,7 +35,7 @@ namespace vital {
         kNumOutputs
       };
 
-      SampleModule();
+      explicit SampleModule(int index = 0);
       virtual ~SampleModule() { }
 
       void process(int num_samples) override;
@@ -48,6 +48,7 @@ namespace vital {
     protected:
       std::shared_ptr<bool> was_on_;
       SampleSource* sampler_;
+      std::string prefix_;
       Value* on_;
 
       JUCE_LEAK_DETECTOR(SampleModule)

@@ -158,7 +158,7 @@ class SelectionList : public SynthSection, ScrollBar::Listener {
     void resized() override;
 
     void addFavoritesOption() { favorites_option_ = true; selected_ = getAllFile(); }
-    void setSelections(Array<File> presets);
+    void setSelections(Array<File> selections, bool reset_view = false);
     Array<File> getSelections() { return selections_; }
     Array<File> getAdditionalFolders() { return additional_roots_; }
     void resetScrollPosition();
@@ -179,7 +179,10 @@ class SelectionList : public SynthSection, ScrollBar::Listener {
 
     void select(const File& selection);
     File selected() const { return selected_; }
-    void setSelected(const File& selection) { selected_ = selection; }
+    void setSelected(const File& selection) {
+      selected_ = selection;
+      updateSelectedIndex();
+    }
     void selectIcon(const File& selection);
 
     void scrollBarMoved(ScrollBar* scroll_bar, double range_start) override;
@@ -190,7 +193,8 @@ class SelectionList : public SynthSection, ScrollBar::Listener {
     void addSubfolderSelections(const File& selection, std::vector<File>& selections);
     void setAdditionalRootsName(const std::string& name);
     void filter(const String& filter_string);
-    int getSelectedIndex();
+    int getSelectedIndex() { return selected_index_cache_; }
+    void updateSelectedIndex();
     int getScrollableRange();
     void selectNext();
     void selectPrev();
@@ -204,6 +208,16 @@ class SelectionList : public SynthSection, ScrollBar::Listener {
 
     void setPassthroughFolderName(const std::string& name) { passthrough_name_ = name; }
     std::string getPassthroughFolderName() const { return passthrough_name_; }
+
+    // Fired when the row under the mouse changes, with an empty File when the
+    // pointer leaves the rows. The preset menu uses it to reveal a folder's
+    // presets after a short dwell.
+    void setHoverOnly() {
+      hover_only_ = true;
+      setMouseClickGrabsKeyboardFocus(false);
+    }
+    void setPresetRows() { preset_rows_ = true; }
+    void setHoverCallback(std::function<void(const File&)> callback) { hover_callback_ = std::move(callback); }
     bool hasValidPath() {
       for (File& selection : selections_) {
         if (selection.exists())
@@ -236,6 +250,7 @@ class SelectionList : public SynthSection, ScrollBar::Listener {
     std::unique_ptr<OpenGlScrollBar> scroll_bar_;
     String filter_string_;
     File selected_;
+    int selected_index_cache_;
     int hovered_;
     bool x_area_;
 
@@ -248,6 +263,9 @@ class SelectionList : public SynthSection, ScrollBar::Listener {
     PlainShapeComponent remove_additional_x_;
     float view_position_;
     std::string passthrough_name_;
+    std::function<void(const File&)> hover_callback_;
+    bool hover_only_ = false;
+    bool preset_rows_ = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SelectionList)
 };
@@ -364,6 +382,32 @@ class PopupClosingArea : public Component {
     std::vector<Listener*> listeners_;
 };
 
+class RackCardSelector : public SynthSection, private Timer {
+  public:
+    RackCardSelector();
+    void open(String title, const PopupItems& items, std::function<void(int)> callback);
+    void resized() override;
+    void paint(Graphics& g) override;
+    void mouseMove(const MouseEvent& e) override;
+    void mouseUp(const MouseEvent& e) override;
+    bool keyPressed(const KeyPress& key) override;
+
+  private:
+    void timerCallback() override;
+    void dismiss();
+    void choose(int index);
+    Rectangle<int> panelBounds() const;
+    Rectangle<int> cardBounds(int index) const;
+
+    OpenGlImageComponent image_;
+    std::vector<PopupItems> cards_;
+    std::function<void(int)> callback_;
+    String title_;
+    int highlight_ = -1;
+    float progress_ = 0.0f;
+    bool closing_ = false;
+};
+
 class PopupBrowser : public SynthSection,
                      public SelectionList::Listener,
                      public TextEditor::Listener,
@@ -418,6 +462,9 @@ class PopupBrowser : public SynthSection,
     std::unique_ptr<OpenGlShapeButton> exit_button_;
     std::unique_ptr<OpenGlToggleButton> store_button_;
     std::unique_ptr<OpenGlToggleButton> download_button_;
+    std::string library_category_;
+    std::string own_additional_folders_;
+    bool vital_library_ = false;
     Rectangle<int> passthrough_bounds_;
     Rectangle<int> browser_bounds_;
     PopupClosingArea closing_areas_[4];

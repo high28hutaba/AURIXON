@@ -74,6 +74,7 @@ class LoadSave {
     static json stateToJson(SynthBase* synth, const CriticalSection& critical_section);
 
     static void loadControls(SynthBase* synth, const json& data);
+    static void migrateLegacyEffectChain(const json& data, vital::control_map& controls);
     static void loadModulations(SynthBase* synth, const json& modulations);
     static void loadSample(SynthBase* synth, const json& sample);
     static void loadWavetables(SynthBase* synth, const json& wavetables);
@@ -148,9 +149,12 @@ class LoadSave {
     static std::vector<std::string> getAdditionalFolders(const std::string& name);
 
     static File getDataDirectory();
+    static File getLegacyDataDirectory();
     static std::vector<File> getDirectories(const String& folder_name);
     static std::vector<File> getPresetDirectories();
+    static std::vector<File> getLegacyPresetDirectories();
     static std::vector<File> getWavetableDirectories();
+    static std::vector<File> getLibraryDirectories(const String& category, bool vital_library);
     static std::vector<File> getSkinDirectories();
     static std::vector<File> getSampleDirectories();
     static std::vector<File> getLfoDirectories();
@@ -163,6 +167,7 @@ class LoadSave {
     static void getAllFilesOfTypeInDirectories(Array<File>& files, const String& extensions,
                                                const std::vector<File>& directories);
     static void getAllPresets(Array<File>& presets);
+    static void getAllLegacyPresets(Array<File>& presets);
     static void getAllWavetables(Array<File>& wavetables);
     static void getAllSkins(Array<File>& skins);
     static void getAllLfos(Array<File>& lfos);

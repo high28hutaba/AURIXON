@@ -18,6 +18,7 @@
 
 #include "chorus_module.h"
 #include "delay_section.h"
+#include "effect_graph_style.h"
 #include "skin.h"
 #include "fonts.h"
 #include "synth_strings.h"
@@ -31,10 +32,11 @@ class ChorusViewer : public BarRenderer {
     static constexpr int kDelays = vital::ChorusModule::kMaxDelayPairs;
     static constexpr int kNumBars = kDelays * vital::poly_float::kSize;
   
-    ChorusViewer() : BarRenderer(kNumBars, true), delays_() {
+    ChorusViewer(const std::string& delays_name) : BarRenderer(kNumBars, true), delays_() {
       active_ = true;
       parent_ = nullptr;
       num_voices_ = nullptr;
+      delays_name_ = delays_name;
 
       setBarWidth(0.3f);
       setScale(1.0f);
@@ -50,7 +52,7 @@ class ChorusViewer : public BarRenderer {
         return;
 
       for (int i = 0; i < kDelays; ++i)
-        delays_[i] = parent->getSynth()->getStatusOutput("chorus_delays" + std::to_string(i + 1));
+        delays_[i] = parent->getSynth()->getStatusOutput(delays_name_ + std::to_string(i + 1));
     }
 
     void drawBars(OpenGlWrapper& open_gl, bool animate) {
@@ -91,15 +93,22 @@ class ChorusViewer : public BarRenderer {
     void setActive(bool active) { active_ = active; }
     void setNumVoicesSlider(SynthSlider* num_voices) { num_voices_ = num_voices; }
 
+    void mouseDoubleClick(const MouseEvent& e) override {
+      if (SynthSection* section = findParentComponentOfClass<SynthSection>())
+        section->toggleGraphExpanded();
+    }
+
   private:
     bool active_;
+    std::string delays_name_;
     const vital::StatusOutput* delays_[4];
     SynthSlider* num_voices_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ChorusViewer)
 };
 
-ChorusSection::ChorusSection(const String& name, const vital::output_map& mono_modulations) : SynthSection(name) {
+ChorusSection::ChorusSection(const String& name, const vital::output_map& mono_modulations,
+                             int instance) : SynthSection(name) {
   static const double kTempoDragSensitivity = 0.5;
   static constexpr int kViewerResolution = 64;
 
@@ -156,7 +165,7 @@ ChorusSection::ChorusSection(const String& name, const vital::output_map& mono_m
   addSlider(filter_spread_.get());
   filter_spread_->setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
   
-  chorus_viewer_ = std::make_unique<ChorusViewer>();
+  chorus_viewer_ = std::make_unique<ChorusViewer>(vital::controlInstanceName("chorus_delays", instance));
   addOpenGlComponent(chorus_viewer_.get());
   chorus_viewer_->setNumVoicesSlider(voices_.get());
   
@@ -169,7 +178,16 @@ ChorusSection::ChorusSection(const String& name, const vital::output_map& mono_m
   on_ = std::make_unique<SynthButton>("chorus_on");
   addButton(on_.get());
   setActivator(on_.get());
+
+  expand_ = std::make_unique<OpenGlShapeButton>("chorus_expand");
+  expand_->setShape(Paths::expandGraph());
+  expand_->setClickingTogglesState(false);
+  expand_->addListener(this);
+  addAndMakeVisible(expand_.get());
+  addOpenGlComponent(expand_->getGlComponent());
+
   setSkinOverride(Skin::kChorus);
+  setControlInstance(instance);
 }
 
 ChorusSection::~ChorusSection() = default;
@@ -194,6 +212,34 @@ void ChorusSection::paintBackground(Graphics& g) {
   drawLabelForComponent(g, TRANS("SPREAD"), filter_spread_.get());
 
   drawTempoDivider(g, sync_.get());
+
+  paintGraphChrome(g);
+}
+
+void ChorusSection::paintGraphChrome(Graphics& g) {
+  Colour accent = findColour(Skin::kWidgetPrimary1, true);
+  Colour text = findColour(Skin::kBodyText, true).withMultipliedAlpha(0.62f);
+  Colour grid = findColour(Skin::kLightenScreen, true);
+  Colour background = findColour(Skin::kBackground, true);
+  effect_graph::AxisStyle axis(grid, text, findValue(Skin::kButtonFontSize), true);
+
+  // One bar per voice at its actual delay time in the 0..70 ms window.
+  if (viewer_area_.getWidth() > 8 && viewer_area_.getHeight() > 8) {
+    effect_graph::paintFrame(g, viewer_area_, background, accent, isActive());
+    Rectangle<int> plot = chorus_viewer_->getBounds();
+    effect_graph::paintTimeAxis(g, viewer_area_, plot, 0.07f,
+                                { 0.01f, 0.02f, 0.03f, 0.04f, 0.05f, 0.06f }, "s", 2, axis);
+    effect_graph::paintCornerLabel(g, plot, "DELAY", text, true, false);
+  }
+
+  if (filter_area_.getWidth() > 8 && filter_area_.getHeight() > 8) {
+    effect_graph::paintFrame(g, filter_area_, background, accent, isActive());
+    Rectangle<int> plot = filter_viewer_->getBounds();
+    effect_graph::paintFrequencyAxis(g, filter_area_, plot, DelayFilterViewer::kMidiDrawStart,
+                                     DelayFilterViewer::kMidiDrawEnd, axis);
+    effect_graph::paintDbAxis(g, filter_area_, plot, DelayFilterViewer::kMinDb,
+                              DelayFilterViewer::kMaxDb, axis);
+  }
 }
 
 void ChorusSection::resized() {
@@ -202,36 +248,82 @@ void ChorusSection::resized() {
   int section_height = getKnobSectionHeight();
   
   Rectangle<int> bounds = getLocalBounds().withLeft(title_width);
-  Rectangle<int> delay_area = getDividedAreaBuffered(bounds, 3, 0, widget_margin);
-  Rectangle<int> knobs_area = getDividedAreaBuffered(bounds, 3, 2, widget_margin);
 
-  placeKnobsInArea(Rectangle<int>(delay_area.getX(), 0, delay_area.getWidth(), section_height),
-                   { voices_.get(), tempo_.get()});
-  voices_->setBounds(voices_->getBounds().withTop(widget_margin));
-  placeTempoControls(tempo_->getX(), widget_margin, tempo_->getWidth(),
-                     section_height - 2 * widget_margin, frequency_.get(), sync_.get());
-  tempo_->setBounds(frequency_->getBounds());
-  tempo_->setModulationArea(frequency_->getModulationArea());
+  if (graphExpanded()) {
+    int controls_height = 2 * section_height + 2 * widget_margin;
+    Rectangle<int> graph_strip = bounds.removeFromTop(std::max(0, bounds.getHeight() - controls_height))
+                                       .reduced(widget_margin);
+    int half = graph_strip.getWidth() / 2;
+    viewer_area_ = graph_strip.withWidth(std::max(0, half - widget_margin / 2));
+    filter_area_ = graph_strip.withLeft(viewer_area_.getRight() + widget_margin);
 
-  int delay_y = section_height - widget_margin;
-  placeKnobsInArea(Rectangle<int>(delay_area.getX(), delay_y, delay_area.getWidth(), section_height),
-                   { mod_depth_.get(), delay_1_.get(), delay_2_.get() });
+    Rectangle<int> row1 = bounds.removeFromTop(section_height);
+    Rectangle<int> row2 = bounds.removeFromTop(section_height);
 
-  int widget_x = delay_2_->getRight() + widget_margin;
-  int viewer_width = knobs_area.getX() - widget_x;
-  int delay_height = (getHeight() - 3 * widget_margin) / 2;
-  int filter_y = delay_height + 2 * widget_margin;
-  chorus_viewer_->setBounds(widget_x, widget_margin, viewer_width, delay_height);
-  filter_viewer_->setBounds(widget_x, filter_y, viewer_width, getHeight() - filter_y - widget_margin);
+    int voices_width = std::min(96, row1.getWidth() / 8);
+    voices_->setBounds(row1.getX() + widget_margin, row1.getY() + widget_margin, voices_width,
+                       section_height - 2 * widget_margin);
 
-  placeKnobsInArea(Rectangle<int>(knobs_area.getX(), 0, knobs_area.getWidth(), section_height),
-                   { feedback_.get(),  dry_wet_.get() });
+    int tempo_width = std::min(170, row1.getWidth() / 4);
+    int tempo_x = voices_->getRight() + widget_margin;
+    placeTempoControls(tempo_x, voices_->getY(), tempo_width, voices_->getHeight(),
+                       frequency_.get(), sync_.get());
+    tempo_->setBounds(frequency_->getBounds());
+    tempo_->setModulationArea(frequency_->getModulationArea());
 
-  int knob_y2 = section_height - widget_margin;
-  placeKnobsInArea(Rectangle<int>(knobs_area.getX(), knob_y2, knobs_area.getWidth(), section_height),
-                   { filter_cutoff_.get(), filter_spread_.get() });
+    int knob_x = tempo_->getRight() + widget_margin;
+    placeKnobsInArea(Rectangle<int>(knob_x, row1.getY(), row1.getRight() - knob_x, section_height),
+                     { feedback_.get(), dry_wet_.get() });
+    placeKnobsInArea(Rectangle<int>(row2.getX(), row2.getY(), row2.getWidth(), section_height),
+                     { mod_depth_.get(), delay_1_.get(), delay_2_.get(),
+                       filter_cutoff_.get(), filter_spread_.get() });
+  }
+  else {
+    Rectangle<int> delay_area = getDividedAreaBuffered(bounds, 3, 0, widget_margin);
+    Rectangle<int> knobs_area = getDividedAreaBuffered(bounds, 3, 2, widget_margin);
+
+    placeKnobsInArea(Rectangle<int>(delay_area.getX(), 0, delay_area.getWidth(), section_height),
+                     { voices_.get(), tempo_.get()});
+    voices_->setBounds(voices_->getBounds().withTop(widget_margin));
+    placeTempoControls(tempo_->getX(), widget_margin, tempo_->getWidth(),
+                       section_height - 2 * widget_margin, frequency_.get(), sync_.get());
+    tempo_->setBounds(frequency_->getBounds());
+    tempo_->setModulationArea(frequency_->getModulationArea());
+
+    int delay_y = section_height - widget_margin;
+    placeKnobsInArea(Rectangle<int>(delay_area.getX(), delay_y, delay_area.getWidth(), section_height),
+                     { mod_depth_.get(), delay_1_.get(), delay_2_.get() });
+
+    int widget_x = delay_2_->getRight() + widget_margin;
+    int viewer_width = knobs_area.getX() - widget_x;
+    int delay_height = (getHeight() - 3 * widget_margin) / 2;
+    int filter_y = delay_height + 2 * widget_margin;
+    viewer_area_ = Rectangle<int>(widget_x, widget_margin, viewer_width, delay_height);
+    filter_area_ = Rectangle<int>(widget_x, filter_y, viewer_width,
+                                  getHeight() - filter_y - widget_margin);
+
+    placeKnobsInArea(Rectangle<int>(knobs_area.getX(), 0, knobs_area.getWidth(), section_height),
+                     { feedback_.get(),  dry_wet_.get() });
+
+    int knob_y2 = section_height - widget_margin;
+    placeKnobsInArea(Rectangle<int>(knobs_area.getX(), knob_y2, knobs_area.getWidth(), section_height),
+                     { filter_cutoff_.get(), filter_spread_.get() });
+  }
+
+  chorus_viewer_->setBounds(effect_graph::plotAreaTime(viewer_area_));
+  filter_viewer_->setBounds(effect_graph::plotArea(filter_area_));
+  expand_->setVisible(graphExpansionAvailable());
+  expand_->setBounds(filter_area_.getRight() - 25, filter_area_.getY() + 4, 20, 20);
 
   SynthSection::resized();
+}
+
+void ChorusSection::buttonClicked(Button* button) {
+  if (button == expand_.get()) {
+    toggleGraphExpanded();
+    return;
+  }
+  SynthSection::buttonClicked(button);
 }
 
 void ChorusSection::setActive(bool active) {
