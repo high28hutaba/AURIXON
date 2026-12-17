@@ -22,12 +22,13 @@ The Windows x64 installer includes VST3 and an optional standalone app. Choose *
 
 See [Build from source](docs/build-windows.md) for the Windows build and installer sources.
 
+## Community and support
+
+[Join the AURIXON Discord](https://discord.gg/PhpnzSR3Ye) to ask questions, report bugs, or share feedback.
+
 ## License and attribution
 
 AURIXON is a modified distribution of the [upstream synthesizer](https://github.com/mtytel/vital), originally developed by Matt Tytel and contributors. The original copyright and licensing notices are retained. This project is licensed under the [GNU General Public License, version 3 or later](LICENSE). The applicable notices for bundled dependencies remain with their sources.
-
-## Support
-［Discord］(https://discord.gg/PhpnzSR3Ye)
 
 ## Star history
 

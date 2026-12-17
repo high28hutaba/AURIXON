@@ -22,6 +22,10 @@ Windows x64用セットアップにVST3とスタンドアロンを収録して�
 
 Windows版のビルドについては [ビルド手順](docs/build-windows.md) を参照してください。
 
+## コミュニティとサポート
+
+使い方の質問、不具合の報告、ご意見は [AURIXONのDiscordサーバー](https://discord.gg/PhpnzSR3Ye) へどうぞ。
+
 ## ライセンスとクレジット
 
 Matt Tytelと貢献者による[原版のシンセサイザー](https://github.com/mtytel/vital)を改変したものです。原版の著作権表示とライセンス通知を保持しています。[GNU General Public License バージョン3以降](LICENSE)で配布します。依存ライブラリーの通知は各ソースに含まれています。
