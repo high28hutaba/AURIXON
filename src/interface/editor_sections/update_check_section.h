@@ -18,98 +18,42 @@
 
 #include "JuceHeader.h"
 #include "overlay.h"
+#include <atomic>
 
-class UpdateMemory : public DeletedAtShutdown {
+class UpdateCheckSection : public Overlay, private Thread, private AsyncUpdater {
   public:
-    UpdateMemory();
-    virtual ~UpdateMemory();
+    explicit UpdateCheckSection(String name);
+    ~UpdateCheckSection() override;
 
-    bool incrementChecker() {
-      ScopedLock lock(lock_);
-      bool should_check = checkers_ == 0;
-      checkers_++;
-      return should_check;
-    }
-
-    void decrementChecker() {
-      ScopedLock lock(lock_);
-      checkers_--;
-    }
-
-    JUCE_DECLARE_SINGLETON(UpdateMemory, false)
-
-  private:
-    CriticalSection lock_;
-    int checkers_;
-};
-
-class UpdateCheckSection : public Overlay, public URL::DownloadTask::Listener {
-  public:
-    static constexpr int kUpdateCheckWidth = 340;
-    static constexpr int kUpdateCheckHeight = 160;
-    static constexpr int kPaddingX = 20;
-    static constexpr int kPaddingY = 20;
-    static constexpr int kButtonHeight = 30;
-
-    class VersionRequestThread : public Thread {
-      public:
-        VersionRequestThread(UpdateCheckSection* ref) : Thread("Vial Download Thread"), ref_(ref) { }
-
-        void run() override {
-          ref_->checkUpdate();
-        }
-
-      private:
-        UpdateCheckSection* ref_;
-    };
-
-    class Listener {
-      public:
-        virtual ~Listener() { }
-        virtual void needsUpdate() = 0;
-    };
-
-    UpdateCheckSection(String name);
-    ~UpdateCheckSection() {
-      version_request_.stopThread(350);
-    }
+    void startCheck(bool manual);
     void resized() override;
-    void setVisible(bool should_be_visible) override;
-    void needsUpdate();
-
-    void buttonClicked(Button* clicked_button) override;
-    void mouseUp(const MouseEvent& e) override;
-
-    void finished(URL::DownloadTask* task, bool success) override;
-    void progress(URL::DownloadTask* task, int64 bytesDownloaded, int64 totalLength) override { }
-
-    void startCheck() {
-      version_request_.startThread();
-    }
-    void checkUpdate();
-    void checkContentUpdate();
-
-    Rectangle<int> getUpdateCheckRect();
-    void addListener(Listener* listener) { listeners_.push_back(listener); }
+    void buttonClicked(Button* button) override;
 
   private:
-    void updateContent(String version);
+    enum class State { idle, checking, available, current, downloading, ready, error };
 
-    std::vector<Listener*> listeners_;
+    void run() override;
+    void handleAsyncUpdate() override;
+    void findRelease();
+    void downloadRelease();
+    void report(State state, String detail = {});
 
-    VersionRequestThread version_request_;
-    std::unique_ptr<URL::DownloadTask> download_task_;
-    File version_file_;
-
+    std::atomic<State> state_ { State::idle };
+    std::atomic<int> progress_ { 0 };
+    bool manual_ = false;
+    bool launched_ = false;
+    String detail_;
+    String version_;
+    String download_url_;
+    String expected_hash_;
+    int64 expected_size_ = 0;
+    File installer_;
+    Rectangle<int> panel_;
     OpenGlQuad body_;
-    std::unique_ptr<PlainTextComponent> notify_text_;
-    std::unique_ptr<PlainTextComponent> version_text_;
-    std::unique_ptr<OpenGlToggleButton> download_button_;
-    std::unique_ptr<OpenGlToggleButton> nope_button_;
-
-    String app_version_;
-    String content_version_;
-    bool content_update_;
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(UpdateCheckSection)
+    OpenGlQuad track_;
+    OpenGlQuad progress_bar_;
+    std::unique_ptr<PlainTextComponent> title_;
+    std::unique_ptr<PlainTextComponent> detail_text_;
+    std::unique_ptr<OpenGlToggleButton> action_;
+    std::unique_ptr<OpenGlToggleButton> close_;
 };
-

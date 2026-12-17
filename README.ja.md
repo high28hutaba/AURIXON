@@ -1,0 +1,31 @@
+# AURIXON
+
+[English](README.md) · [Windows版をダウンロード](https://github.com/high28hutaba/AURIXON/releases)
+
+AURIXONはFutaba / HIGH28によるオープンソースのウェーブテーブル・シンセサイザーです。スペクトル変形を備えた原版に、組み替え可能なVOICEラック、演奏用モジュール、独自のライブラリーとテーマを追加しています。
+
+![AURIXONのVOICEラックとモジュレーション画面](docs/images/aurixon-voice.png)
+
+## 原版からの主な変更
+
+| 項目 | AURIXON |
+| --- | --- |
+| VOICEラック | OSCを最大5個、サンプラーを3個、ボイスフィルターを4個まで追加できます。音源の出力先やフィルターの直列ルーティングを設定できます。 |
+| 演奏 | SCALE、CHORD、ARPを必要に応じて追加できます。画面下の鍵盤で演奏中と生成された音を確認でき、SCALEの対象外のキーは非表示になります。 |
+| 音作り | エフェクトラックの並べ替え、マトリックスの割り当て、RAND AMPの倍音パターンの切り替えと保存に対応しています。 |
+| ライブラリー | AURIXONとLEGACYを切り替えられます。プリセットとウェーブテーブルは、現在の検索結果からサイコロで選べます。 |
+| テーマ | AdvancedのSkinに10種類のテーマを同梱しています。旧形式のコンテンツも対応形式から開けます。 |
+
+## Windows版
+
+Windows x64用セットアップにVST3とスタンドアロンを収録しています。プリセットメニューの **Check for Updates** でGitHub Releasesを確認できます。ダウンロードを選ぶと、ファイルの検証後に **Open installer** が表示されます。セットアップ画面で **Install** を押す前に、作業を保存し、DAWやスタンドアロンを終了してください。アプリ内から更新した場合、プリセットと設定は保持されます。セットアップを直接起動した場合は、既存のAURIXONデータを **AURIXON Backup** フォルダーへ退避して初期化します。LEGACYライブラリーは独立したフォルダーにあります。
+
+Windows版のビルドについては [ビルド手順](docs/build-windows.md) を参照してください。
+
+## ライセンスとクレジット
+
+Matt Tytelと貢献者による[原版のシンセサイザー](https://github.com/mtytel/vital)を改変したものです。原版の著作権表示とライセンス通知を保持しています。[GNU General Public License バージョン3以降](LICENSE)で配布します。依存ライブラリーの通知は各ソースに含まれています。
+
+## スター履歴
+
+[![AURIXONのGitHubスター履歴](https://api.star-history.com/svg?repos=high28hutaba/AURIXON&type=Date)](https://www.star-history.com/#high28hutaba/AURIXON&Date)

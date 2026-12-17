@@ -21,6 +21,17 @@
 
 class Paths {
   public:
+  static Path dice() {
+    Path path;
+    path.setUsingNonZeroWinding(false);
+    path.addRoundedRectangle(1.0f, 1.0f, 18.0f, 18.0f, 3.0f);
+    path.addRoundedRectangle(3.0f, 3.0f, 14.0f, 14.0f, 1.5f);
+    for (float y : { 5.0f, 12.0f })
+      for (float x : { 5.0f, 12.0f })
+        path.addEllipse(x, y, 3.0f, 3.0f);
+    return path;
+  }
+
     static constexpr int kLogoWidth = 1701;
 
     Paths() = delete;

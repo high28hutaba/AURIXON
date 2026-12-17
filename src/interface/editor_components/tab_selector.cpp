@@ -63,28 +63,29 @@ void TabSelector::paint(Graphics& g) {
   g.setColour(highlight_color);
   g.fillRect(from_highlight, 0, to_highlight - from_highlight, light_height);
 
-  float point_height = font_size_;
-  if (point_height <= 0.0f)
-    point_height = getHeight() * font_height_percent_;
-  Font base_font = Fonts::instance()->proportional_light().withPointHeight(point_height);
+  g.setFont(Fonts::instance()->proportional_light().withPointHeight(getFittedFontSize()));
   for (int i = 0; i < num_types && i < names_.size(); ++i) {
     std::string name = names_[i];
     int from_x = getTabX(i);
     int to_x = getTabX(i + 1);
     g.setColour(i == selected ? highlight_color : unselected_text);
 
-    // Vital 1.6.4 never truncates a tab; 1.0.6 lets JUCE drop an ellipsis in
-    // ("ADVAN..." for ADVANCED) whenever the strip is a few pixels short. Fit
-    // the one tab that does not fit instead, and keep the string whole.
-    Font tab_font = base_font;
-    float available = to_x - from_x - 4.0f;
-    float text_width = tab_font.getStringWidthFloat(String(name));
-    if (text_width > available && text_width > 0.0f)
-      tab_font = tab_font.withPointHeight(tab_font.getHeight() * available / text_width);
-    g.setFont(tab_font);
-
     g.drawText(name, from_x, 0, to_x - from_x, getHeight(), Justification::centred, false);
   }
+}
+
+float TabSelector::getFittedFontSize() {
+  const float height = font_size_ > 0.0f ? font_size_ : getHeight() * font_height_percent_;
+  const Font font = Fonts::instance()->proportional_light().withPointHeight(height);
+  const int count = jmin(static_cast<int>(names_.size()), static_cast<int>(getMaximum() - getMinimum() + 1));
+  float smallest = height;
+  for (int i = 0; i < count; ++i) {
+    const float available = std::max(1.0f, getTabX(i + 1) - getTabX(i) - 6.0f);
+    const float measured = font.getStringWidthFloat(String(names_[i]));
+    if (measured > available)
+      smallest = std::min(smallest, height * available / measured);
+  }
+  return std::max(1.0f, smallest);
 }
 
 void TabSelector::mouseEvent(const juce::MouseEvent &e) {

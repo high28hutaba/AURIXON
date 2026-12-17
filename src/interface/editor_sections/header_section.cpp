@@ -340,11 +340,14 @@ void HeaderSection::resized() {
   // Vital 1.6.4 has no LEGACY switch in this row. Keeping it here, it stays a
   // compact wordmark-sized toggle instead of a plate as wide as the strip is
   // tall, which read as a fifth tab wedged between ADVANCED and the chevron.
-  int legacy_width = std::min<int>(std::round(52 * size_ratio_), tabs_width / 3);
+  int legacy_width = std::min<int>(std::round(86 * size_ratio_), tabs_width / 3);
   int legacy_x = preset_selector_x - component_padding - legacy_width;
   legacy_browser_button_->setBounds(legacy_x, 0, legacy_width, height);
   tabs_width = legacy_x - component_padding - tab_offset_;
   tab_selector_->setBounds(tab_offset_, 0, tabs_width, height);
+  auto& legacy_text = legacy_browser_button_->getGlComponent()->text();
+  legacy_text.setFontType(PlainTextComponent::kLight);
+  legacy_text.setTextSize(tab_selector_->getFittedFontSize());
   exit_temporary_button_->setBounds(tab_offset_, 0, height, height);
 
   float temporary_height = getHeight() * kTextHeightRatio;

@@ -770,6 +770,27 @@ void SelectionList::selectNext() {
   select(filtered_selections_[index]);
 }
 
+void SelectionList::selectRandomFile() {
+  const int count = static_cast<int>(filtered_selections_.size());
+  if (count == 0)
+    return;
+  const int current = getSelectedIndex();
+  const bool avoid_current = count > 1 && current >= 0 && current < count;
+  int start = Random::getSystemRandom().nextInt(count - static_cast<int>(avoid_current));
+  if (avoid_current && start >= current)
+    ++start;
+  for (int offset = 0; offset < count; ++offset) {
+    int row = (start + offset) % count;
+    if (!filtered_selections_[row].existsAsFile())
+      continue;
+    select(filtered_selections_[row]);
+    view_position_ = jlimit(0, std::max(0, getScrollableRange() - getHeight()), row * getRowHeight());
+    viewPositionChanged();
+    setScrollBarRange();
+    return;
+  }
+}
+
 void SelectionList::selectPrev() {
   if (filtered_selections_.empty())
     return;
@@ -1418,6 +1439,11 @@ PopupBrowser::PopupBrowser() : SynthSection("Popup Browser"),
   addButton(download_button_.get());
   download_button_->setVisible(false);
 
+  random_file_button_ = std::make_unique<OpenGlShapeButton>("Random wavetable");
+  random_file_button_->setTooltip("Open a random wavetable from the current results");
+  random_file_button_->setShape(Paths::dice());
+  addButton(random_file_button_.get());
+
 #if !defined(NO_TEXT_ENTRY)
   search_box_ = std::make_unique<OpenGlTextEditor>("Search");
   search_box_->addListener(this);
@@ -1494,8 +1520,9 @@ void PopupBrowser::resized() {
     search_box_->resized();
   }
 
+  random_file_button_->setBounds(browser_bounds_.getRight() - 2 * top_height, y + padding, top_height, text_height);
   int store_x = x + padding + selection_list_width;
-  store_button_->setBounds(store_x, y + padding, browser_bounds_.getRight() - store_x - top_height, text_height);
+  store_button_->setBounds(store_x, y + padding, std::max(0, random_file_button_->getX() - store_x - padding), text_height);
   exit_button_->setBounds(x + browser_bounds_.getWidth() - top_height, y, top_height, top_height);
 
   Image image(Image::ARGB, 1, 1, false);
@@ -1599,7 +1626,10 @@ void PopupBrowser::closingAreaClicked(PopupClosingArea* closing_area, const Mous
 void PopupBrowser::checkNoContent() {
   if (search_box_)
     search_box_->setVisible(true);
-  download_button_->setText(vital_library_ ? "Library: Vital" : "Library: AURIXON");
+  download_button_->setText(vital_library_ ? "Library: Legacy" : "Library: AURIXON");
+  const bool wavetable = library_category_ == LoadSave::kWavetableFolderName;
+  random_file_button_->setVisible(wavetable);
+  random_file_button_->getGlComponent()->setVisible(wavetable);
   download_button_->setVisible(true);
 }
 
@@ -1699,6 +1729,8 @@ void PopupBrowser::textEditorEscapeKeyPressed(TextEditor& editor) {
 void PopupBrowser::buttonClicked(Button* clicked_button) {
   if (clicked_button == exit_button_.get())
     setVisible(false);
+  else if (clicked_button == random_file_button_.get())
+    selection_list_->selectRandomFile();
   else if (clicked_button == download_button_.get()) {
     vital_library_ = !vital_library_;
     folder_list_->setSelected(File());

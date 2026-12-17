@@ -710,6 +710,21 @@ void PresetList::shiftSelectedPreset(int indices) {
     listener->newPresetSelected(selected_preset_);
 }
 
+void PresetList::selectRandomPreset() {
+  const int count = numFiltered();
+  if (count == 0)
+    return;
+  const int current = getSelectedIndex();
+  const bool avoid_current = count > 1 && current >= 0 && current < count;
+  int next = Random::getSystemRandom().nextInt(count - static_cast<int>(avoid_current));
+  if (avoid_current && next >= current)
+    ++next;
+  shiftSelectedPreset(next - current);
+  view_position_ = jlimit(0, std::max(0, getScrollableRange() - getHeight()), next * getRowHeight());
+  viewPositionChanged();
+  setScrollBarRange();
+}
+
 void PresetList::redoCache() {
   if (getWidth() <= 0 || getHeight() <= 0)
     return;
@@ -1028,6 +1043,11 @@ PresetBrowser::PresetBrowser(bool legacy) : SynthSection("preset_browser"), lega
   store_button_->setUiButton(true);
   store_button_->setVisible(false);
 
+  random_button_ = std::make_unique<OpenGlShapeButton>("Random preset");
+  random_button_->setTooltip("Open a random preset from the current results");
+  random_button_->setShape(Paths::dice());
+  addButton(random_button_.get());
+
   preset_text_ = std::make_unique<PlainTextComponent>("Preset", "Preset name");
   addOpenGlComponent(preset_text_.get());
   preset_text_->setFontType(PlainTextComponent::kLight);
@@ -1099,7 +1119,7 @@ void PresetBrowser::paintBackground(Graphics& g) {
   if (search_box_ && preset_count_total_ > 0) {
     Rectangle<int> box = search_box_->getBounds();
     int count_x = box.getRight() + middle_padding;
-    int count_width = search_rect.getRight() - left_padding - count_x;
+    int count_width = random_button_->getX() - middle_padding - count_x;
     if (count_width > 0) {
       String count = preset_count_shown_ == preset_count_total_
           ? String(preset_count_total_)
@@ -1178,6 +1198,9 @@ void PresetBrowser::resized() {
     // Leave room on the right for the result count.
     int count_width = text_width * 0.30f;
     int search_box_width = std::max(0, text_width - count_width - widget_margin);
+    const int dice_size = std::min(search_box_height, count_width / 2);
+    random_button_->setBounds(search_rect.getRight() - left_padding - dice_size,
+                              search_rect.getY() + top_padding, dice_size, search_box_height);
     search_box_->setBounds(search_box_x, search_rect.getY() + top_padding, search_box_width, search_box_height);
 
     style_filter_y = search_box_->getBottom() + top_padding;
@@ -1350,7 +1373,9 @@ void PresetBrowser::fileDeleted(File saved_file) {
 }
 
 void PresetBrowser::buttonClicked(Button* clicked_button) {
-  if (clicked_button == store_button_.get()) {
+  if (clicked_button == random_button_.get())
+    preset_list_->selectRandomPreset();
+  else if (clicked_button == store_button_.get()) {
     String encoded_author = URL::addEscapeChars(author_text_->getText().toStdString(), true);
     encoded_author = encoded_author.replace("+", "%2B");
 

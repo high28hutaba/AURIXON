@@ -702,9 +702,10 @@ void OscillatorSection::resized() {
                    { level_.get(), pan_.get() });
 
   int section2_x = getWidth() - 2 * top_row_width - 2 * widget_margin;
-  int wave_frame_x = section2_x - slider_width + overlap_with_space;
+  const int frame_width = std::max(slider_width, static_cast<int>(std::ceil(12.0f * size_ratio_)));
+  const int wave_frame_x = section2_x - frame_width;
   int wavetable_x = level_pan_width + level_pan_x;
-  int wavetable_width = wave_frame_x - wavetable_x + overlap_with_space;
+  int wavetable_width = std::max(1, wave_frame_x - wavetable_x);
 
   wavetable_->setBounds(wavetable_x, widget_margin, wavetable_width, wave_section_height);
   preset_selector_->setBounds(wavetable_x, widget_margin, wavetable_width, title_width - 2 * widget_margin);
@@ -717,7 +718,8 @@ void OscillatorSection::resized() {
                              capture_width, text_height);
 
   int wave_frame_height = wave_section_height + 2 * widget_margin;
-  wave_frame_->setBounds(wave_frame_x, 0, slider_width, wave_frame_height);
+  wave_frame_->setBounds(wave_frame_x, 0, frame_width, wave_frame_height);
+  wave_frame_->toFront(false);
   int edit_x = wavetable_->getRight() - text_height;
   edit_button_->setBounds(edit_x, widget_margin + wave_section_height - text_height, text_height, text_height);
 

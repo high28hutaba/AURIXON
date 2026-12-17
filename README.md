@@ -1,5 +1,31 @@
-# AURIXON 2.1.0
+# AURIXON
 
-Windows x64 source for the matching release. [Build instructions](docs/build-windows.md) · [Change history](https://github.com/high28hutaba/AURIXON/releases)
+[日本語](README.ja.md) · [Windows downloads](https://github.com/high28hutaba/AURIXON/releases)
 
-Modified by HIGH28. Derived from the [upstream synthesizer](https://github.com/mtytel/vital) by Matt Tytel and contributors. See the original [GNU GPL license](LICENSE).
+AURIXON is an open-source wavetable synthesizer by Futaba / HIGH28. It expands the upstream spectral-warping synth with a configurable voice rack, performance tools, and its own library and themes.
+
+![AURIXON voice rack and modulation editor](docs/images/aurixon-voice.png)
+
+## What changed
+
+| Area | AURIXON |
+| --- | --- |
+| Voice rack | Add and remove up to five oscillators, three samplers, and four voice filters. Route sources and filters between stages. |
+| Performance | Add Scale, Chord, or Arpeggiator modules. The on-screen keyboard shows played and generated notes and hides notes outside the active scale. |
+| Sound shaping | Rearrange the effects rack, route modulation in the matrix, and choose a saved harmonic pattern for RAND AMP. |
+| Library | Switch between the AURIXON and Legacy libraries. The preset and wavetable browsers can load a random item from the current results. |
+| Appearance | Ten bundled themes are available in Advanced → Skin. Legacy content imports through the compatible formats. |
+
+## Windows
+
+The Windows x64 installer includes VST3 and an optional standalone app. Choose **Check for Updates** from the preset menu to query GitHub Releases. On Windows, AURIXON downloads the installer on request and verifies the download before enabling **Open installer**. Save your work and close the DAW or standalone app before clicking **Install** in the setup window. In-app upgrades keep user data. Running the installer directly starts with a fresh AURIXON user folder and archives the previous data in an **AURIXON Backup** folder. The Legacy library stays in its own directory.
+
+See [Build from source](docs/build-windows.md) for the Windows build and installer sources.
+
+## License and attribution
+
+AURIXON is a modified distribution of the [upstream synthesizer](https://github.com/mtytel/vital), originally developed by Matt Tytel and contributors. The original copyright and licensing notices are retained. This project is licensed under the [GNU General Public License, version 3 or later](LICENSE). The applicable notices for bundled dependencies remain with their sources.
+
+## Star history
+
+[![GitHub star history for AURIXON](https://api.star-history.com/svg?repos=high28hutaba/AURIXON&type=Date)](https://www.star-history.com/#high28hutaba/AURIXON&Date)

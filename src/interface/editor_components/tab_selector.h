@@ -38,6 +38,7 @@ class TabSelector : public Slider {
     // Point height in the current layout scale; 0 keeps the old fraction of the
     // strip height. The header fills this from the skin's Header Font Size.
     void setFontSize(float size) { font_size_ = size; }
+    float getFittedFontSize();
 
     void setActive(bool active) { active_ = active; }
 

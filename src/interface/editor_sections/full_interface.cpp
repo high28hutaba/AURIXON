@@ -64,7 +64,7 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
                                                          last_render_scale_(0.0f), display_scale_(1.0f),
                                                          pixel_multiple_(1), setting_all_values_(false),
                                                          unsupported_(false), animate_(true),
-                                                         enable_redo_background_(true), needs_download_(false),
+                                                         enable_redo_background_(true),
                                                          open_gl_(open_gl_context_) {
   engine_ = synth_data->synth->getEngine();
   keyboard_state_ = synth_data->synth->getKeyboardState();
@@ -271,7 +271,6 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
   addSubSection(update_check_section_.get(), false);
   addChildComponent(update_check_section_.get());
   update_check_section_->setAlwaysOnTop(true);
-  update_check_section_->addListener(this);
 
   if (LoadSave::isExpired()) { 
     expired_section_ = std::make_unique<ExpiredSection>("expired");
@@ -296,7 +295,10 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
   setOpaque(true);
   setSkinValues(default_skin, true);
 
-  needs_download_ = UpdateMemory::getInstance()->incrementChecker();
+
+  static std::atomic<bool> checked_release { false };
+  if (LoadSave::shouldCheckForUpdates() && !LoadSave::shouldWorkOffline() && !checked_release.exchange(true))
+    update_check_section_->startCheck(false);
 
   open_gl_context_.setContinuousRepainting(true);
   open_gl_context_.setOpenGLVersionRequired(OpenGLContext::openGL3_2);
@@ -322,8 +324,6 @@ FullInterface::FullInterface() : SynthSection("EMPTY"), open_gl_(open_gl_context
 }
 
 FullInterface::~FullInterface() {
-  UpdateMemory::getInstance()->decrementChecker();
-
   open_gl_context_.detach();
   open_gl_context_.setRenderer(nullptr);
 }
@@ -371,7 +371,10 @@ void FullInterface::dataDirectoryChanged() {
 
 void FullInterface::noDownloadNeeded() { }
 
-void FullInterface::needsUpdate() { }
+void FullInterface::checkForUpdates() {
+  if (update_check_section_)
+    update_check_section_->startCheck(true);
+}
 
 void FullInterface::loggedIn() { }
 

@@ -56,7 +56,7 @@ class WavetableEditSection;
 class VoiceSection;
 
 class FullInterface : public SynthSection, public AuthenticationSection::Listener, public HeaderSection::Listener,
-                      public DownloadSection::Listener, public UpdateCheckSection::Listener,
+                      public DownloadSection::Listener,
                       public EffectsInterface::Listener, public ModulationMatrix::Listener,
                       public OpenGLRenderer, DragAndDropContainer, public Timer {
   public:
@@ -99,7 +99,6 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
     void dataDirectoryChanged() override;
     void noDownloadNeeded() override;
 
-    void needsUpdate() override;
 
     void loggedIn() override;
 
@@ -118,6 +117,7 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
     void releaseQwertyNotes();
 
     void showAboutSection() override;
+    void checkForUpdates();
     void deleteRequested(File preset) override;
     void tabSelected(int index) override;
     void clearTemporaryTab(int current_tab) override;
@@ -235,7 +235,6 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
     bool unsupported_;
     bool animate_;
     bool enable_redo_background_;
-    bool needs_download_;
     vital::SoundEngine* engine_;
     MidiKeyboardState* keyboard_state_;
     int qwerty_octave_;

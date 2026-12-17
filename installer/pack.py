@@ -10,7 +10,7 @@ REL = os.path.join(HERE, '..', 'plugin', 'builds', 'vs17', 'x64', 'Release')
 dev = len(sys.argv) > 1 and sys.argv[1] == 'dev'
 src = os.path.join(BUILD, 'dev_setup.exe' if dev else 'setup.exe')
 dest = os.path.join(HERE, 'build',
-                    'dev_packed.exe' if dev else 'AURIXON Setup 2.1.0.exe')
+                    'dev_packed.exe' if dev else 'AURIXON Setup 2.2.0.exe')
 
 # name, path, installed?
 SOURCES = [
@@ -19,6 +19,11 @@ SOURCES = [
     ('AURIXON Uninstall.exe', os.path.join(BUILD, 'AURIXON Uninstall.exe'), True),
     ('bgm.wav', os.path.join(HERE, 'assets', 'bgm.wav'), False),
 ]
+
+theme_folder = os.path.join(HERE, '..', 'factory', 'skins')
+for theme in sorted(os.listdir(theme_folder)):
+    if theme.endswith('.aurixonskin'):
+        SOURCES.append(('Skins\\' + theme, os.path.join(theme_folder, theme), False))
 
 # Entry record: name bytes, name, raw size, packed size, packed data.
 # Data is raw deflate (RFC 1951), no zlib wrapper -- setup.cpp inflates it.

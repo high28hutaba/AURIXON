@@ -51,7 +51,7 @@
 static const wchar_t* kCertThumb = L"17FEE742AE144E700E25E166C5A09E024164E05D";
 
 static const wchar_t* kProduct   = L"AURIXON";
-static const wchar_t* kVersion   = L"2.1.0";
+static const wchar_t* kVersion   = L"2.2.0";
 static const wchar_t* kPublisher = L"HIGH28";
 static const wchar_t* kKeyName   = L"AURIXON";
 
@@ -641,7 +641,7 @@ static const Strings kStrings[2] = {
     L"ファイルを削除しています…", L"レジストリを削除しています…",
     L"アンインストーラーを片付けています…",
 
-    L"インストールが完了しました", L"AURIXON 2.1.0 がこのコンピューターに登録されました。",
+    L"インストールが完了しました", L"AURIXON 2.2.0 がこのコンピューターに登録されました。",
     L"アンインストールが完了しました", L"AURIXON のファイルとショートカットを削除しました。",
     L"セットアップを閉じたあと AURIXON を起動する", L"閉じる",
 
@@ -685,7 +685,7 @@ static const Strings kStrings[2] = {
     L"Removing files…", L"Removing registry entries…",
     L"Removing the uninstaller…",
 
-    L"Installation complete", L"AURIXON 2.1.0 is now registered on this computer.",
+    L"Installation complete", L"AURIXON 2.2.0 is now registered on this computer.",
     L"Uninstall complete", L"The AURIXON files and shortcuts have been removed.",
     L"Launch AURIXON after closing setup", L"Close",
 
@@ -711,8 +711,8 @@ static const Strings& T() { return kStrings[g_lang]; }
 static const wchar_t* kWindowTitleJA = L"AURIXON アンインストール";
 static const wchar_t* kWindowTitleEN = L"AURIXON Uninstall";
 #else
-static const wchar_t* kWindowTitleJA = L"AURIXON 2.1.0 セットアップ";
-static const wchar_t* kWindowTitleEN = L"AURIXON 2.1.0 Setup";
+static const wchar_t* kWindowTitleJA = L"AURIXON 2.2.0 セットアップ";
+static const wchar_t* kWindowTitleEN = L"AURIXON 2.2.0 Setup";
 #endif
 
 // --------------------------------------------------------------------------
@@ -977,6 +977,7 @@ static struct Ui {
   bool optDesktop = true;
   bool optStartMenu = true;
   bool runAfter = true;
+  bool upgrade = false;
   bool install_ok = true;
   bool busy = false;
   bool about = false;
@@ -1177,7 +1178,10 @@ static void PageWelcome(HDC dc) {
 
   Label(dc, T().label_presets, y3);
   Text(dc, DataDir(), kFieldX + 2, y3 + 3, kFieldW - 4, 20, 10, 500, RGB(0xD8, 0xD8, 0xD8));
-  TextOutline(dc, T().reset_note, kPanelX + 12, 432, kPanelW - 24, 20, 9, 500,
+  TextOutline(dc, g.upgrade
+                   ? (g_lang == LANG_JA ? L"更新時は現在のプリセットと設定を保持します。"
+                                        : L"Your presets and settings will be kept during this update.")
+                   : T().reset_note, kPanelX + 12, 432, kPanelW - 24, 20, 9, 500,
               C_LABEL, DT_CENTER | DT_SINGLELINE);
 
   bool st = g.optStandalone;
@@ -1457,7 +1461,7 @@ static bool DoInstall() {
 
   EnsureDir(g_dest);
   const auto user_data = UserDataFolders(DocumentsDir(), RoamingDir(), LocalDir());
-  if (!CanResetUserData(g_dest, user_data))
+  if (!g.upgrade && !CanResetUserData(g_dest, user_data))
     return FinishInstall(false, T().reset_failed);
   KillByName(L"AURIXON.exe");
 
@@ -1494,8 +1498,30 @@ static bool DoInstall() {
   g.status = T().st_presets;
   Pump(50);
   if (!ok) return FinishInstall(false, T().st_partial);
-  if (!CanResetUserData(g_dest, user_data) || !ResetUserData(user_data))
+  if (!g.upgrade && (!CanResetUserData(g_dest, user_data) || !ResetUserData(user_data)))
     return FinishInstall(false, T().reset_failed);
+  if (!DocumentsDir().empty()) {
+    for (const Entry& entry : g_payload) {
+      const std::wstring prefix = L"Skins\\";
+      const std::wstring extension = L".aurixonskin";
+      if (entry.name.compare(0, prefix.size(), prefix) != 0) continue;
+      const std::wstring name = entry.name.substr(prefix.size());
+      if (name.size() <= extension.size() || name.find_first_of(L"\\/:") != std::wstring::npos ||
+          name.compare(name.size() - extension.size(), extension.size(), extension) != 0)
+        continue;
+      const auto theme = Join(DataDir(), entry.name);
+      if (GetFileAttributesW(theme.c_str()) == INVALID_FILE_ATTRIBUTES && UnpackEntry(entry, blob)) {
+        EnsureDir(Join(DataDir(), L"Skins"));
+        HANDLE file = CreateFileW(theme.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) continue;
+        DWORD written = 0;
+        const auto length = static_cast<DWORD>(blob.size());
+        const bool wrote = WriteFile(file, blob.data(), length, &written, nullptr) && written == length;
+        CloseHandle(file);
+        if (!wrote) DeleteFileW(theme.c_str());
+      }
+    }
+  }
 
   g.progress = 0.84f;
   g.status = T().st_shortcuts;
@@ -1931,8 +1957,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
   InitCommonControlsEx(&icc);
   g_field_brush = CreateSolidBrush(C_FIELD);
 
-  bool uninstall = false, silent = false;
+  bool uninstall = false, silent = false, upgrade = false;
   for (int i = 1; i < __argc; ++i) {
+    if (!_wcsicmp(__wargv[i], L"/upgrade")) upgrade = true;
     if (!_wcsicmp(__wargv[i], L"/uninstall") || !_wcsicmp(__wargv[i], L"/u")) uninstall = true;
     if (!_wcsicmp(__wargv[i], L"/S") || !_wcsicmp(__wargv[i], L"/silent") ||
         !_wcsicmp(__wargv[i], L"/quiet")) silent = true;
@@ -1943,6 +1970,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
 
   g_lang = (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_JAPANESE) ? LANG_JA : LANG_EN;
   g.mode = uninstall ? MODE_UNINSTALL : MODE_INSTALL;
+  g.upgrade = !uninstall && upgrade;
   g_dest = DefaultDir();
 
   if (!uninstall) {

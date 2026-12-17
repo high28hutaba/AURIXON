@@ -197,6 +197,7 @@ class SelectionList : public SynthSection, ScrollBar::Listener {
     void updateSelectedIndex();
     int getScrollableRange();
     void selectNext();
+    void selectRandomFile();
     void selectPrev();
 
     void initOpenGlComponents(OpenGlWrapper& open_gl) override;
@@ -462,6 +463,7 @@ class PopupBrowser : public SynthSection,
     std::unique_ptr<OpenGlShapeButton> exit_button_;
     std::unique_ptr<OpenGlToggleButton> store_button_;
     std::unique_ptr<OpenGlToggleButton> download_button_;
+    std::unique_ptr<OpenGlShapeButton> random_file_button_;
     std::string library_category_;
     std::string own_additional_folders_;
     bool vital_library_ = false;

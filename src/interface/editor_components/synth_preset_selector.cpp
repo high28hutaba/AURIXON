@@ -54,6 +54,10 @@ namespace {
       preset_selector->loadSkin();
     else if (result == SynthPresetSelector::kClearSkin)
       preset_selector->clearSkin();
+    else if (result == SynthPresetSelector::kCheckUpdates) {
+      if (auto* full = preset_selector->findParentComponentOfClass<FullInterface>())
+        full->checkForUpdates();
+    }
     else if (result == SynthPresetSelector::kAboutAurixon) {
       if (auto* full = preset_selector->findParentComponentOfClass<FullInterface>())
         full->showAboutSection();
@@ -211,6 +215,7 @@ void SynthPresetSelector::showPopupMenu(Component* anchor) {
     options.addItem(kClearSkin, "Load Default Skin");
   }
   options.addItem(-1, "");
+  options.addItem(kCheckUpdates, "Check for Updates");
   options.addItem(kAboutAurixon, "About AURIXON");
 
   showPopupSelector(this, Point<int>(anchor->getX(), anchor->getBottom()), options,
@@ -225,6 +230,7 @@ void SynthPresetSelector::showAlternatePopupMenu(Component* anchor) {
   if (LoadSave::getDefaultSkin().exists())
     options.addItem(kClearSkin, "Load Default Skin");
   options.addItem(-1, "");
+  options.addItem(kCheckUpdates, "Check for Updates");
   options.addItem(kAboutAurixon, "About AURIXON");
 
   showPopupSelector(this, Point<int>(anchor->getX(), anchor->getBottom()), options,

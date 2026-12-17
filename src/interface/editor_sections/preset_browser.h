@@ -188,6 +188,7 @@ class PresetList : public SynthSection, public TextEditor::Listener, ScrollBar::
     void finishRename();
     void reloadPresets();
     void shiftSelectedPreset(int indices);
+    void selectRandomPreset();
 
     void redoCache();
     void filter(String filter_string, const std::set<std::string>& styles);
@@ -389,6 +390,7 @@ class PresetBrowser : public SynthSection,
     std::unique_ptr<PlainTextComponent> author_text_;
     std::unique_ptr<OpenGlToggleButton> style_buttons_[LoadSave::kNumPresetStyles];
     std::unique_ptr<OpenGlToggleButton> store_button_;
+    std::unique_ptr<OpenGlShapeButton> random_button_;
 
     SaveSection* save_section_;
     DeleteSection* delete_section_;
