@@ -1,4 +1,4 @@
-# AURIXON 2.0.0
+# AURIXON 2.1.0
 
 Windows x64 source for the matching release. [Build instructions](docs/build-windows.md) · [Change history](https://github.com/high28hutaba/AURIXON/releases)
 

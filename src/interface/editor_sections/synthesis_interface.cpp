@@ -96,6 +96,7 @@ SynthesisInterface::SynthesisInterface(Authentication* auth,
                                        const vital::output_map& poly_modulations) : SynthSection("synthesis"),
                                                                                    content_height_(0) {
   container_ = std::make_unique<SynthesisContainer>("synthesis_container");
+  background_.setScissor(true);
 
   viewport_ = std::make_unique<SynthesisViewport>();
   addAndMakeVisible(viewport_.get());
@@ -171,13 +172,19 @@ void SynthesisInterface::paintBackground(Graphics& g) {
 }
 
 void SynthesisInterface::redoBackgroundImage() {
+  ScopedLock lock(open_gl_critical_section_);
   if (container_->getWidth() <= 0 || container_->getHeight() <= 0)
     return;
 
   Colour background = findColour(Skin::kBackground, true);
   int mult = getPixelMultiple();
-  Image background_image = Image(Image::ARGB, container_->getWidth() * mult,
-                                 container_->getHeight() * mult, true);
+  int width = container_->getWidth() * mult;
+  int height = container_->getHeight() * mult;
+  // Linear filtering can sample one texel beyond the rack when the window is scaled.
+  // Initialise that edge wherever the texture has power-of-two padding.
+  width += width < vital::utils::nextPowerOfTwo(width);
+  height += height < vital::utils::nextPowerOfTwo(height);
+  Image background_image(Image::ARGB, width, height, true);
 
   Graphics background_graphics(background_image);
   background_graphics.addTransform(AffineTransform::scale(mult));
@@ -199,6 +206,7 @@ void SynthesisInterface::resized() {
   int padding = getPadding();
   int shadow_width = getComponentShadowWidth();
 
+  const int previous_scroll = viewport_->getViewPositionY();
   int viewport_width = getWidth() - large_padding + shadow_width;
   viewport_->setBounds(0, 0, viewport_width, getHeight());
 
@@ -221,7 +229,7 @@ void SynthesisInterface::resized() {
   }
 
   content_height_ = note_y;
-  container_->setBounds(0, 0, viewport_->getWidth(), content_height_);
+  container_->setSize(viewport_->getWidth(), content_height_);
 
   scroll_bar_->setBounds(getWidth() - large_padding + 1, 0, large_padding - 2, getHeight());
   scroll_bar_->setColor(findColour(Skin::kBodyText, true).withAlpha(0.45f));
@@ -232,8 +240,7 @@ void SynthesisInterface::resized() {
   container_->setScrollWheelEnabled(false);
 
   int max_scroll = jmax(0, content_height_ - viewport_->getHeight());
-  Point<int> position = viewport_->getViewPosition();
-  viewport_->setViewPosition(Point<int>(0, jlimit(0, max_scroll, position.y)));
+  viewport_->setViewPosition(Point<int>(0, jlimit(0, max_scroll, previous_scroll)));
 
   setScrollBarRange();
   SynthSection::resized();
@@ -297,9 +304,10 @@ void SynthesisInterface::initOpenGlComponents(OpenGlWrapper& open_gl) {
 void SynthesisInterface::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) {
   ScopedLock lock(open_gl_critical_section_);
 
-  OpenGlComponent::setViewPort(viewport_.get(), open_gl);
-
-  if (background_.getImageWidth() > 0 && container_->getWidth() > 0 && viewport_->getHeight() > 0) {
+  if (background_.getImageWidth() > 0 && container_->getWidth() > 0 &&
+      OpenGlComponent::setViewPort(viewport_.get(), open_gl)) {
+    // Clip the texture to the intersection of the rack content and the viewport.
+    OpenGlComponent::setScissor(container_.get(), open_gl);
     float image_width = vital::utils::nextPowerOfTwo(background_.getImageWidth());
     float image_height = vital::utils::nextPowerOfTwo(background_.getImageHeight());
     int mult = getPixelMultiple();
@@ -467,6 +475,7 @@ void SynthesisInterface::setModuleSlot(int slot, bool present) {
 }
 
 void SynthesisInterface::updateRack() {
+  ScopedLock lock(open_gl_critical_section_);
   for (int slot = 0; slot < kVoiceRackSize; ++slot)
     moduleAt(slot)->setVisible(modulePresent(slot));
   const int osc_mask = rack_slots_ & ((1 << vital::kNumOscillators) - 1);
