@@ -26,6 +26,9 @@ See [Build from source](docs/build-windows.md) for the Windows build and install
 
 AURIXON is a modified distribution of the [upstream synthesizer](https://github.com/mtytel/vital), originally developed by Matt Tytel and contributors. The original copyright and licensing notices are retained. This project is licensed under the [GNU General Public License, version 3 or later](LICENSE). The applicable notices for bundled dependencies remain with their sources.
 
+## Support
+［Discord］(https://discord.gg/PhpnzSR3Ye)
+
 ## Star history
 
 [![GitHub star history for AURIXON](https://api.star-history.com/svg?repos=high28hutaba/AURIXON&type=Date)](https://www.star-history.com/#high28hutaba/AURIXON&Date)
