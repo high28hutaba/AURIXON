@@ -1,0 +1,839 @@
+{
+  "files": [
+    {
+      "path": "Init/default.aurixon",
+      "bytes": 536976,
+      "sha256": "246f5bcce224e50e79a67885592aa7881210fdc76c42518eda4b8fb0c9801549"
+    },
+    {
+      "path": "LFOs/16 GATE.aurixonlfo",
+      "bytes": 1097,
+      "sha256": "6ef04c319151bfd8c389e9878dd94de01c2cfcbdb795a57f77bf0c5f8941be2f"
+    },
+    {
+      "path": "LFOs/16 HALF.aurixonlfo",
+      "bytes": 1065,
+      "sha256": "13fbea30da985faa6dcb86fd466771f7f4aae0ee6b66c8c22e6b9d28c73792dd"
+    },
+    {
+      "path": "LFOs/16 STEP UP.aurixonlfo",
+      "bytes": 656,
+      "sha256": "646ed99e2385e5a8f1307eeeee96ec5cee6ed5804e890ccd1f6d8af50d59de11"
+    },
+    {
+      "path": "LFOs/2 HALF.aurixonlfo",
+      "bytes": 199,
+      "sha256": "5bd14f9c635000c443abfec470951324518ee9806f7e5f73f715f7852195f043"
+    },
+    {
+      "path": "LFOs/3 HALF.aurixonlfo",
+      "bytes": 377,
+      "sha256": "45a9d2194ebff22c60e9e85b08b07a31cee8fcabbf2e242040ab779cb15300f0"
+    },
+    {
+      "path": "LFOs/4 GATE.aurixonlfo",
+      "bytes": 320,
+      "sha256": "0991deebf5fdf093486716e54e67006e7dbb2440c70f1d6175c679802236c80c"
+    },
+    {
+      "path": "LFOs/4 HALF.aurixonlfo",
+      "bytes": 325,
+      "sha256": "598d09dbdb32ca9c366f48ba60f3d892ac30e23f679872fcc8346aa5d7d8f84e"
+    },
+    {
+      "path": "LFOs/4 OFFBEAT.aurixonlfo",
+      "bytes": 315,
+      "sha256": "7b6aa8ffb6cfc44c22777b853301bb769077672dc3c65e9325d9c171c3464c97"
+    },
+    {
+      "path": "LFOs/4 STEP DOWN.aurixonlfo",
+      "bytes": 224,
+      "sha256": "2189a507bab1be399764b9b104371f8fab14a9b94cf33b5f44df3b76f09505bd"
+    },
+    {
+      "path": "LFOs/4 STEP UP.aurixonlfo",
+      "bytes": 222,
+      "sha256": "a16ca4bce6a3fe095a7e5f2ceb3edee81565c467ae33805d95560bba725f1c6a"
+    },
+    {
+      "path": "LFOs/8 GATE.aurixonlfo",
+      "bytes": 568,
+      "sha256": "7d65b37726dd170001568ab5e4920cdb3eeae94bc5aec74dbcbf7ba01829dd95"
+    },
+    {
+      "path": "LFOs/8 HALF.aurixonlfo",
+      "bytes": 552,
+      "sha256": "aef52d630032446bc5caa778edd869773aa2e7fd3401a0fb3bc6ea2e6badcc0c"
+    },
+    {
+      "path": "LFOs/8 STEP DOWN.aurixonlfo",
+      "bytes": 377,
+      "sha256": "119507dfcc08dd7480d900107af93ecbac9205ca55c6898667f7fb7a19ce1698"
+    },
+    {
+      "path": "LFOs/8 STEP UP.aurixonlfo",
+      "bytes": 375,
+      "sha256": "9c43a31bb6213d94de905751fb35bcff6ae572b9cd74840adc40487de84e8bab"
+    },
+    {
+      "path": "LFOs/8 STEP WAVE.aurixonlfo",
+      "bytes": 325,
+      "sha256": "7094cc149d5d298db2ec73ccbb58ee5767a4fff79ff736d6393870d61751b15b"
+    },
+    {
+      "path": "LFOs/AD.aurixonlfo",
+      "bytes": 133,
+      "sha256": "86d16546ae5cc2b003ccd59e1e24b1812b1aff354c67dbb610734cbf40a9d811"
+    },
+    {
+      "path": "LFOs/AHR.aurixonlfo",
+      "bytes": 145,
+      "sha256": "145c597def4ebaa3f549435d830e722d627419e6a56bfdc4a1e0d7fe3ec83569"
+    },
+    {
+      "path": "LFOs/CLAVE.aurixonlfo",
+      "bytes": 551,
+      "sha256": "4a75be66af69ab41902b43f73f7b2410f4a0a77f3bfd61344408ec4d1876b69c"
+    },
+    {
+      "path": "LFOs/DOWN.aurixonlfo",
+      "bytes": 121,
+      "sha256": "cb2544a3ff6cc2e6e2e4047a26cad37bcbc8f377202ae9be4f8216d28a3e2c8b"
+    },
+    {
+      "path": "LFOs/DUCK LONG.aurixonlfo",
+      "bytes": 149,
+      "sha256": "a84345a312cadedc2b5a68d948ca9891582332840ea702212473de9d43016f97"
+    },
+    {
+      "path": "LFOs/DUCKING.aurixonlfo",
+      "bytes": 153,
+      "sha256": "2448f8e310dc856cb5bec0f2307424ea238c14119cd9c322b448ac4f054e7cba"
+    },
+    {
+      "path": "LFOs/EXP FALL.aurixonlfo",
+      "bytes": 125,
+      "sha256": "e6f8e60c8756dfc4e5ff831e5e9e4499cbca266a34edb89c04773f5c7e278194"
+    },
+    {
+      "path": "LFOs/EXP RISE.aurixonlfo",
+      "bytes": 125,
+      "sha256": "e7306e6def75a4b1f4142dc9ed01ddc00f9c4962526b09f8ca3463f5a7d02f4d"
+    },
+    {
+      "path": "LFOs/GLIDE 8.aurixonlfo",
+      "bytes": 211,
+      "sha256": "73894a53f3c085f85d1a386794a14f120611ea08ff2f00c36953f5090daf88e2"
+    },
+    {
+      "path": "LFOs/HALF SINE.aurixonlfo",
+      "bytes": 138,
+      "sha256": "f5a83722cb43958b3e17fb12ff0ba0f2acfdcb1fb5ba748c4dc5ba7b74d0d353"
+    },
+    {
+      "path": "LFOs/HALF.aurixonlfo",
+      "bytes": 145,
+      "sha256": "b3c501baee60769db66ed8fd14de0d15f1737bf4ed4c81b27cd13c996e554287"
+    },
+    {
+      "path": "LFOs/LOG FALL.aurixonlfo",
+      "bytes": 126,
+      "sha256": "9b2e55d5ca976d7ba2c59f504c58ef9d8db7f2533babbfc3f9d78a9ec3e86328"
+    },
+    {
+      "path": "LFOs/LOG RISE.aurixonlfo",
+      "bytes": 126,
+      "sha256": "dd8d25013d52e021551ed5ea203df744dee2e8a8dc8e82f562be35a439f2a351"
+    },
+    {
+      "path": "LFOs/PLUCK.aurixonlfo",
+      "bytes": 137,
+      "sha256": "3b76efd795b11d69a58da00c9ceb6bb94da8b4178c9c9aab11c96b76984deec7"
+    },
+    {
+      "path": "LFOs/PULSE 10.aurixonlfo",
+      "bytes": 149,
+      "sha256": "c8c76524ea8ef613feaea4dd7ec717e24baa461868ed3f98a3087f3c05c87c7e"
+    },
+    {
+      "path": "LFOs/PULSE 5.aurixonlfo",
+      "bytes": 150,
+      "sha256": "42ee94688767df2b7e74b312204bf1f9412e1fdbfec85553c2ada1bf3f937b28"
+    },
+    {
+      "path": "LFOs/PUMP 2.aurixonlfo",
+      "bytes": 202,
+      "sha256": "9e1047fd06577cc6e626587478b4e30262de3bc6afbe7670b92ca44283f76d63"
+    },
+    {
+      "path": "LFOs/PUMP 4.aurixonlfo",
+      "bytes": 317,
+      "sha256": "d263bbc80a698c760e28bece7c5904e7a18231758a17d7035bf1f99bd762c32a"
+    },
+    {
+      "path": "LFOs/PUMP 8.aurixonlfo",
+      "bytes": 557,
+      "sha256": "72ea3f4f15f42245b656a8ff9613f606ccf9802541645aae654578c5652629c3"
+    },
+    {
+      "path": "LFOs/RANDOM 16.aurixonlfo",
+      "bytes": 574,
+      "sha256": "9d6e2b3fedffaff7c70bbf2f2360c2d8e851bf6ccfcd1f279188b8effe6f8233"
+    },
+    {
+      "path": "LFOs/RANDOM 4.aurixonlfo",
+      "bytes": 203,
+      "sha256": "f90df9167105beea700363737d3f3f7f3e1269674ff61e8756bd0fbbecca1939"
+    },
+    {
+      "path": "LFOs/RANDOM 8.aurixonlfo",
+      "bytes": 325,
+      "sha256": "dd8cbd0f5bff2350450388ce9f5fb75a1db7c6660cf56e18d79ab1acbf5c2bf4"
+    },
+    {
+      "path": "LFOs/SIDECHAIN 1.aurixonlfo",
+      "bytes": 188,
+      "sha256": "a4ea270acadb369fa2db6f53be5c08b20df81001326bcea6c25fa3aa98e3fddb"
+    },
+    {
+      "path": "LFOs/SIDECHAIN 2.aurixonlfo",
+      "bytes": 173,
+      "sha256": "777df36cd9629215243c6e0dd66f4be693fca51324da34cbee00c40d7ba96dbd"
+    },
+    {
+      "path": "LFOs/SINE 2.aurixonlfo",
+      "bytes": 148,
+      "sha256": "cb360f67af2c14177317576b6db96c3a0a0cbf1f642543f2b089d76b1f0c52db"
+    },
+    {
+      "path": "LFOs/SINE 3.aurixonlfo",
+      "bytes": 190,
+      "sha256": "de2dc2e54e4af4cf95f70fd278e73f9b73c960477e62194ed48ca517b0b6f469"
+    },
+    {
+      "path": "LFOs/SINE FULL.aurixonlfo",
+      "bytes": 151,
+      "sha256": "71c353a248bd2f17214ad3b368786ff35e57c0cc3be63cec0b795ba84580e6a0"
+    },
+    {
+      "path": "LFOs/SINE.aurixonlfo",
+      "bytes": 120,
+      "sha256": "6491a563c6d809dd2bed770b23c82d61c5e68b01b4606636704627ef5c233634"
+    },
+    {
+      "path": "LFOs/SQUARE 25.aurixonlfo",
+      "bytes": 152,
+      "sha256": "3ef5e4491b90884dcc9957742479f72c76755409abb16700f96c596ee22894c0"
+    },
+    {
+      "path": "LFOs/SQUARE 75.aurixonlfo",
+      "bytes": 152,
+      "sha256": "947148bde8dd94dcd14d897acc3e4ddb457c1cc07d2256e668ade7380de3ed3b"
+    },
+    {
+      "path": "LFOs/TRAPEZOID.aurixonlfo",
+      "bytes": 149,
+      "sha256": "6f81c28ccbd9a8b798a92df78bedc982fa91e25c86f360d16095d530376336f7"
+    },
+    {
+      "path": "LFOs/TRESILLO.aurixonlfo",
+      "bytes": 554,
+      "sha256": "7c1795e5afa289b88f4432ba9dc6f0ede2e4866666cc2bd1ba0503c59100b682"
+    },
+    {
+      "path": "LFOs/TRIANGLE 2.aurixonlfo",
+      "bytes": 153,
+      "sha256": "6bbda2ace3a4ff81db81ab87963a66c5994c5c40f8727130d86775a4cc90f28e"
+    },
+    {
+      "path": "LFOs/TRIANGLE 3.aurixonlfo",
+      "bytes": 195,
+      "sha256": "eb395f00da7bed6250d6f69acc57b23ce47ac212fcdb6bb4f9c4800381c44579"
+    },
+    {
+      "path": "LFOs/TRIANGLE FULL.aurixonlfo",
+      "bytes": 156,
+      "sha256": "1efcdffdccf6701ef38b36b3b7f77f4728b12f842c19514d69215f9511ee0e30"
+    },
+    {
+      "path": "LFOs/TRIANGLE.aurixonlfo",
+      "bytes": 125,
+      "sha256": "2b07c29230f282375bdce3db403c309075431369c388b2d8c073353ace49983c"
+    },
+    {
+      "path": "LFOs/UP.aurixonlfo",
+      "bytes": 119,
+      "sha256": "d12a87fee98ff69aaba2a866f15af14e8c9f90af0ee5634a994abf81e2c82ad5"
+    },
+    {
+      "path": "Presets/Alan Walker -  Faded Chord.aurixon",
+      "bytes": 537130,
+      "sha256": "df12b2bd038587f3ff8bc4a18355ab4998b0d6392d23c4df861838282328b8fe"
+    },
+    {
+      "path": "Presets/Alan Walker - Faded LEAD.aurixon",
+      "bytes": 537222,
+      "sha256": "b3c52a2849661c7add1d943f8e20894562402ab420b9a2c66741c79c321727be"
+    },
+    {
+      "path": "Presets/Alan Walker - Soul Lead Pluck.aurixon",
+      "bytes": 460607,
+      "sha256": "ab8e4a6b87bc4eee9ca94c14e32b36d2601b00788fe7d4715b6578093d592823"
+    },
+    {
+      "path": "Presets/Alan Walker - Soul Lead.aurixon",
+      "bytes": 767592,
+      "sha256": "549b07c6da70ed6c7254607422bb1c2c9cc3e0ecb1856612e81d7001c85beaef"
+    },
+    {
+      "path": "Presets/Avicii - Levels LEAD.aurixon",
+      "bytes": 2958690,
+      "sha256": "de0d44631956ae3eecbb9aca1616c2c7db4d9c63eaaf7403506d59a0ecf41571"
+    },
+    {
+      "path": "Presets/Better off alone.aurixon",
+      "bytes": 537084,
+      "sha256": "9e556314dd74413643f5551393526a1a2ca7b9769759670178fd2f703e7a50c7"
+    },
+    {
+      "path": "Presets/Garrix matrix - Animal fire lead.aurixon",
+      "bytes": 460506,
+      "sha256": "b1e7f5d730d2c33b286de2106f83a6775cbe126e1eac19c94c7e3f551c482f3c"
+    },
+    {
+      "path": "Presets/Garrix matrix - Animal pluck.aurixon",
+      "bytes": 3135323,
+      "sha256": "d4b8fc3b90e50790ef392d80b0479f3ced0e2a2e8c8bbf35be893dcbe0144227"
+    },
+    {
+      "path": "Presets/Garrix matrix - Animal.aurixon",
+      "bytes": 1747789,
+      "sha256": "0883fa69eae01f5b7289e16ee02a192eb46b4c97d9a2a73b021a8dce660ec208"
+    },
+    {
+      "path": "Presets/MarshMallow - Alone bass.aurixon",
+      "bytes": 6121625,
+      "sha256": "a0b9918122efb6cf4221bc14628cc3a2f77dd48088b6d5a65a5a6cbee5e69986"
+    },
+    {
+      "path": "Samples/Acordion.wav",
+      "bytes": 1494900,
+      "sha256": "33bd3f5fce5908786e12351ef197247a9b807b06c780d455e4695ab50c9368db"
+    },
+    {
+      "path": "Samples/Acorstic BASS C2.wav",
+      "bytes": 1494900,
+      "sha256": "b643506430b45929d51525ecc3da2bb2960372ea6958f33d6dbecf694c7c8289"
+    },
+    {
+      "path": "Samples/Acorstic BASS C3.wav",
+      "bytes": 1494900,
+      "sha256": "29adf151141d484c2dd1575852b0fb63d1d1d756120cac5a1511cf5c91ab548c"
+    },
+    {
+      "path": "Samples/Acorstic BASS C4.wav",
+      "bytes": 1494900,
+      "sha256": "4c99cdd4c395b0a04f94bf76416143253b2d5838257ad7b33694f07b606a8fdc"
+    },
+    {
+      "path": "Samples/Atmosphare.wav",
+      "bytes": 1494900,
+      "sha256": "27d4fcdbe5e3735db29086c6183d1017df220af3d05a124f711c903159313bea"
+    },
+    {
+      "path": "Samples/Banjo.wav",
+      "bytes": 1494900,
+      "sha256": "16152736d32f42f7bd3a7bc717ceda30daf43c8a4539bb3f557ab5ee5db23ed2"
+    },
+    {
+      "path": "Samples/Bell.wav",
+      "bytes": 1494900,
+      "sha256": "2f2b6d4462d3f1df89fe841d802370be170bf7c0f3d4650f5fe9c146d22d3c8c"
+    },
+    {
+      "path": "Samples/Big Snare.wav",
+      "bytes": 127638,
+      "sha256": "04abc4835e8f47199445069ee076c8d99920d448e8d539396b633af01006fb39"
+    },
+    {
+      "path": "Samples/BitNoise.wav",
+      "bytes": 1494254,
+      "sha256": "f189967627eb7fa39eef300a2fed5bd2f03e5f10ddcc00fa7718a95f27869947"
+    },
+    {
+      "path": "Samples/BlueNoise.wav",
+      "bytes": 1494254,
+      "sha256": "d154123a2679d1fe7a5420f999651a9319df364700990883568b9b62c847b377"
+    },
+    {
+      "path": "Samples/BrownNoise.wav",
+      "bytes": 1494254,
+      "sha256": "7c5c6442f8a3132479b8ff07424333d946724a8c6b1e9f44d33aca354f9f25b0"
+    },
+    {
+      "path": "Samples/Clap.wav",
+      "bytes": 106728,
+      "sha256": "2fec512dceb1810e7f159738ee397966d7f2ac8406bebe6ba8b69dbbf21deb76"
+    },
+    {
+      "path": "Samples/Clean Guitar.wav",
+      "bytes": 1494900,
+      "sha256": "4553b15a0225ab0c3c9e7fca36a38ee28bee86c7b80c18f911596a0937a6b782"
+    },
+    {
+      "path": "Samples/Close Hihat.wav",
+      "bytes": 35538,
+      "sha256": "66972f29035a743d7e2e1bbede875c0e468adb21214930345921e8db94f77028"
+    },
+    {
+      "path": "Samples/Cowbell.wav",
+      "bytes": 1414806,
+      "sha256": "19c21e3e5d54df53aa38c6044b3d322300e812ffacc33e2dee8894222d257a78"
+    },
+    {
+      "path": "Samples/CrackleNoise.wav",
+      "bytes": 1494254,
+      "sha256": "0caeb8bedd7e31f7fef53fe2e778cec3bad331581e5c0f4a27732dcee36a8990"
+    },
+    {
+      "path": "Samples/Crash.wav",
+      "bytes": 190638,
+      "sha256": "5d79f84b1557470cb3f208181cc38d82cd0017d271f5b707501030d6da50fb0e"
+    },
+    {
+      "path": "Samples/Crystal C4.wav",
+      "bytes": 1494900,
+      "sha256": "2af45bcdc63cadaab4e608d77ebd404879c33e47ea3ed290e8fe4d04b7e05ee4"
+    },
+    {
+      "path": "Samples/Crystal C5.wav",
+      "bytes": 1494900,
+      "sha256": "7c5f80aa7ee40ccb61072c8beabe743100039df3cbc22a8d13f336a725c885e8"
+    },
+    {
+      "path": "Samples/Dirty.wav",
+      "bytes": 1494900,
+      "sha256": "6d204532188c92766aff3d5ed742482f16b7d68c73928f85fdeed699d8dc1e30"
+    },
+    {
+      "path": "Samples/Distortion Guitar C4.wav",
+      "bytes": 1494900,
+      "sha256": "fb0b91a459d579edb3c58a1293fd50360c55412055c793d3ca4f49c29ff71231"
+    },
+    {
+      "path": "Samples/Distortion Guitar C5.wav",
+      "bytes": 1494900,
+      "sha256": "b591cc3f1fbdcdcbb1a18609635a10946b782ad65ed445c1b7da552f151c6268"
+    },
+    {
+      "path": "Samples/ELECTRO BASS C2.wav",
+      "bytes": 1494900,
+      "sha256": "d17aa3018927b16a74e2bab6030095a276f27b5eff0f99a8cef598aa8095afea"
+    },
+    {
+      "path": "Samples/ELECTRO BASS C3.wav",
+      "bytes": 1494900,
+      "sha256": "b9ceff7392b6d29ee24c4616608986b9673bb6b4b1ca613c55efafa93a4ff2f7"
+    },
+    {
+      "path": "Samples/ELECTRO BASS C4.wav",
+      "bytes": 1494900,
+      "sha256": "49cb9aea5769929c008c89636b84e27ea731d16f442b75c048369bbc0a3fd032"
+    },
+    {
+      "path": "Samples/Flute.wav",
+      "bytes": 1494900,
+      "sha256": "e50de0951ffd78f76b5125ad076f30367e9b1e03f741b0283a5053ab1dc5c4f0"
+    },
+    {
+      "path": "Samples/Glitch.wav",
+      "bytes": 747798,
+      "sha256": "7014d856316705c24faf232e0439747d69a499e1d9cd52c3416a797713e9545a"
+    },
+    {
+      "path": "Samples/GrayNoise.wav",
+      "bytes": 1494254,
+      "sha256": "ca303accf89aced3df110d2519797d5d11272e460e9d6342d933e9dba5a7f976"
+    },
+    {
+      "path": "Samples/Grockenspiel.wav",
+      "bytes": 1494900,
+      "sha256": "610731b11f02d77024fbee487b2cd8a19d3c18911cc37276ceb11496f6e7e58d"
+    },
+    {
+      "path": "Samples/Harp C3.wav",
+      "bytes": 1494900,
+      "sha256": "be3d18c4842a05f50cb9b75b05951d262805094f7a2b2b46582f8f6cadc65d06"
+    },
+    {
+      "path": "Samples/Harp C4.wav",
+      "bytes": 1494900,
+      "sha256": "8d0bdd5fe3b43df77359832512f32642264c892d409ff5d78bd89b58dca6b21e"
+    },
+    {
+      "path": "Samples/Harp C5.wav",
+      "bytes": 1494900,
+      "sha256": "8dfb85e4648c342f80320d4f1326caed9d729cedff7eafb6a2bb9e4ef7054513"
+    },
+    {
+      "path": "Samples/Harp C6.wav",
+      "bytes": 1494900,
+      "sha256": "602b71019f4a0922b902863de54e1e1a98324f56c7dbb226afa13ba9702a2520"
+    },
+    {
+      "path": "Samples/High WhiteNoise.wav",
+      "bytes": 1494900,
+      "sha256": "76c60bee5dfbbe314d47e198ee06b8d7d203f387112ef3a00cdb6d18e0a1c7a6"
+    },
+    {
+      "path": "Samples/Jazz Guitar.wav",
+      "bytes": 1494900,
+      "sha256": "352d5fcefdf4072af7f0d3659225eeccaeabccd3d066bbd0166b8c4b71f3f9ab"
+    },
+    {
+      "path": "Samples/Jingle bell.wav",
+      "bytes": 798306,
+      "sha256": "20199664e35174a8cad30719fa124c0af81b5ff74e3b30199f40ecfe465c2759"
+    },
+    {
+      "path": "Samples/Kalinba C4.wav",
+      "bytes": 1494900,
+      "sha256": "2b9b5288b904a51f20f900f6a0824ad1f600ef518096af7241805c007c4c1e9f"
+    },
+    {
+      "path": "Samples/Kalinba C5.wav",
+      "bytes": 1494900,
+      "sha256": "f7d04fb7eb0b1feee6a1d06f96ecbebd0677a02279068c59fea9419ef1414b42"
+    },
+    {
+      "path": "Samples/Kick.wav",
+      "bytes": 42588,
+      "sha256": "5cc19e60128ec21025951533365bd4fd1d7e14b525e97ed1d2d9e56d9b11ae25"
+    },
+    {
+      "path": "Samples/Koto.wav",
+      "bytes": 1494900,
+      "sha256": "337266a058d9e9d96506fb3ac27e485b78c9d5c9b39eea18ace446fd4277d97a"
+    },
+    {
+      "path": "Samples/Low WhiteNoise.wav",
+      "bytes": 1494900,
+      "sha256": "1e6e58263af2f8ced05bf8080052f3b1a71a84af5303bf4701da39054d015306"
+    },
+    {
+      "path": "Samples/Marinba.wav",
+      "bytes": 1494900,
+      "sha256": "e904410d49dd65fad2c1752e41b99d5515559b37b742481a9c75a7cfbbd73c1f"
+    },
+    {
+      "path": "Samples/MusicBox.wav",
+      "bytes": 1494900,
+      "sha256": "1cd1e7a51946079c0ac00861c701198cdc7679097307d754c457f619488c7116"
+    },
+    {
+      "path": "Samples/Muted Guitar.wav",
+      "bytes": 1494900,
+      "sha256": "99a346e953094c47bc174ff0db2ea550c3c9cba710143b240c488f81cdcd17af"
+    },
+    {
+      "path": "Samples/Niron Guitar.wav",
+      "bytes": 1494900,
+      "sha256": "3519bef50ef8c9dfde2f12891ef92416c48d1c862ad1300798e2ecce909b92f3"
+    },
+    {
+      "path": "Samples/OceanNoise.wav",
+      "bytes": 1494254,
+      "sha256": "b352735dc2f4d4c4f97aaadcf1a8187536c4824674fce84d6af53b809624acab"
+    },
+    {
+      "path": "Samples/Open hihat.wav",
+      "bytes": 70410,
+      "sha256": "e1c0a3405fd6e939cdbe1366f13baada4c5e798358b31b60fdb6b02c63ee053b"
+    },
+    {
+      "path": "Samples/Organ.wav",
+      "bytes": 1494900,
+      "sha256": "a99c4c055502332bfb30cd6f5aeeb77c422270cfd5be2a9d1e447750df128822"
+    },
+    {
+      "path": "Samples/OverDrive Guitar C4.wav",
+      "bytes": 1494900,
+      "sha256": "a515272a0152c650f120a34075937268de2ee1b8f2cb2de20f50e55cd2073810"
+    },
+    {
+      "path": "Samples/OverDrive Guitar C5.wav",
+      "bytes": 1494900,
+      "sha256": "43bf86a8d18cce829a3d302d340973a94fa78258bab905505701a20d0cd3bf27"
+    },
+    {
+      "path": "Samples/Pan Flute.wav",
+      "bytes": 1494900,
+      "sha256": "d9b6f4c69beb9c349667cd777c826b2a56a41f06d436440dd16d165563f9afed"
+    },
+    {
+      "path": "Samples/Piano C4.wav",
+      "bytes": 1494900,
+      "sha256": "a3aa477ecb6caf0155e6f3b408fd9a4cc63fb1cbdf6d16df388e817aa6d19cb1"
+    },
+    {
+      "path": "Samples/Piano C5.wav",
+      "bytes": 1494900,
+      "sha256": "7164d6e26399201e0f2464dd7a29b9cd24c1f27a6d0b9f66803cb71c843cb168"
+    },
+    {
+      "path": "Samples/PICK BASS C2.wav",
+      "bytes": 1494900,
+      "sha256": "731429a37891a0c7b71d0ba4e3d19eba7a8bf091c6c1c05561c61ee079a80631"
+    },
+    {
+      "path": "Samples/PICK BASS C3.wav",
+      "bytes": 1494900,
+      "sha256": "d7bb6ee8d388dd305368fa831ebf6e2487747d6a034f33d38b0b154b2603b736"
+    },
+    {
+      "path": "Samples/PICK BASS C4.wav",
+      "bytes": 1494900,
+      "sha256": "bf15f8046dbc4813c32d896ae3f77c5e18efc8e1faf0b98681b86725da25cbd8"
+    },
+    {
+      "path": "Samples/PinkNoise.wav",
+      "bytes": 1494254,
+      "sha256": "f6a176e245ce77d91a756e740bada79116266e503497a61291d4cbeacd83c6dd"
+    },
+    {
+      "path": "Samples/RadioStatic.wav",
+      "bytes": 1494254,
+      "sha256": "9fb81cb61bdab520cb6255c4f72b72b8280708ed496bcfccbe330016be41143f"
+    },
+    {
+      "path": "Samples/Rain 2.wav",
+      "bytes": 3082500,
+      "sha256": "c5759134b314f1dddc841d55f991d58032a8d0279a0e79af9587775b541c64bc"
+    },
+    {
+      "path": "Samples/Rain Pluck.wav",
+      "bytes": 1494900,
+      "sha256": "a4c713329cb0dae0a940ebc1c3f97d7e2c43f5dc249bc51d022fe4da5c02c65f"
+    },
+    {
+      "path": "Samples/Rain.wav",
+      "bytes": 2989116,
+      "sha256": "16a2e8bf103dda417379e606082d4c25b2eba91e7d16d1119faac9c919838baa"
+    },
+    {
+      "path": "Samples/Recorder.wav",
+      "bytes": 1494900,
+      "sha256": "c05eadce0dd30d501c4d6fbf04371c98e815f077841e918339a26890e609948d"
+    },
+    {
+      "path": "Samples/Retro Glitch.wav",
+      "bytes": 1494900,
+      "sha256": "8791d1f7ce14ac0f3d9b2b97d8556719a6c667d80e8274d507723957d3912081"
+    },
+    {
+      "path": "Samples/Saw.wav",
+      "bytes": 1494900,
+      "sha256": "c76d4d2a794509ac998cd44ba88bc0ca35e15dbed507b0cbb31266978ab76b20"
+    },
+    {
+      "path": "Samples/Shamisen.wav",
+      "bytes": 1494900,
+      "sha256": "d201bf7c6581baa7752f7aefcb1badc29b06938d9e8909b2cd94d412541038d6"
+    },
+    {
+      "path": "Samples/Sine.wav",
+      "bytes": 1494900,
+      "sha256": "623cde2c738f7195ab7e8fe6be19f62a61e57f2794b0374b722cb041345d781d"
+    },
+    {
+      "path": "Samples/SLAP BASS C1.wav",
+      "bytes": 1494900,
+      "sha256": "c408b3615dca213685a99b29d74f6badae3ebab636f9675a5a1450c5f8934edf"
+    },
+    {
+      "path": "Samples/SLAP BASS C2.wav",
+      "bytes": 1494900,
+      "sha256": "dd42814fdca7af6fe62f3f477518d69dbe6c6555c1ee76aeba079820fc41a83e"
+    },
+    {
+      "path": "Samples/SLAP BASS C3.wav",
+      "bytes": 1494900,
+      "sha256": "7a5eb30c5568eac0e5143d5ad245bec709ba8efdb1928e0601a2bfdaeb3f8329"
+    },
+    {
+      "path": "Samples/Snare.wav",
+      "bytes": 74718,
+      "sha256": "dc7425685b4a7d527f0d7f8873c529e1e685aa9f8623675061956c0a79da5508"
+    },
+    {
+      "path": "Samples/Solo Vox.wav",
+      "bytes": 1494900,
+      "sha256": "f5ca830c3b84cdadc56f32251a6bc420c9ca766a94715b37704b82dbd3fe213e"
+    },
+    {
+      "path": "Samples/Square.wav",
+      "bytes": 1494900,
+      "sha256": "ad927e0003a71579e56a41547113d1355685db0e766c5030a60cc115fa0a203d"
+    },
+    {
+      "path": "Samples/Steel Guitar.wav",
+      "bytes": 1494900,
+      "sha256": "a6dfbdda07aba5a436f09f7cccd0e14a9125e860f089fd1cab9fad3ea6d0180d"
+    },
+    {
+      "path": "Samples/TapeHiss.wav",
+      "bytes": 1494254,
+      "sha256": "7f02491523a6e0b1b6efe6e12bddd16016982a0b69b00110c5501044892f2cfb"
+    },
+    {
+      "path": "Samples/Triangle.wav",
+      "bytes": 1494900,
+      "sha256": "19ae6a997f7db6b801bbe8e4cfcb8f5260d9441d1ef77150b506cad2f5d2b0ba"
+    },
+    {
+      "path": "Samples/Trumpet.wav",
+      "bytes": 1494900,
+      "sha256": "7a1826dfb471968819cd33ba6028379e65b0f8f28022d409b5d6a65d48b87fe7"
+    },
+    {
+      "path": "Samples/tuba.wav",
+      "bytes": 1494900,
+      "sha256": "03b3c100b10a628afe1acd674386b8be7bb84a949ef37a6c760713585d37d2f1"
+    },
+    {
+      "path": "Samples/Tubular Bells.wav",
+      "bytes": 1494900,
+      "sha256": "5b4fc4783734629d5ce6e39055b14a72cbe65a418ccb245b59686bd8c2953528"
+    },
+    {
+      "path": "Samples/VelvetNoise.wav",
+      "bytes": 1494254,
+      "sha256": "d5b049e7a9a11b89ed1784a635dbbdbb3f0eac1c44cd2a78e20a07b77ab02cbc"
+    },
+    {
+      "path": "Samples/Vibraphone.wav",
+      "bytes": 1494900,
+      "sha256": "d355ce62524e00c1058acbe64a0ca2ffbffc56208b5229eae2539540ff7a40f2"
+    },
+    {
+      "path": "Samples/Vinyl.wav",
+      "bytes": 2989116,
+      "sha256": "7e0b0d5ab4ae89a3dae67a622930168d80ff2e9efcc7f86433f5a64a6d41c907"
+    },
+    {
+      "path": "Samples/VioletNoise.wav",
+      "bytes": 1494254,
+      "sha256": "c4d2473202abe0a326cbde0c0db6ffae360f464a24d454264cad67f171cbd283"
+    },
+    {
+      "path": "Samples/Violin C4.wav",
+      "bytes": 1494900,
+      "sha256": "8c1bbe902838475b0f302b619a3875171fd4392cf04c54c5373fdf71f253404a"
+    },
+    {
+      "path": "Samples/Violin C5.wav",
+      "bytes": 1494900,
+      "sha256": "84679634d7de75beb9542e32bae99e56b4490e6365d84aa76948ec1c115baa00"
+    },
+    {
+      "path": "Samples/Violin C6.wav",
+      "bytes": 1494900,
+      "sha256": "ed6abcb8d79d8c73823fc3effc85ecd96fe81f0e4122fb08ba323ceac852fa0e"
+    },
+    {
+      "path": "Samples/Whistle.wav",
+      "bytes": 1494900,
+      "sha256": "41a350e7fdae58e5fb626ecaedabc9cacf7b6eca502fec66dbb5cd1bd7e1d1d7"
+    },
+    {
+      "path": "Samples/WhiteNoise.wav",
+      "bytes": 1494900,
+      "sha256": "f32aaba72dec06ddf59d82efba28ec46182f7c0b9d703ae340ffb38006d9bce6"
+    },
+    {
+      "path": "Samples/WindNoise.wav",
+      "bytes": 1494254,
+      "sha256": "025187317c9fa68f766151fb7161840850e4259833b9bb6cf2b24728ed3b3246"
+    },
+    {
+      "path": "Wavetables/COMB SWEEP.aurixontable",
+      "bytes": 87850,
+      "sha256": "0e861183a1d0a4967b3afc7bd4bee78b3903295ec6ac4045cca4af71fc1bd980"
+    },
+    {
+      "path": "Wavetables/DIGITAL CRUSH.aurixontable",
+      "bytes": 87853,
+      "sha256": "a5439234b5ac4f072f499a66616bee540f0a7ba76d26bfad2895ac0d1c6f5419"
+    },
+    {
+      "path": "Wavetables/FM METAL.aurixontable",
+      "bytes": 87848,
+      "sha256": "79470c2f1b0b421da683d3fbb6d00b4e04087d035abfc119e5b7f374ec1c76f9"
+    },
+    {
+      "path": "Wavetables/FM SWEEP.aurixontable",
+      "bytes": 87848,
+      "sha256": "0585a2a6601c4b742c604586c6ddfe16206a95629be39ae09ba2e26401ff36eb"
+    },
+    {
+      "path": "Wavetables/FORMANT VOWELS.aurixontable",
+      "bytes": 87854,
+      "sha256": "662e8eb8cd9718af5deba3531daf33deeaf6de9b102fc188e335e7ba57ec4be6"
+    },
+    {
+      "path": "Wavetables/GLASS BELL.aurixontable",
+      "bytes": 87850,
+      "sha256": "938c7e1658a3df7c21c1c917a9a5397fe08436a973015b8b5f47f0295654c684"
+    },
+    {
+      "path": "Wavetables/HARMONIC SWEEP.aurixontable",
+      "bytes": 87854,
+      "sha256": "4ce228980e5dd04ef334a4a026c6f03d00cb9e93a452d2be2f4962f5aa6bd105"
+    },
+    {
+      "path": "Wavetables/NORMAL SHAPES.aurixontable",
+      "bytes": 87853,
+      "sha256": "5cfb70e1ed2d423f1a059569089cdd2719485361a18156815fe66f10a2b53a9f"
+    },
+    {
+      "path": "Wavetables/ORGAN.aurixontable",
+      "bytes": 87845,
+      "sha256": "e5d889c3ccd6dc92df032d3fd2611cac0737dd65fcb9fe27941b3b16dc657dc2"
+    },
+    {
+      "path": "Wavetables/PHASE DISTORT.aurixontable",
+      "bytes": 87853,
+      "sha256": "68336654b3e613e908d9088bf54288e6a7a3aef6909b6c5343a315886eb2e661"
+    },
+    {
+      "path": "Wavetables/PWM SWEEP.aurixontable",
+      "bytes": 87849,
+      "sha256": "3d849b32445bc2c915de40e31fef775ced081212d3b920610a72754c2f272326"
+    },
+    {
+      "path": "Wavetables/RESO SWEEP.aurixontable",
+      "bytes": 87850,
+      "sha256": "1f64c93a7218cef06eb14e6dbda53e09a1fa38bc5349311e7a2ca2b716200c73"
+    },
+    {
+      "path": "Wavetables/SYNC SWEEP.aurixontable",
+      "bytes": 87850,
+      "sha256": "dcc5dcb1fa2d051a6fd8a69c51ea4f36267b497edfe103abf03cb839776268ef"
+    },
+    {
+      "path": "Wavetables/TONAL NOISE.aurixontable",
+      "bytes": 87851,
+      "sha256": "556323fbd4db4ebdd3abae4572d0406a6ddc011676213fc2a9897e7bbf70d096"
+    },
+    {
+      "path": "Wavetables/VIRTUAL ANALOG.aurixontable",
+      "bytes": 87854,
+      "sha256": "471f1dbe7c99cf6dbb52b8c0509c8c37e4fb8ff2be6d46f3a1ebafed56cfe67d"
+    },
+    {
+      "path": "Wavetables/WAVEFOLD.aurixontable",
+      "bytes": 87848,
+      "sha256": "1568fc7bb38272e80974a8aac6fb6cda78f2fb57f681666dff113a7fe5fc9de7"
+    }
+  ]
+}

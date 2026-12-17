@@ -27,7 +27,7 @@
 #include "synth_strings.h"
 #include "utils.h"
 
-SynthBase::SynthBase() : expired_(false) {
+SynthBase::SynthBase(bool load_factory_defaults) : expired_(false) {
   expired_ = LoadSave::isExpired();
   self_reference_ = std::make_shared<SynthBase*>();
   *self_reference_ = this;
@@ -59,10 +59,18 @@ SynthBase::SynthBase() : expired_(false) {
 
   controls_ = engine_->getControls();
 
-  Startup::doStartupChecks(midi_manager_.get());
+  if (load_factory_defaults) {
+    Startup::doStartupChecks(midi_manager_.get());
+    loadInitContent();
+  }
 }
 
-SynthBase::~SynthBase() { }
+SynthBase::~SynthBase() {
+  if (preview_worker_) {
+    ++preview_generation_;
+    preview_worker_->removeAllJobs(true, -1);
+  }
+}
 
 void SynthBase::valueChanged(const std::string& name, vital::mono_float value) {
   auto control = controls_.find(name);
@@ -153,16 +161,6 @@ vital::modulation_change SynthBase::createModulationChange(vital::ModulationConn
   change.poly_destination = engine_->getPolyModulationDestination(connection->destination_name);
   change.modulation_processor = connection->modulation_processor.get();
 
-  int num_audio_rate = 0;
-  vital::ModulationConnectionBank& modulation_bank = getModulationBank();
-  for (int i = 0; i < vital::kMaxModulationConnections; ++i) {
-    if (modulation_bank.atIndex(i)->source_name == connection->source_name &&
-        modulation_bank.atIndex(i)->destination_name != connection->destination_name &&
-        !modulation_bank.atIndex(i)->modulation_processor->isControlRate()) {
-      num_audio_rate++;
-    }
-  }
-  change.num_audio_rate = num_audio_rate;
   return change;
 }
 
@@ -340,7 +338,46 @@ void SynthBase::loadInitPreset() {
   engine_->allSoundsOff();
   initEngine();
   LoadSave::initSaveInfo(save_info_);
+  loadInitContent();
   pauseProcessing(false);
+}
+
+bool SynthBase::loadInitContent() {
+  const auto root = LoadSave::getDataDirectory();
+  const auto user = root.getChildFile("User");
+  const auto factory = root.getChildFile("Factory");
+  File preset = user.getChildFile("Presets/default.aurixon");
+  if (!preset.existsAsFile())
+    preset = factory.getChildFile("Init/default.aurixon");
+
+  json initial_state;
+  bool loaded = false;
+  if (preset.existsAsFile()) {
+    try {
+      initial_state = json::parse(preset.loadFileAsString().toStdString());
+      loaded = LoadSave::jsonToState(this, save_info_, initial_state);
+    }
+    catch (const json::exception&) {
+      initEngine();
+      LoadSave::initSaveInfo(save_info_);
+    }
+  }
+
+  File table = user.getChildFile("Wavetables/NORMAL SHAPES.aurixontable");
+  if (!table.existsAsFile())
+    table = factory.getChildFile("Wavetables/NORMAL SHAPES.aurixontable");
+  if (table.existsAsFile() && getWavetableCreator(0)) {
+    try {
+      const auto wavetable = json::parse(table.loadFileAsString().toStdString());
+      const auto& current = initial_state["settings"]["wavetables"];
+      if (!loaded || !current.is_array() || current.empty() || current.front() != wavetable)
+        getWavetableCreator(0)->jsonToState(wavetable);
+    }
+    catch (const json::exception&) {
+      getWavetableCreator(0)->init();
+    }
+  }
+  return loaded;
 }
 
 bool SynthBase::loadFromJson(const json& data) {
@@ -384,6 +421,50 @@ bool SynthBase::loadFromFile(File preset, std::string& error) {
   }
 
   return true;
+}
+
+void SynthBase::auditionPreset(const File& preset) {
+  if (!preset.existsAsFile())
+    return;
+  if (!preview_worker_)
+    preview_worker_ = std::make_unique<ThreadPool>(1);
+
+  const unsigned int request = ++preview_generation_;
+  const int sample_rate = std::max(1, getSampleRate());
+  preview_worker_->addJob([this, preset, request, sample_rate] {
+    if (request != preview_generation_.load())
+      return;
+    HeadlessSynth synth(false);
+    std::string error;
+    if (!synth.loadFromFile(preset, error) || request != preview_generation_.load())
+      return;
+
+    auto* engine = synth.getEngine();
+    engine->setSampleRate(sample_rate);
+    engine->setBpm(120.0);
+    synth.processModulationChanges();
+    engine->updateAllModulationSwitches();
+    engine->noteOn(60, 0.7f, 0, 0);
+    auto rendered = std::make_unique<AudioBuffer<float>>(2, sample_rate);
+    const int fade = std::max(1, sample_rate / 50);
+    for (int start = 0; start < sample_rate; start += 64) {
+      if (request != preview_generation_.load())
+        return;
+      const int length = std::min(64, sample_rate - start);
+      engine->correctToTime(double(start) / sample_rate);
+      engine->process(length);
+      const auto* output = engine->output(0)->buffer;
+      for (int i = 0; i < length; ++i) {
+        const float gain = 0.65f * std::min(1.0f, float(sample_rate - 1 - start - i) / fade);
+        for (int channel = 0; channel < 2; ++channel)
+          rendered->setSample(channel, start + i, gain * output[i][channel]);
+      }
+    }
+
+    const SpinLock::ScopedLockType lock(preview_lock_);
+    pending_preview_ = std::move(rendered);
+    pending_preview_generation_ = request;
+  });
 }
 
 void SynthBase::renderAudioToFile(File file, float seconds, float bpm, std::vector<int> notes, bool render_images) {
@@ -612,6 +693,27 @@ void SynthBase::writeAudio(AudioSampleBuffer* buffer, int channels, int samples,
   }
 
   updateMemoryOutput(samples, engine_->output(0)->buffer);
+  mixPresetPreview(buffer, channels, samples, offset);
+}
+
+void SynthBase::mixPresetPreview(AudioSampleBuffer* buffer, int channels, int samples, int offset) {
+  const unsigned int request = preview_generation_.load();
+  if (request == 0)
+    return;
+  if (request != playing_preview_generation_) {
+    const SpinLock::ScopedTryLockType lock(preview_lock_);
+    if (!lock.isLocked() || request != pending_preview_generation_)
+      return;
+    playing_preview_.swap(pending_preview_);
+    playing_preview_generation_ = request;
+    preview_position_ = 0;
+  }
+  const int count = std::min(samples, playing_preview_->getNumSamples() - preview_position_);
+  if (count <= 0)
+    return;
+  for (int channel = 0; channel < std::min(channels, 2); ++channel)
+    buffer->addFrom(channel, offset, *playing_preview_, channel, preview_position_, count);
+  preview_position_ += count;
 }
 
 void SynthBase::processMidi(MidiBuffer& midi_messages, int start_sample, int end_sample) {

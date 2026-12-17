@@ -585,7 +585,14 @@ void PresetList::leftClick(const MouseEvent& e) {
 }
 
 void PresetList::mouseDown(const MouseEvent& e) {
-  if (e.mods.isPopupMenu())
+  if (e.mods.isMiddleButtonDown()) {
+    const int row = getRowFromPosition(e.position.y);
+    if (row >= 0 && row < numFiltered()) {
+      if (auto* parent = findParentComponentOfClass<SynthGuiInterface>())
+        parent->getSynth()->auditionPreset(filteredPresetAt(row));
+    }
+  }
+  else if (e.mods.isPopupMenu())
     menuClick(e);
   else
     leftClick(e);

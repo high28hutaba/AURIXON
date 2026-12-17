@@ -70,6 +70,10 @@ class SampleSection : public SynthSection, public SampleViewer::Listener, public
     std::unique_ptr<SynthSlider> tune_;
     std::unique_ptr<SynthSlider> pan_;
     std::unique_ptr<SynthSlider> level_;
+    std::unique_ptr<SynthSlider> position_;
+    std::unique_ptr<SynthSlider> speed_;
+    std::unique_ptr<OpenGlToggleButton> formant_;
+    std::unique_ptr<OpenGlToggleButton> auto_root_;
     std::unique_ptr<SampleViewer> sample_viewer_;
     std::unique_ptr<PresetSelector> preset_selector_;
 

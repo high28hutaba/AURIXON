@@ -215,6 +215,8 @@ void LoadSave::loadModulations(SynthBase* synth, const json& modulations) {
   vital::ModulationConnectionBank& modulation_bank = synth->getModulationBank();
   int index = 0;
   for (const json& modulation : modulations) {
+    if (index >= vital::kMaxModulationConnections)
+      break;
     std::string source = modulation["source"];
     std::string destination = modulation["destination"];
     vital::ModulationConnection* connection = modulation_bank.atIndex(index);
@@ -254,7 +256,6 @@ void LoadSave::loadWavetables(SynthBase* synth, const json& wavetables) {
     // One bad table used to abort the whole preset load.
     try {
       wavetable_creator->jsonToState(wavetable);
-      wavetable_creator->render();
     }
     catch (const json::exception& e) {
       wavetable_creator->clear();

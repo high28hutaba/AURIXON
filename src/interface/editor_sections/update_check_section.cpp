@@ -38,6 +38,8 @@ namespace {
       "https://api.github.com/repos/high28hutaba/AURIXON/releases/latest";
   constexpr const char* kAurixonReleasePath =
       "https://github.com/high28hutaba/AURIXON/releases/download/";
+  constexpr const char* kFactoryInventoryUrl =
+      "https://raw.githubusercontent.com/high28hutaba/AURIXON/main/factory/manifest.json";
   constexpr int64 kAurixonMaxInstallerBytes = 128 * 1024 * 1024;
 
   bool isAurixonReleaseVersion(const String& version) {
@@ -75,6 +77,76 @@ namespace {
       BCRYPT_HASH_HANDLE hash_ = nullptr;
   };
 
+  bool factoryNeedsReplacement(Thread& worker) {
+    static CriticalSection check_lock;
+    static double last_check = -60000.0;
+    static bool replacement = false;
+    const ScopedLock lock(check_lock);
+    const double now = Time::getMillisecondCounterHiRes();
+    if (now - last_check < 60000.0)
+      return replacement;
+
+    WebInputStream response(URL(kFactoryInventoryUrl), false);
+    response.withConnectionTimeout(5500).withExtraHeaders("User-Agent: AURIXON/2\r\n");
+    if (response.getStatusCode() != 200 || worker.threadShouldExit())
+      return false;
+    MemoryBlock payload;
+    response.readIntoMemoryBlock(payload, 512 * 1024);
+    const auto inventory = JSON::parse(payload.toString());
+    const auto files_property = inventory.getProperty("files", {});
+    const auto* files = files_property.getArray();
+    if (!files || files->isEmpty())
+      return false;
+
+    const auto installed = File::getSpecialLocation(File::userDocumentsDirectory)
+                               .getChildFile("AURIXON/Factory");
+    std::set<String> expected_paths;
+    bool same = true;
+    for (const auto& item : *files) {
+      const auto relative = item.getProperty("path", "").toString();
+      const auto digest = item.getProperty("sha256", "").toString();
+      const auto bytes = static_cast<int64>(item.getProperty("bytes", -1));
+      if (relative.isEmpty() || relative.startsWithChar('/') || relative.contains("..") ||
+          relative.containsAnyOf("\\:") || digest.length() != 64 || bytes < 0)
+        return false;
+      expected_paths.insert(relative);
+      const auto file = installed.getChildFile(relative);
+      if (!file.existsAsFile() || file.getSize() != bytes) {
+        same = false;
+        break;
+      }
+
+      FileInputStream stream(file);
+      AurixonInstallerHash hash;
+      unsigned char buffer[64 * 1024];
+      int64 read_bytes = 0;
+      while (!worker.threadShouldExit()) {
+        const int length = stream.read(buffer, sizeof(buffer));
+        if (length <= 0 || !hash.add(buffer, length))
+          break;
+        read_bytes += length;
+      }
+      if (worker.threadShouldExit())
+        return false;
+      if (!stream.getStatus().wasOk() || read_bytes != bytes || !hash.hex().equalsIgnoreCase(digest)) {
+        same = false;
+        break;
+      }
+    }
+
+    if (same) {
+      for (const auto& file : installed.findChildFiles(File::findFiles | File::ignoreHiddenFiles, true)) {
+        if (expected_paths.count(file.getRelativePathFrom(installed).replaceCharacter('\\', '/')) == 0) {
+          same = false;
+          break;
+        }
+      }
+    }
+    last_check = now;
+    replacement = !same;
+    return replacement;
+  }
+
   bool isTrustedAurixonInstaller(const File& file) {
     WINTRUST_FILE_INFO file_info = {};
     file_info.cbStruct = sizeof(file_info);
@@ -111,6 +183,7 @@ namespace {
 UpdateCheckSection::UpdateCheckSection(String name) : Overlay(name), Thread("AURIXON Updates"),
     body_(Shaders::kRoundedRectangleFragment), track_(Shaders::kRoundedRectangleFragment),
     progress_bar_(Shaders::kRoundedRectangleFragment) {
+  enableBackgroundBlur();
   addOpenGlComponent(&body_);
   addOpenGlComponent(&track_);
   addOpenGlComponent(&progress_bar_);
@@ -165,6 +238,7 @@ void UpdateCheckSection::report(State state, String detail) {
 }
 
 void UpdateCheckSection::findRelease() {
+  repairing_factory_.store(false);
   WebInputStream response(URL(kAurixonReleaseApi), false);
   response.withConnectionTimeout(6000).withExtraHeaders(
       "Accept: application/vnd.github+json\r\nUser-Agent: AURIXON/2\r\n");
@@ -181,7 +255,12 @@ void UpdateCheckSection::findRelease() {
     report(State::error, "The release version could not be read.");
     return;
   }
-  if (LoadSave::compareVersionStrings(JucePlugin_VersionString, version) >= 0) {
+  const int installed_comparison = LoadSave::compareVersionStrings(JucePlugin_VersionString, version);
+#if JUCE_WINDOWS
+  if (installed_comparison == 0 && !threadShouldExit())
+    repairing_factory_.store(factoryNeedsReplacement(*this));
+#endif
+  if (installed_comparison >= 0 && !repairing_factory_.load()) {
     report(State::current, "You are running the latest version.");
     return;
   }
@@ -201,7 +280,9 @@ void UpdateCheckSection::findRelease() {
         download_url_ = url;
         expected_size_ = bytes;
         expected_hash_ = hash.substring(7);
-        report(State::available, "Version " + version + " is available.");
+        report(State::available, repairing_factory_.load()
+            ? "Factory content is missing or differs from GitHub. Reinstall it with Setup."
+            : "Version " + version + " is available.");
         return;
       }
     }
@@ -272,7 +353,7 @@ void UpdateCheckSection::handleAsyncUpdate() {
   const bool downloading = state == State::downloading;
   String caption = "AURIXON Updates";
   if (state == State::available)
-    caption = "An update is available";
+    caption = repairing_factory_.load() ? "Restore Factory content" : "An update is available";
   else if (downloading)
     caption = "Downloading update";
   else if (state == State::ready)

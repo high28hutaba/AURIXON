@@ -3,6 +3,8 @@ import struct
 import sys
 import zlib
 
+from factory_manifest import FACTORY_ROOT, factory_files, serialize_manifest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.join(HERE, 'build')
 REL = os.path.join(HERE, '..', 'plugin', 'builds', 'vs17', 'x64', 'Release')
@@ -25,33 +27,36 @@ for theme in sorted(os.listdir(theme_folder)):
     if theme.endswith('.aurixonskin'):
         SOURCES.append(('Skins\\' + theme, os.path.join(theme_folder, theme), False))
 
+factory_manifest = FACTORY_ROOT / 'manifest.json'
+if factory_manifest.read_text(encoding='utf-8') != serialize_manifest():
+    sys.exit('Factory content changed. Regenerate its inventory with python factory_manifest.py.')
+for relative, path in factory_files():
+    SOURCES.append(('Factory\\' + '\\'.join(relative.parts), path, False))
+
 # Entry record: name bytes, name, raw size, packed size, packed data.
 # Data is raw deflate (RFC 1951), no zlib wrapper -- setup.cpp inflates it.
 def deflate(data):
     c = zlib.compressobj(9, zlib.DEFLATED, -15)
     return c.compress(data) + c.flush()
 
-image = open(src, 'rb').read()
-entries = []
 raw_total = 0
 packed_total = 0
-for name, path, installed in SOURCES:
-    if not os.path.exists(path):
-        sys.exit('missing: ' + path)
-    data = open(path, 'rb').read()
-    packed = deflate(data)
-    entries.append((name, data, packed))
-    raw_total += len(data)
-    packed_total += len(packed)
-
-body = struct.pack('<II', 0x58525541, len(entries))
-for name, data, packed in entries:
-    nb = name.encode('utf-16-le')
-    body += struct.pack('<I', len(nb)) + nb
-    body += struct.pack('<II', len(data), len(packed)) + packed
-
-offset = len(image)
-out = image + body + struct.pack('<Q', offset) + b'AURXPAY1'
-open(dest, 'wb').write(out)
-print('payload %d -> %d bytes in %d files' % (raw_total, packed_total, len(entries)))
-print('setup   %d bytes -> %s' % (len(out), dest))
+with open(src, 'rb') as setup, open(dest, 'wb') as output:
+    output.write(setup.read())
+    offset = output.tell()
+    output.write(struct.pack('<II', 0x58525541, len(SOURCES)))
+    for name, path, installed in SOURCES:
+        if not os.path.isfile(path):
+            sys.exit('missing: ' + str(path))
+        with open(path, 'rb') as source:
+            data = source.read()
+        packed = deflate(data)
+        nb = name.encode('utf-16-le')
+        output.write(struct.pack('<I', len(nb)) + nb)
+        output.write(struct.pack('<II', len(data), len(packed)))
+        output.write(packed)
+        raw_total += len(data)
+        packed_total += len(packed)
+    output.write(struct.pack('<Q', offset) + b'AURXPAY1')
+    print('setup   %d bytes -> %s' % (output.tell(), dest))
+print('payload %d -> %d bytes in %d files' % (raw_total, packed_total, len(SOURCES)))

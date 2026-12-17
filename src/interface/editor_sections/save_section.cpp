@@ -33,6 +33,7 @@ class FileNameInputFilter : public TextEditor::InputFilter {
 
 SaveSection::SaveSection(String name) : Overlay(name), overwrite_(false), saving_preset_(true),
                                         body_(Shaders::kRoundedRectangleFragment) {
+  enableBackgroundBlur();
   addOpenGlComponent(&body_);
 
 #if !defined(NO_TEXT_ENTRY)

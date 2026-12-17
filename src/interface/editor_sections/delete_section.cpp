@@ -20,6 +20,7 @@
 #include "fonts.h"
 
 DeleteSection::DeleteSection(const String& name) : Overlay(name), body_(Shaders::kRoundedRectangleFragment) {
+  enableBackgroundBlur();
   addOpenGlComponent(&body_);
 
   delete_button_ = std::make_unique<OpenGlToggleButton>(TRANS("Delete"));

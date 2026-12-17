@@ -15,6 +15,7 @@
  */
 
 #include "synth_section.h"
+#include "overlay.h"
 
 #include "skin.h"
 #include "effects_interface.h"
@@ -960,4 +961,30 @@ void SynthSection::setValue(const std::string& name, vital::mono_float value, No
   }
   if (all_buttons_.count(name))
     all_buttons_[name]->setToggleState(value, notification);
+}
+
+void Overlay::captureBlur() {
+  GLint viewport[4] = {};
+  glGetIntegerv(GL_VIEWPORT, viewport);
+  const int width = viewport[2];
+  const int height = viewport[3];
+  if (width <= 0 || height <= 0)
+    return;
+  std::vector<GLubyte> rgba(size_t(width) * height * 4);
+  glReadPixels(viewport[0], viewport[1], width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+  Image snapshot(Image::RGB, width, height, false);
+  {
+    Image::BitmapData pixels(snapshot, Image::BitmapData::writeOnly);
+    for (int y = 0; y < height; ++y) {
+      const auto* src = &rgba[size_t(height - 1 - y) * width * 4];
+      for (int x = 0; x < width; ++x, src += 4)
+        reinterpret_cast<PixelRGB*>(pixels.getPixelPointer(x, y))->setARGB(255, src[0], src[1], src[2]);
+    }
+  }
+  const auto reduced = snapshot.rescaled(64, 32, Graphics::highResamplingQuality);
+  Image blur(Image::RGB, reduced.getWidth(), reduced.getHeight(), false);
+  ImageConvolutionKernel smoothing(5);
+  smoothing.createGaussianBlur(0.8f);
+  smoothing.applyToImage(blur, reduced, blur.getBounds());
+  blurred_background_.setOwnImage(blur);
 }

@@ -1422,6 +1422,58 @@ static bool WriteMemory(const std::wstring& path, const unsigned char* data, uns
   return ok;
 }
 
+static bool InstallFactory(std::vector<unsigned char>& blob) {
+  const std::wstring prefix = L"Factory\\";
+  size_t count = 0;
+  for (const Entry& entry : g_payload) {
+    if (entry.name.compare(0, prefix.size(), prefix) == 0) ++count;
+  }
+  if (count == 0) return true;
+  const auto documents = DocumentsDir();
+  if (documents.empty()) return false;
+  const auto root = DataDir();
+  EnsureDir(root);
+  const auto suffix = L" " + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
+  const auto staging = Join(root, L".factory-install" + suffix);
+  if (!CreateDirectoryW(staging.c_str(), nullptr)) return false;
+
+  size_t done = 0;
+  for (const Entry& entry : g_payload) {
+    if (entry.name.compare(0, prefix.size(), prefix) != 0) continue;
+    const auto relative = entry.name.substr(prefix.size());
+    bool safe = !relative.empty() && relative.back() != L'\\' && relative.find_first_of(L"/:") == std::wstring::npos;
+    size_t first = 0;
+    while (safe && first < relative.size()) {
+      const size_t next = relative.find(L'\\', first);
+      const auto part = relative.substr(first, next == std::wstring::npos ? next : next - first);
+      safe = !part.empty() && part.back() != L'.' && part.back() != L' ';
+      if (next == std::wstring::npos) break;
+      first = next + 1;
+    }
+    if (!safe || !UnpackEntry(entry, blob) ||
+        !WriteMemory(Join(staging, relative), blob.data(), static_cast<unsigned int>(blob.size()))) {
+      DeleteTree(staging);
+      return false;
+    }
+    g.progress = 0.78f + 0.06f * static_cast<float>(++done) / static_cast<float>(count);
+    if (done % 8 == 0) Pump(8);
+  }
+
+  const auto destination = Join(root, L"Factory");
+  const auto backup = Join(documents, L"AURIXON Factory Backup" + suffix);
+  const bool had_factory = GetFileAttributesW(destination.c_str()) != INVALID_FILE_ATTRIBUTES;
+  if (had_factory && !MoveFileW(destination.c_str(), backup.c_str())) {
+    DeleteTree(staging);
+    return false;
+  }
+  if (!MoveFileW(staging.c_str(), destination.c_str())) {
+    if (had_factory) MoveFileW(backup.c_str(), destination.c_str());
+    DeleteTree(staging);
+    return false;
+  }
+  return true;
+}
+
 // Only these names land on disk; anything else in the payload (the BGM) is
 // consumed in memory.
 static bool IsInstallTarget(const wchar_t* name) {
@@ -1500,6 +1552,7 @@ static bool DoInstall() {
   if (!ok) return FinishInstall(false, T().st_partial);
   if (!g.upgrade && (!CanResetUserData(g_dest, user_data) || !ResetUserData(user_data)))
     return FinishInstall(false, T().reset_failed);
+  if (!InstallFactory(blob)) return FinishInstall(false, T().st_partial);
   if (!DocumentsDir().empty()) {
     for (const Entry& entry : g_payload) {
       const std::wstring prefix = L"Skins\\";

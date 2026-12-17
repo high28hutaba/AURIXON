@@ -36,6 +36,7 @@ AboutSection::AboutSection(const String& name) : Overlay(name), body_(Shaders::k
   setAlwaysOnTop(true);
   setWantsKeyboardFocus(true);
   background_.setVisible(false);
+  enableBackgroundBlur();
   addOpenGlComponent(&body_);
   logo_ = std::make_unique<AppLogo>("logo");
   logo_->setInterceptsMouseClicks(false, false);
@@ -169,7 +170,6 @@ void AboutSection::setVisible(bool should_be_visible) {
   if (should_be_visible) {
     if (!isVisible()) {
       opacity_ = 0.0f;
-      capture_blur_ = true;
       resized();
       Overlay::setVisible(true);
       toFront(true);
@@ -201,60 +201,12 @@ void AboutSection::timerCallback() {
   }
 }
 
-void AboutSection::initOpenGlComponents(OpenGlWrapper& open_gl) {
-  blurred_background_.init(open_gl);
-  blurred_background_.setUseAlpha(true);
-  blurred_background_.setTopLeft(-1.0f, 1.0f);
-  blurred_background_.setTopRight(1.0f, 1.0f);
-  blurred_background_.setBottomLeft(-1.0f, -1.0f);
-  blurred_background_.setBottomRight(1.0f, -1.0f);
-  capture_blur_ = true;
-  SynthSection::initOpenGlComponents(open_gl);
-}
-
-void AboutSection::captureBlur() {
-  GLint viewport[4] = {};
-  glGetIntegerv(GL_VIEWPORT, viewport);
-  const int width = viewport[2];
-  const int height = viewport[3];
-  if (width <= 0 || height <= 0)
-    return;
-  std::vector<GLubyte> rgba(size_t(width) * height * 4);
-  glReadPixels(viewport[0], viewport[1], width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-  Image snapshot(Image::RGB, width, height, false);
-  {
-    Image::BitmapData pixels(snapshot, Image::BitmapData::writeOnly);
-    for (int y = 0; y < height; ++y) {
-      const auto* src = &rgba[size_t(height - 1 - y) * width * 4];
-      for (int x = 0; x < width; ++x, src += 4)
-        pixels.setPixelColour(x, y, Colour(src[0], src[1], src[2]));
-    }
-  }
-  const auto reduced = snapshot.rescaled(64, 32, Graphics::highResamplingQuality);
-  Image blur(Image::RGB, reduced.getWidth(), reduced.getHeight(), false);
-  ImageConvolutionKernel smoothing(5);
-  smoothing.createGaussianBlur(0.8f);
-  smoothing.applyToImage(blur, reduced, blur.getBounds());
-  blurred_background_.setOwnImage(blur);
-}
-
 void AboutSection::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) {
-  if (!OpenGlComponent::setViewPort(this, open_gl))
-    return;
-  if (capture_blur_.exchange(false))
-    captureBlur();
   float previous = open_gl.opacity;
   const float opacity = opacity_.load();
   open_gl.opacity *= opacity * opacity * (3.0f - 2.0f * opacity);
-  blurred_background_.setColor(Colour(0xff9da7b2));
-  blurred_background_.drawImage(open_gl);
-  SynthSection::renderOpenGlComponents(open_gl, animate);
+  Overlay::renderOpenGlComponents(open_gl, animate);
   open_gl.opacity = previous;
-}
-
-void AboutSection::destroyOpenGlComponents(OpenGlWrapper& open_gl) {
-  blurred_background_.destroy(open_gl);
-  SynthSection::destroyOpenGlComponents(open_gl);
 }
 
 void AboutSection::buttonClicked(Button* clicked_button) {

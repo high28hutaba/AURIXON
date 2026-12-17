@@ -76,9 +76,7 @@ class AboutSection : public Overlay, private Timer {
     void setLogoBounds();
     void resized() override;
 
-    void initOpenGlComponents(OpenGlWrapper& open_gl) override;
     void renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) override;
-    void destroyOpenGlComponents(OpenGlWrapper& open_gl) override;
     bool keyPressed(const KeyPress& key) override;
 
     Rectangle<int> getInfoRect();
@@ -89,9 +87,6 @@ class AboutSection : public Overlay, private Timer {
 
   private:
     void timerCallback() override;
-    void captureBlur();
-    OpenGlImage blurred_background_;
-    std::atomic<bool> capture_blur_ { false };
     std::atomic<float> opacity_ { 0.0f };
     bool closing_ = false;
     void setGuiSize(float multiplier);

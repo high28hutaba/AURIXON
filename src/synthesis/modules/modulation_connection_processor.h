@@ -80,6 +80,7 @@ namespace vital {
 
       poly_float power_;
       poly_float modulation_amount_;
+      poly_float last_control_output_ = 0.0f;
 
       std::shared_ptr<mono_float> destination_scale_;
       mono_float last_destination_scale_;

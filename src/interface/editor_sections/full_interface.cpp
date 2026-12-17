@@ -217,6 +217,7 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
   save_section_ = std::make_unique<SaveSection>("save_section");
   addSubSection(save_section_.get(), false);
   addChildComponent(save_section_.get());
+  save_section_->setAlwaysOnTop(true);
   preset_browser_->setSaveSection(save_section_.get());
   preset_browser_legacy_->setSaveSection(save_section_.get());
   header_->setSaveSection(save_section_.get());
@@ -225,6 +226,7 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
   delete_section_ = std::make_unique<DeleteSection>("delete_section");
   addSubSection(delete_section_.get(), false);
   addChildComponent(delete_section_.get());
+  delete_section_->setAlwaysOnTop(true);
   preset_browser_->setDeleteSection(delete_section_.get());
   preset_browser_legacy_->setDeleteSection(delete_section_.get());
 
@@ -240,6 +242,7 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
   about_section_ = std::make_unique<AboutSection>("about");
   addSubSection(about_section_.get(), false);
   addChildComponent(about_section_.get());
+  about_section_->setAlwaysOnTop(true);
 
   if (synthesis_interface_)
     synthesis_interface_->toFront(true);
@@ -302,7 +305,6 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
 
   open_gl_context_.setContinuousRepainting(true);
   open_gl_context_.setOpenGLVersionRequired(OpenGLContext::openGL3_2);
-  open_gl_context_.setSwapInterval(0);
   open_gl_context_.setRenderer(this);
   open_gl_context_.setComponentPaintingEnabled(false);
   open_gl_context_.attachTo(*this);
@@ -314,7 +316,6 @@ FullInterface::FullInterface() : SynthSection("EMPTY"), open_gl_(open_gl_context
 
   open_gl_context_.setContinuousRepainting(true);
   open_gl_context_.setOpenGLVersionRequired(OpenGLContext::openGL3_2);
-  open_gl_context_.setSwapInterval(0);
   open_gl_context_.setRenderer(this);
   open_gl_context_.setComponentPaintingEnabled(false);
   open_gl_context_.attachTo(*this);
@@ -438,9 +439,16 @@ void FullInterface::repaintOpenGlBackground(OpenGlComponent* component) {
 }
 
 void FullInterface::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) {
+  const bool modal_open = (save_section_ && save_section_->isVisible()) ||
+                          (delete_section_ && delete_section_->isVisible()) ||
+                          (about_section_ && about_section_->isVisible()) ||
+                          (update_check_section_ && update_check_section_->isVisible());
+  const bool browser_open = (preset_browser_ && preset_browser_->isVisible()) ||
+                            (preset_browser_legacy_ && preset_browser_legacy_->isVisible());
   int index = 0;
   for (auto& sub_section : sub_sections_) {
-    if (sub_section->isVisible() && !sub_section->isAlwaysOnTop()) {
+    if (sub_section->isVisible() && !sub_section->isAlwaysOnTop() &&
+        (sub_section != modulation_manager_.get() || (!modal_open && !browser_open))) {
       const auto* section = sub_section;
       const bool main_panel = section == synthesis_interface_.get() || section == effects_interface_.get() ||
                               section == modulation_matrix_.get() || section == master_controls_interface_.get();
@@ -465,7 +473,8 @@ void FullInterface::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate)
   }
 
   // Live destination meters belong above controls and below menus and tooltips.
-  modulation_manager_->renderMeters(open_gl, animate);
+  if (modulation_manager_ && !modal_open && !browser_open)
+    modulation_manager_->renderMeters(open_gl, animate);
 
   for (auto& sub_section : sub_sections_) {
     if (sub_section->isVisible() && sub_section->isAlwaysOnTop()) {
@@ -727,6 +736,7 @@ void FullInterface::setWavetableNames() {
 void FullInterface::startDownload() { }
 
 void FullInterface::newOpenGLContextCreated() {
+  open_gl_context_.setSwapInterval(1);
   double version_supported = OpenGLShaderProgram::getLanguageVersion();
   unsupported_ = version_supported < kMinOpenGlVersion;
   if (unsupported_) {

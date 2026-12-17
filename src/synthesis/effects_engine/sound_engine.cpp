@@ -156,10 +156,7 @@ namespace vital {
     if (polyphonic)
       destination = change.poly_destination;
 
-    if (!destination->isControlRate() && !change.source->isControlRate()) {
-      change.source->owner->setControlRate(false);
-      change.modulation_processor->setControlRate(false);
-    }
+    change.modulation_processor->setControlRate(destination->isControlRate());
 
     change.source->owner->enable(true);
     change.modulation_processor->enable(true);
@@ -195,8 +192,6 @@ namespace vital {
 
     change.modulation_processor->enable(false);
     change.modulation_processor->setControlRate(true);
-    if (change.num_audio_rate == 0)
-      change.source->owner->setControlRate(true);
     modulation_processors_.remove(change.modulation_processor);
   }
 

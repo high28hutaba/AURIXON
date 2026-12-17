@@ -7,3 +7,5 @@ The build outputs are **x64/Release/VST3/AURIXON.vst3** and **x64/Release/Standa
 From an x64 Visual Studio developer command prompt, run **installer/build.cmd**. The default build signs the release with the publisher certificate provisioned on the build machine. Run **set AURIXON_SKIP_SIGNING=1** first to create an unsigned local build from the same source. The updater accepts signed releases from the configured publisher.
 
 The Windows installer source contains the installer, payload packer, icons, and assets used in the release. Official installers add the included self-signed publisher certificate to Windows. The private signing key is kept by the publisher.
+
+Factory assets are versioned under `factory`. After editing them, run `python installer/factory_manifest.py` and commit the regenerated inventory with the assets. Build and publish a signed installer containing that inventory's files so the startup repair prompt can restore them. Put the initialization preset in `factory/Init/default.aurixon` to keep it separate from browsable presets in `factory/Presets`.

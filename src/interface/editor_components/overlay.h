@@ -17,6 +17,7 @@
 #pragma once
 
 #include "JuceHeader.h"
+#include "open_gl_image_component.h"
 #include "synth_section.h"
 
 #include <set>
@@ -165,6 +166,8 @@ class Overlay : public SynthSection {
     virtual ~Overlay() { }
 
     void setVisible(bool should_be_visible) override {
+      if (blur_background_ && should_be_visible && !isVisible())
+        capture_blur_ = true;
       for (Listener* listener : listeners_) {
         if (should_be_visible)
           listener->overlayShown(this);
@@ -176,7 +179,38 @@ class Overlay : public SynthSection {
 
     virtual void resized() override {
       background_.setColor(findColour(Skin::kOverlayScreen, true));
+      if (blur_background_ && isVisible() && background_.getBounds() != getLocalBounds())
+        capture_blur_ = true;
       background_.setBounds(getLocalBounds());
+    }
+
+    void initOpenGlComponents(OpenGlWrapper& open_gl) override {
+      if (blur_background_) {
+        blurred_background_.init(open_gl);
+        blurred_background_.setUseAlpha(true);
+        blurred_background_.setTopLeft(-1.0f, 1.0f);
+        blurred_background_.setTopRight(1.0f, 1.0f);
+        blurred_background_.setBottomLeft(-1.0f, -1.0f);
+        blurred_background_.setBottomRight(1.0f, -1.0f);
+        capture_blur_ = true;
+      }
+      SynthSection::initOpenGlComponents(open_gl);
+    }
+
+    void renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) override {
+      if (blur_background_ && OpenGlComponent::setViewPort(this, open_gl)) {
+        if (capture_blur_.exchange(false))
+          captureBlur();
+        blurred_background_.setColor(Colour(0xff9da7b2));
+        blurred_background_.drawImage(open_gl);
+      }
+      SynthSection::renderOpenGlComponents(open_gl, animate);
+    }
+
+    void destroyOpenGlComponents(OpenGlWrapper& open_gl) override {
+      if (blur_background_)
+        blurred_background_.destroy(open_gl);
+      SynthSection::destroyOpenGlComponents(open_gl);
     }
 
     virtual void paintBackground(Graphics& g) override { paintOpenGlChildrenBackgrounds(g); }
@@ -186,9 +220,16 @@ class Overlay : public SynthSection {
     void setSizeRatio(float ratio) override { size_ratio_ = ratio; }
 
   protected:
+    void enableBackgroundBlur() { blur_background_ = true; }
     float size_ratio_;
     std::set<Listener*> listeners_;
     OverlayBackgroundRenderer background_;
+
+  private:
+    void captureBlur();
+    bool blur_background_ = false;
+    std::atomic<bool> capture_blur_ { false };
+    OpenGlImage blurred_background_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Overlay)
 };

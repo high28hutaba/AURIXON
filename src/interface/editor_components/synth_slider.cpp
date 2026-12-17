@@ -271,16 +271,18 @@ void SynthSlider::mouseDown(const MouseEvent& e) {
     PopupItems options = createPopupMenu();
     parent_->showPopupSelector(this, e.getPosition(), options, [=](int selection) { handlePopupResult(selection); });
   }
-  else {
+  else if (e.mods.isLeftButtonDown()) {
     if (isRotary())
       setMouseDragSensitivity(kDefaultRotaryDragLength / sensitivity_);
     else {
-      setSliderSnapsToMousePosition(false);
+      const auto style = getSliderStyle();
+      setSliderSnapsToMousePosition((style == LinearBar || style == LinearBarVertical) &&
+                                    !e.mods.isCommandDown());
       setMouseDragSensitivity(std::max(getWidth(), getHeight()) / sensitivity_);
     }
 
-    OpenGlSlider::mouseDown(e);
     synth->beginChangeGesture(getName().toStdString());
+    OpenGlSlider::mouseDown(e);
 
     for (SliderListener* listener : slider_listeners_)
       listener->mouseDown(this);
@@ -317,7 +319,6 @@ void SynthSlider::mouseDrag(const MouseEvent& e) {
   if (isRotary())
     setMouseDragSensitivity(kDefaultRotaryDragLength / (sensitivity_ * multiply));
   else {
-    setSliderSnapsToMousePosition(false);
     setMouseDragSensitivity(std::max(getWidth(), getHeight()) / (sensitivity_ * multiply));
   }
 

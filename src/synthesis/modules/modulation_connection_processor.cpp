@@ -58,15 +58,28 @@ namespace vital {
       modulation_amount_ = 0.0f;
     last_destination_scale_ = *destination_scale_;
 
-    if (isControlRate() || source->isControlRate())
+    if (isControlRate() || source->isControlRate() || source->owner->isControlRate()) {
       processControlRate(source);
-    else 
+      if (!isControlRate()) {
+        auto* destination = output(kModulationOutput)->buffer;
+        const poly_float target = destination[0];
+        poly_float value = utils::maskLoad(last_control_output_, target, getResetMask(kReset));
+        const poly_float delta = (target - value) * (1.0f / num_samples);
+        for (int i = 0; i < num_samples; ++i) {
+          value += delta;
+          destination[i] = value;
+        }
+        last_control_output_ = target;
+      }
+    }
+    else
       processAudioRate(num_samples, source);
   }
 
   void ModulationConnectionProcessor::processAudioRate(int num_samples, const Output* source) {
     if (bypass_->value()) {
       output(kModulationOutput)->clearBuffer();
+      output(kModulationPreScale)->buffer[0] = 0.0f;
       output(kModulationOutput)->trigger_value = 0.0f;
       return;
     }
@@ -246,6 +259,7 @@ namespace vital {
     if (bypass_->value()) {
       output(kModulationOutput)->buffer[0] = 0.0f;
       output(kModulationOutput)->trigger_value = 0.0f;
+      output(kModulationPreScale)->buffer[0] = 0.0f;
       return;
     }
 
@@ -282,6 +296,7 @@ namespace vital {
     poly_float raw_modulation = (pre_modulation ^ sign_mask) * polarity_post_scale;
     output(kModulationPreScale)->buffer[0] = raw_modulation;
     output(kModulationOutput)->buffer[0] = raw_modulation * (*destination_scale_);
+    output(kModulationOutput)->trigger_value = output(kModulationOutput)->buffer[0];
     VITAL_ASSERT(utils::isFinite(output()->buffer[0]));
   }
 } // namespace vital

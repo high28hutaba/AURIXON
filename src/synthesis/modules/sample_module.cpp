@@ -34,6 +34,10 @@ namespace vital {
     Value* transpose_quantize = createBaseControl(prefix_ + "transpose_quantize");
     Output* transpose = createPolyModControl(prefix_ + "transpose");
     Output* tune = createPolyModControl(prefix_ + "tune");
+    Output* position = createPolyModControl(prefix_ + "position");
+    Output* speed = createPolyModControl(prefix_ + "speed");
+    Value* formant = createBaseControl(prefix_ + "formant");
+    Value* auto_root = createBaseControl(prefix_ + "auto_root");
     Output* level = createPolyModControl(prefix_ + "level", true, true);
     Output* pan = createPolyModControl(prefix_ + "pan");
 
@@ -47,6 +51,10 @@ namespace vital {
     sampler_->plug(transpose, SampleSource::kTranspose);
     sampler_->plug(transpose_quantize, SampleSource::kTransposeQuantize);
     sampler_->plug(tune, SampleSource::kTune);
+    sampler_->plug(position, SampleSource::kPosition);
+    sampler_->plug(speed, SampleSource::kSpeed);
+    sampler_->plug(formant, SampleSource::kFormant);
+    sampler_->plug(auto_root, SampleSource::kAutoRoot);
     sampler_->plug(level, SampleSource::kLevel);
     sampler_->plug(pan, SampleSource::kPan);
     sampler_->useOutput(output(kRaw), SampleSource::kRaw);

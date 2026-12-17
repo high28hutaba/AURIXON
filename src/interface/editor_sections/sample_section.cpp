@@ -61,6 +61,32 @@ SampleSection::SampleSection(int slot) : SynthSection("SMP " + String(slot + 1))
   pan_->setBipolar();
   pan_->setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
 
+  position_ = std::make_unique<SynthSlider>(control_prefix_ + "position");
+  addSlider(position_.get());
+  position_->setSliderStyle(Slider::LinearBar);
+  position_->setPopupPrefix("Position: ");
+  position_->setPopupPlacement(BubbleComponent::above);
+  position_->setModulationPlacement(BubbleComponent::below);
+
+  speed_ = std::make_unique<SynthSlider>(control_prefix_ + "speed");
+  addSlider(speed_.get());
+  speed_->setSliderStyle(Slider::LinearBar);
+  speed_->setPopupPrefix("Speed: ");
+  speed_->setPopupPlacement(BubbleComponent::above);
+  speed_->setModulationPlacement(BubbleComponent::below);
+
+  formant_ = std::make_unique<OpenGlToggleButton>(control_prefix_ + "formant");
+  formant_->setText("FORMANT");
+  formant_->setToggleBodyButton();
+  formant_->setTooltip("Preserve the formants of pitched samples when changing note");
+  addButton(formant_.get());
+
+  auto_root_ = std::make_unique<OpenGlToggleButton>(control_prefix_ + "auto_root");
+  auto_root_->setText("AUTO ROOT");
+  auto_root_->setToggleBodyButton();
+  auto_root_->setTooltip("Detect the sample's root note and tune it to the key you play");
+  addButton(auto_root_.get());
+
   sample_viewer_ = std::make_unique<SampleViewer>(slot);
   addOpenGlComponent(sample_viewer_.get());
   addAndMakeVisible(sample_viewer_.get());
@@ -156,6 +182,11 @@ void SampleSection::paintBackground(Graphics& g) {
   setLabelFont(g);
   drawLabelForComponent(g, TRANS("PAN"), pan_.get());
   drawLabelForComponent(g, TRANS("LEVEL"), level_.get());
+  const int slider_label_width = std::max(22, int(findValue(Skin::kWidgetMargin) * 7.0f));
+  for (const auto* slider : {position_.get(), speed_.get()}) {
+    auto label = slider->getBounds().withX(slider->getX() - slider_label_width).withWidth(slider_label_width);
+    g.drawFittedText(slider == position_.get() ? "POS" : "RATE", label, Justification::centredLeft, 1);
+  }
 
   int widget_margin = findValue(Skin::kWidgetMargin);
   int section_width = getWidth() * 0.19f;
@@ -231,8 +262,14 @@ void SampleSection::resized() {
 
   placeKnobsInArea(Rectangle<int>(section2_x, 0, level_pan_width, getHeight()), { level_.get(), pan_.get() });
 
-  sample_viewer_->setBounds(sample_x, title_width - widget_margin, sample_width, getHeight() - title_width);
+  const int bar_height = std::max(7, int(label_height * 0.6f));
+  const int bars_y = getHeight() - widget_margin - 2 * bar_height;
+  sample_viewer_->setBounds(sample_x, title_width - widget_margin, sample_width,
+                            std::max(1, bars_y - title_width));
   preset_selector_->setBounds(sample_x, widget_margin, sample_width, title_width - 2 * widget_margin);
+  const int slider_label_width = std::max(22, widget_margin * 7);
+  position_->setBounds(sample_x + slider_label_width, bars_y, std::max(1, sample_width - slider_label_width), bar_height);
+  speed_->setBounds(sample_x + slider_label_width, bars_y + bar_height, std::max(1, sample_width - slider_label_width), bar_height);
 
   destination_text_->setBounds(destination_selector_->getBounds());
   destination_text_->setTextSize(findValue(Skin::kLabelHeight));
@@ -240,15 +277,19 @@ void SampleSection::resized() {
   int buttons_x = section2_x + level_pan_width;
   int buttons_width = getWidth() - buttons_x - widget_margin;
   int buttons_height = getHeight() - 2 * widget_margin;
-  int button_width = std::min(buttons_height / 2, buttons_width / 2);
+  const int text_height = std::max(8, int(label_height * 0.8f));
+  const int icon_height = std::max(0, buttons_height - 2 * text_height);
+  int button_width = std::min(icon_height / 2, buttons_width / 2);
   int button_padding_x = (buttons_width - 2 * button_width) / 3;
 
   int button_x1 = buttons_x + button_padding_x;
   int button_x2 = buttons_x + buttons_width - button_width - button_padding_x;
   keytrack_->setBounds(button_x1, widget_margin, button_width, button_width);
-  loop_->setBounds(button_x1, widget_margin + buttons_height / 2, button_width, button_width);
+  loop_->setBounds(button_x1, widget_margin + icon_height / 2, button_width, button_width);
   random_phase_->setBounds(button_x2, widget_margin, button_width, button_width);
-  bounce_->setBounds(button_x2, widget_margin + buttons_height / 2, button_width, button_width);
+  bounce_->setBounds(button_x2, widget_margin + icon_height / 2, button_width, button_width);
+  formant_->setBounds(buttons_x, widget_margin + icon_height, buttons_width, text_height);
+  auto_root_->setBounds(buttons_x, formant_->getBottom(), buttons_width, text_height);
 }
 
 void SampleSection::reset() {
@@ -266,7 +307,9 @@ void SampleSection::loadFile(const File& file) {
 
   if (format_reader) {
     int num_samples = (int)std::min<long long>(format_reader->lengthInSamples, kMaxFileSamples);
-    sample_buffer_.setSize(format_reader->numChannels, num_samples);
+    if (num_samples < vital::Sample::kMinSize)
+      return;
+    sample_buffer_.setSize(std::min(2u, format_reader->numChannels), num_samples);
     format_reader->read(&sample_buffer_, 0, num_samples, 0, true, true);
     if (sample_buffer_.getNumChannels() > 1) {
       sample_->loadSample(sample_buffer_.getReadPointer(0), sample_buffer_.getReadPointer(1),
@@ -275,6 +318,7 @@ void SampleSection::loadFile(const File& file) {
     else
       sample_->loadSample(sample_buffer_.getReadPointer(0), num_samples, format_reader->sampleRate);
     sample_->setName(file.getFileNameWithoutExtension().toStdString());
+    sample_->detectRootNote();
   }
 
   preset_selector_->setText(sample_viewer_->getName());
@@ -291,6 +335,13 @@ void SampleSection::setAllValues(vital::control_map& controls) {
 }
 
 void SampleSection::buttonClicked(Button* clicked_button) {
+  if ((clicked_button == auto_root_.get() || clicked_button == formant_.get()) &&
+      clicked_button->getToggleState() && sample_ && sample_->getRootNote() < 0.0f) {
+    const float root = sample_->detectRootNote();
+    if (root < 0.0f)
+      clicked_button->setToggleState(false, dontSendNotification);
+    auto_root_->setText(root < 0.0f ? "NO ROOT" : MidiMessage::getMidiNoteName(roundToInt(root), true, true, 4));
+  }
   if (clicked_button == destination_selector_.get()) {
     PopupItems options;
     int num_source_destinations = vital::constants::kNumSourceDestinations;

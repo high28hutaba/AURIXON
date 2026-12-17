@@ -94,7 +94,6 @@ namespace vital {
     ValueSwitch* poly_modulation_switch;
     ModulationConnectionProcessor* modulation_processor;
     bool disconnecting;
-    int num_audio_rate;
   } modulation_change;
 
   typedef std::map<std::string, Value*> control_map;

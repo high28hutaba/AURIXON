@@ -22,6 +22,12 @@ The Windows x64 installer includes VST3 and an optional standalone app. Choose *
 
 See [Build from source](docs/build-windows.md) for the Windows build and installer sources.
 
+## Factory library
+
+Setup installs factory presets, wavetables, LFO shapes and samples to `Documents/AURIXON/Factory`. When update checks are enabled, AURIXON checks the installed files against the GitHub inventory at startup. If files are missing or differ, choose **Restore Factory content** to download and run Setup in upgrade mode. This replaces the Factory library and keeps the User folder.
+
+Middle-click a preset in the browser to audition one second of C4 without loading it into your project. On each sampler, **POS** and **RATE** accept modulation independently of pitch. **AUTO ROOT** tunes samples with a detectable root note, and **FORMANT** uses pitch-synchronous playback for those samples.
+
 ## Community and support
 
 [Join the AURIXON Discord](https://discord.gg/PhpnzSR3Ye) to ask questions, report bugs, or share feedback.

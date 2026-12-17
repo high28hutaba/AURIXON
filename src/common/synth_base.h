@@ -45,7 +45,7 @@ class SynthBase : public MidiManager::Listener {
     static constexpr float kOutputWindowMinNote = 16.0f;
     static constexpr float kOutputWindowMaxNote = 128.0f;
 
-    SynthBase();
+    explicit SynthBase(bool load_factory_defaults = true);
     virtual ~SynthBase();
 
     void valueChanged(const std::string& name, vital::mono_float value);
@@ -83,6 +83,7 @@ class SynthBase : public MidiManager::Listener {
     void loadTuningFile(const File& file);
     void loadInitPreset();
     bool loadFromFile(File preset, std::string& error);
+    void auditionPreset(const File& preset);
     void renderAudioToFile(File file, float seconds, float bpm, std::vector<int> notes, bool render_images);
     void renderAudioForResynthesis(float* data, int samples, int note);
     bool saveToFile(File preset);
@@ -141,6 +142,8 @@ class SynthBase : public MidiManager::Listener {
     };
 
   protected:
+    bool loadInitContent();
+    void mixPresetPreview(AudioSampleBuffer* buffer, int channels, int samples, int offset);
     vital::modulation_change createModulationChange(vital::ModulationConnection* connection);
     bool isInvalidConnection(const vital::modulation_change& change);
     virtual SynthGuiInterface* getGuiInterface() = 0;
@@ -185,6 +188,15 @@ class SynthBase : public MidiManager::Listener {
     int memory_index_;
     bool expired_;
 
+    std::unique_ptr<ThreadPool> preview_worker_;
+    std::atomic<unsigned int> preview_generation_ { 0 };
+    SpinLock preview_lock_;
+    std::unique_ptr<AudioBuffer<float>> pending_preview_;
+    std::unique_ptr<AudioBuffer<float>> playing_preview_;
+    unsigned int pending_preview_generation_ = 0;
+    unsigned int playing_preview_generation_ = 0;
+    int preview_position_ = 0;
+
     std::map<std::string, String> save_info_;
     vital::control_map controls_;
     vital::CircularQueue<vital::ModulationConnection*> mod_connections_;
@@ -197,6 +209,7 @@ class SynthBase : public MidiManager::Listener {
 
 class HeadlessSynth : public SynthBase {
   public:
+    explicit HeadlessSynth(bool load_factory_defaults = true) : SynthBase(load_factory_defaults) { }
     virtual const CriticalSection& getCriticalSection() override {
       return critical_section_;
     }

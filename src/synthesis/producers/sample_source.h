@@ -37,6 +37,7 @@ namespace vital {
         int length;
         int sample_rate;
         bool stereo;
+        std::atomic<float> root_midi { -1.0f };
         std::vector<std::unique_ptr<mono_float[]>> left_buffers;
         std::vector<std::unique_ptr<mono_float[]>> left_loop_buffers;
         std::vector<std::unique_ptr<mono_float[]>> right_buffers;
@@ -53,15 +54,18 @@ namespace vital {
       std::string getName() const { return name_; }
       void setLastBrowsedFile(const std::string& path) { last_browsed_file_ = path; }
       std::string getLastBrowsedFile() const { return last_browsed_file_; }
+      float detectRootNote();
+      float getRootNote() const { return current_data_.load()->root_midi.load(); }
+      float getActiveRootNote() const { return active_audio_data_.load()->root_midi.load(); }
 
-      force_inline int originalLength() const { return current_data_->length; }
+      force_inline int originalLength() const { return current_data_.load()->length; }
       force_inline int upsampleLength() { return originalLength() * (1 << kUpsampleTimes); }
-      force_inline int sampleRate() const { return current_data_->sample_rate; }
+      force_inline int sampleRate() const { return current_data_.load()->sample_rate; }
 
       force_inline int activeLength() const { return active_audio_data_.load()->length * (1 << kUpsampleTimes); }
       force_inline int activeSampleRate() const { return active_audio_data_.load()->sample_rate; }
 
-      force_inline const mono_float* buffer() const { return current_data_->left_buffers[kUpsampleTimes].get() + 1; }
+      force_inline const mono_float* buffer() const { return current_data_.load()->left_buffers[kUpsampleTimes].get() + 1; }
       void init();
 
       int getActiveIndex(mono_float delta) {
@@ -97,7 +101,13 @@ namespace vital {
         return getActiveLeftLoopBuffer(index);
       }
 
-      force_inline void markUsed() { active_audio_data_ = current_data_; }
+      void markUsed() {
+        SampleData* data;
+        do {
+          data = current_data_.load();
+          active_audio_data_.store(data);
+        } while (data != current_data_.load());
+      }
       force_inline void markUnused() { active_audio_data_ = nullptr; }
 
       json stateToJson();
@@ -106,7 +116,7 @@ namespace vital {
     protected:
       std::string name_;
       std::string last_browsed_file_;
-      SampleData* current_data_;
+      std::atomic<SampleData*> current_data_;
       std::atomic<SampleData*> active_audio_data_;
       std::unique_ptr<SampleData> data_;
 
@@ -135,6 +145,10 @@ namespace vital {
         kBounce,
         kPan,
         kNoteCount,
+        kPosition,
+        kSpeed,
+        kFormant,
+        kAutoRoot,
         kNumInputs
       };
 
@@ -160,6 +174,10 @@ namespace vital {
       poly_float sample_index_;
       poly_float sample_fraction_;
       poly_float phase_inc_;
+      poly_float grain_phase_ = 0.0f;
+      poly_float grain_old_ = 0.0f;
+      poly_float grain_new_ = 0.0f;
+      bool granular_active_ = false;
       poly_mask bounce_mask_;
       std::shared_ptr<cr::Output> phase_output_;
       utils::RandomGenerator random_generator_;

@@ -278,7 +278,7 @@ namespace vital {
     createBandLimitedBuffers(data_->left_buffers, data_->left_loop_buffers, buffer, size);
 
     current_data_ = data_.get();
-    while (active_audio_data_.load())
+    while (old_data && active_audio_data_.load() == old_data.get())
       std::this_thread::yield(); // Wait for audio thread to finish using old_data.
   }
 
@@ -289,8 +289,66 @@ namespace vital {
     createBandLimitedBuffers(data_->right_buffers, data_->right_loop_buffers, right_buffer, size);
 
     current_data_ = data_.get();
-    while (active_audio_data_.load())
+    while (old_data && active_audio_data_.load() == old_data.get())
       std::this_thread::yield(); // Wait for audio thread to finish using old_data.
+  }
+
+  float Sample::detectRootNote() {
+    const int rate = sampleRate();
+    const int stride = std::max(1, rate / 12000);
+    const float decimated_rate = float(rate) / stride;
+    const int min_lag = std::max(2, int(decimated_rate / 1600.0f));
+    const int max_lag = std::min(int(decimated_rate / 42.0f), originalLength() / (3 * stride));
+    if (max_lag <= min_lag + 2)
+      return -1.0f;
+
+    const auto* samples = data_->left_buffers[kUpsampleTimes].get() + kBufferSamples;
+    const int scan_length = std::min(originalLength() / stride, int(decimated_rate * 0.65f));
+    const int window = std::min(scan_length - max_lag, 3 * max_lag);
+    int start = 0;
+    float energy = 0.0f;
+    for (int candidate = 0; candidate + window + max_lag <= scan_length; candidate += std::max(1, window / 3)) {
+      float next_energy = 0.0f;
+      for (int i = 0; i < window; ++i) {
+        const float sample = samples[(candidate + i) * stride];
+        next_energy += sample * sample;
+      }
+      if (next_energy > energy) {
+        start = candidate;
+        energy = next_energy;
+      }
+    }
+    if (energy < 1e-6f * window)
+      return -1.0f;
+
+    std::vector<float> difference(max_lag + 1, 1.0f);
+    float running_sum = 0.0f;
+    for (int lag = 1; lag <= max_lag; ++lag) {
+      float squared_difference = 0.0f;
+      for (int i = 0; i < window; ++i) {
+        const float delta = samples[(start + i) * stride] - samples[(start + i + lag) * stride];
+        squared_difference += delta * delta;
+      }
+      running_sum += squared_difference;
+      if (running_sum > 1e-9f)
+        difference[lag] = squared_difference * lag / running_sum;
+    }
+
+    int lag = min_lag;
+    while (lag < max_lag - 1 && difference[lag] >= 0.16f)
+      ++lag;
+    while (lag < max_lag - 1 && difference[lag + 1] < difference[lag])
+      ++lag;
+    if (difference[lag] >= 0.16f)
+      return -1.0f;
+    const float left = difference[lag - 1];
+    const float mid = difference[lag];
+    const float right = difference[lag + 1];
+    const float curvature = left + right - 2.0f * mid;
+    const float correction = curvature > 1e-7f ? utils::clamp(0.5f * (left - right) / curvature, -0.5f, 0.5f) : 0.0f;
+    const float root = 69.0f + 12.0f * std::log2(decimated_rate / ((lag + correction) * 440.0f));
+    data_->root_midi.store(root);
+    return root;
   }
 
   void Sample::init() {
@@ -309,6 +367,9 @@ namespace vital {
     data["name"] = name_;
     data["length"] = data_->length;
     data["sample_rate"] = data_->sample_rate;
+    const float root_midi = data_->root_midi.load();
+    if (root_midi >= 0.0f)
+      data["root_midi"] = root_midi;
     std::unique_ptr<int16_t[]> pcm_data = std::make_unique<int16_t[]>(data_->length);
     utils::floatToPcmData(pcm_data.get(), data_->left_buffers[kUpsampleTimes].get(), data_->length);
     String encoded = Base64::toBase64(pcm_data.get(), sizeof(int16_t) * data_->length);
@@ -328,10 +389,18 @@ namespace vital {
 
     int length = data["length"];
     int sample_rate = data["sample_rate"];
+    static constexpr int kMaxStoredSamples = 17640000;
+    if (length < kMinSize || length > kMaxStoredSamples || sample_rate <= 0 || sample_rate > 768000) {
+      init();
+      return;
+    }
 
     MemoryOutputStream decoded(length * sizeof(int16_t));
     std::string wave_data = data["samples"];
-    Base64::convertFromBase64(decoded, wave_data);
+    if (!Base64::convertFromBase64(decoded, wave_data) || decoded.getDataSize() != size_t(length) * sizeof(int16_t)) {
+      init();
+      return;
+    }
     std::unique_ptr<int16_t[]> pcm_data = std::make_unique<int16_t[]>(length);
     memcpy(pcm_data.get(), decoded.getData(), length * sizeof(int16_t));
     std::unique_ptr<mono_float[]> buffer = std::make_unique<mono_float[]>(length);
@@ -340,7 +409,11 @@ namespace vital {
     if (data.count("samples_stereo")) {
       MemoryOutputStream decoded_stereo(length * sizeof(int16_t));
       std::string wave_data_stereo = data["samples_stereo"];
-      Base64::convertFromBase64(decoded_stereo, wave_data_stereo);
+      if (!Base64::convertFromBase64(decoded_stereo, wave_data_stereo) ||
+          decoded_stereo.getDataSize() != size_t(length) * sizeof(int16_t)) {
+        init();
+        return;
+      }
       std::unique_ptr<int16_t[]> pcm_data_stereo = std::make_unique<int16_t[]>(length);
       memcpy(pcm_data_stereo.get(), decoded_stereo.getData(), length * sizeof(int16_t));
 
@@ -350,6 +423,10 @@ namespace vital {
     }
     else
       loadSample(buffer.get(), length, sample_rate);
+
+    const float root = data.value("root_midi", -1.0f);
+    if (std::isfinite(root) && root >= 0.0f && root <= 127.0f)
+      data_->root_midi.store(root);
   }
 
   SampleSource::SampleSource() : Processor(kNumInputs, kNumOutputs), pan_amplitude_(0.0f), phase_inc_(0.0f),
@@ -361,6 +438,7 @@ namespace vital {
 
     sample_ = std::make_shared<Sample>();
     phase_output_ = std::make_shared<cr::Output>();
+    plug(&constants::kValueOne, kSpeed);
   }
 
   void SampleSource::process(int num_samples) {
@@ -370,9 +448,11 @@ namespace vital {
     poly_float input_pan = utils::clamp(input(kPan)->at(0), -1.0f, 1.0f);
     pan_amplitude_ = futils::panAmplitude(input_pan);
 
+    const float root = sample_->getActiveRootNote();
+    const bool auto_root = input(kAutoRoot)->at(0)[0] > 0.0f && root >= 0.0f;
     poly_float input_midi = 0.0f;
-    if (input(kKeytrack)->at(0)[0])
-      input_midi = input(kMidi)->at(0) - kMidiTrackCenter;
+    if (input(kKeytrack)->at(0)[0] || auto_root)
+      input_midi = input(kMidi)->at(0) - (auto_root ? root : kMidiTrackCenter);
 
     int transpose_quantize = static_cast<int>(input(kTransposeQuantize)->at(0)[0]);
     poly_float transpose = snapTranspose(input_midi, input(kTranspose)->at(0), transpose_quantize);
@@ -383,12 +463,24 @@ namespace vital {
     phase_inc_ = utils::centsToRatio(transpose * kCentsPerNote) * sample_rate_ratio * (1 << Sample::kUpsampleTimes);
 
     int audio_length = sample_->activeLength();
+    const poly_float position = utils::clamp(input(kPosition)->at(0), 0.0f, 1.0f);
+    const poly_float speed = utils::clamp(input(kSpeed)->at(0), 0.0f, 2.0f);
+    const bool formant = input(kFormant)->at(0)[0] > 0.0f && root >= 0.0f;
+    const bool granular = formant || poly_float::notEqual(position, 0.0f).anyMask() ||
+                          poly_float::notEqual(speed, 1.0f).anyMask() || granular_active_;
+    const float native_step = sample_rate_ratio * (1 << Sample::kUpsampleTimes);
+    const poly_float timeline_inc = granular ? speed * native_step : phase_inc_;
+    const float period = granular && root >= 0.0f ? sample_->activeSampleRate() * (1 << Sample::kUpsampleTimes) /
+                                                   (440.0f * std::exp2((root - 69.0f) / 12.0f)) : 1.0f;
+    const poly_float grain_step = formant ? poly_float(native_step) : phase_inc_;
+    const poly_float grain_rate = formant ? utils::clamp(phase_inc_ * (1.0f / period), 0.001f, 0.25f)
+                                         : poly_float(50.0f / getSampleRate());
     poly_mask reset_mask = getResetMask(kReset);
     poly_float reset_offset = utils::toFloat(input(kReset)->source->trigger_offset);
     current_pan_amplitude = utils::maskLoad(current_pan_amplitude, pan_amplitude_, reset_mask);
     current_phase_inc = utils::maskLoad(current_phase_inc, phase_inc_, reset_mask);
     bounce_mask_ = bounce_mask_ & ~reset_mask;
-    reset_offset *= current_phase_inc;
+    reset_offset *= granular ? timeline_inc : current_phase_inc;
     
     poly_float reset_value = -reset_offset;
     if (input(kRandomPhase)->at(0)[0]) {
@@ -399,6 +491,14 @@ namespace vital {
     
     sample_index_ = utils::maskLoad(sample_index_, utils::floor(reset_value), reset_mask);
     sample_fraction_ = utils::maskLoad(sample_fraction_, reset_value - sample_index_, reset_mask);
+    if (granular) {
+      const poly_mask grain_reset = granular_active_ ? reset_mask : constants::kFullMask;
+      const poly_float anchor = sample_index_ + sample_fraction_ + position * (audio_length - 1.0f);
+      grain_old_ = utils::maskLoad(grain_old_, anchor, grain_reset);
+      grain_new_ = utils::maskLoad(grain_new_, anchor, grain_reset);
+      grain_phase_ = grain_phase_ & ~grain_reset;
+    }
+    granular_active_ = granular;
 
     bool loop = input(kLoop)->at(0)[0] != 0.0f;
     poly_mask loop_enabled_mask = 0;
@@ -415,7 +515,7 @@ namespace vital {
     const mono_float* audio_buffers[poly_float::kSize];
     poly_float phase_mult = 1.0f;
     for (int i = 0; i < poly_float::kSize; ++i) {
-      int index = sample_->getActiveIndex(phase_inc_[i]);
+      int index = sample_->getActiveIndex(granular ? grain_step[i] : phase_inc_[i]);
       if (loop && !bounce) {
         if (i % 2)
           audio_buffers[i] = sample_->getActiveRightLoopBuffer(index);
@@ -445,26 +545,55 @@ namespace vital {
     for (int i = 0; i < num_samples; ++i) {
       current_phase_inc += delta_phase_inc;
 
-      poly_float adjusted = utils::maskLoad(current_index, poly_float(audio_length) - current_index, current_bounce);
-      poly_float index_phase = utils::max(adjusted, 0.0f) * phase_mult;
-      poly_float fraction_phase = current_fraction * phase_mult;
-      
-      poly_int start_indices = utils::floorToInt(index_phase);
-      poly_float rounded_down_phase = utils::toFloat(start_indices);
-      poly_float t = index_phase - rounded_down_phase + fraction_phase;
+      if (granular) {
+        const auto read_grain = [&](poly_float read) {
+          if (loop && !bounce)
+            read = utils::mod(read * (1.0f / audio_length)) * audio_length;
+          else
+            read = utils::clamp(read, 0.0f, audio_length - 1.0f);
+          read = utils::maskLoad(read, poly_float(audio_length - 1.0f) - read, current_bounce);
+          const poly_float phase = read * phase_mult;
+          const poly_int index = utils::floorToInt(phase);
+          auto values = utils::getValueMatrix(audio_buffers, index);
+          values.transpose();
+          return utils::getCatmullInterpolationMatrix(phase - utils::toFloat(index)).multiplyAndSumRows(values);
+        };
+        const poly_float mix = grain_phase_ * grain_phase_ * (poly_float(3.0f) - grain_phase_ * 2.0f);
+        raw_output[i] = utils::interpolate(read_grain(grain_old_), read_grain(grain_new_), mix);
+        if (!loop && !bounce)
+          raw_output[i] = raw_output[i] & ~poly_float::greaterThanOrEqual(current_index, audio_length);
 
-      t = utils::maskLoad(t, poly_float(1.0f) - t, current_bounce);
-
-      VITAL_ASSERT(poly_float::lessThan(utils::toFloat(start_indices), 0.0f).anyMask() == 0);
-      VITAL_ASSERT(poly_float::greaterThan(utils::toFloat(start_indices), audio_length).anyMask() == 0);
-
-      matrix interpolation_matrix = utils::getCatmullInterpolationMatrix(t);
-      matrix value_matrix = utils::getValueMatrix(audio_buffers, start_indices);
-      value_matrix.transpose();
-      raw_output[i] = interpolation_matrix.multiplyAndSumRows(value_matrix);
+        grain_old_ += grain_step;
+        grain_new_ += grain_step;
+        grain_phase_ += grain_rate;
+        const poly_mask next_grain = poly_float::greaterThanOrEqual(grain_phase_, 1.0f);
+        if (next_grain.anyMask()) {
+          poly_float anchor = current_index + current_fraction + position * (audio_length - 1.0f);
+          if (formant)
+            anchor = utils::floor(anchor * (1.0f / period) + 0.5f) * period;
+          else if (root >= 0.0f) {
+            const poly_float offset = grain_new_ - anchor;
+            anchor += offset - utils::floor(offset * (1.0f / period) + 0.5f) * period;
+          }
+          grain_old_ = utils::maskLoad(grain_old_, grain_new_, next_grain);
+          grain_new_ = utils::maskLoad(grain_new_, anchor, next_grain);
+          grain_phase_ = utils::maskLoad(grain_phase_, grain_phase_ - 1.0f, next_grain);
+        }
+      }
+      else {
+        const poly_float adjusted = utils::maskLoad(current_index, poly_float(audio_length) - current_index,
+                                                    current_bounce);
+        const poly_float index_phase = utils::max(adjusted, 0.0f) * phase_mult;
+        const poly_int start_indices = utils::floorToInt(index_phase);
+        const poly_float fraction = index_phase - utils::toFloat(start_indices) + current_fraction * phase_mult;
+        const poly_float t = utils::maskLoad(fraction, poly_float(1.0f) - fraction, current_bounce);
+        auto values = utils::getValueMatrix(audio_buffers, start_indices);
+        values.transpose();
+        raw_output[i] = utils::getCatmullInterpolationMatrix(t).multiplyAndSumRows(values);
+      }
       VITAL_ASSERT(utils::isContained(raw_output[i]));
 
-      current_fraction += current_phase_inc;
+      current_fraction += granular ? timeline_inc : current_phase_inc;
       poly_float increment = utils::floor(current_fraction);
       current_fraction -= increment;
 
@@ -496,6 +625,8 @@ namespace vital {
     sample_index_ = current_index;
     sample_fraction_ = current_fraction;
     poly_float phase = utils::maskLoad(sample_index_, poly_float(audio_length) - sample_index_, bounce_mask_);
+    if (granular)
+      phase = utils::clamp(phase + position * (audio_length - 1.0f), 0.0f, audio_length);
     phase = phase * (1.0f / audio_length);
     phase_output_->buffer[0] = utils::encodePhaseAndVoice(phase, input(kNoteCount)->at(0));
 
