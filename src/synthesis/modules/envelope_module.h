@@ -40,9 +40,11 @@ namespace vital {
       void init() override;
       virtual Processor* clone() const override { return new EnvelopeModule(*this); }
 
-      void setControlRate(bool control_rate) override { 
-        if (!force_audio_rate_)
-          envelope_->setControlRate(control_rate);
+      void setControlRate(bool control_rate) override {
+        const bool use_control_rate = control_rate && !force_audio_rate_;
+        // The module owns the outputs read by modulation connections.
+        Processor::setControlRate(use_control_rate);
+        envelope_->setControlRate(use_control_rate);
       }
 
     protected:
