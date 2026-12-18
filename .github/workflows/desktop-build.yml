@@ -35,8 +35,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libasound2-dev libfreetype-dev libcurl4-openssl-dev \
-            libfftw3-dev libgl1-mesa-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev
+          sudo apt-get install -y ninja-build xvfb xauth libasound2-dev libfreetype-dev libcurl4-openssl-dev \
+            libfftw3-dev libssl-dev libgl1-mesa-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev
       - name: Configure Linux
         if: runner.os == 'Linux'
         run: cmake -S . -B build-desktop -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -68,6 +68,17 @@ jobs:
             codesign --force --sign - "$bundle"
             codesign --verify --strict "$bundle"
           done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test MIDI rendering through the VST3
+        run: |
+          python -m pip install pedalboard==0.9.26
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a python tests/desktop_vst3_smoke.py build-desktop/artifacts/AURIXON.vst3
+          else
+            python tests/desktop_vst3_smoke.py build-desktop/artifacts/AURIXON.vst3
+          fi
       - name: Package artifacts
         env:
           ARCHIVE_PLATFORM: ${{ matrix.archive }}

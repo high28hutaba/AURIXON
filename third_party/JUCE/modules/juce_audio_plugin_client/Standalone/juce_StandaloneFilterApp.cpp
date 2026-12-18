@@ -42,7 +42,7 @@
 
 #include "juce_StandaloneFilterWindow.h"
 
-#if JUCE_WINDOWS
+#if JUCE_WINDOWS || AURIXON_PORTABLE_FACTORY
 bool aurixonInstallFactoryContent(const juce::File& root);
 #endif
 
@@ -100,7 +100,7 @@ public:
     //==============================================================================
     void initialise (const String& commandLine) override
     {
-       #if JUCE_WINDOWS
+       #if JUCE_WINDOWS || AURIXON_PORTABLE_FACTORY
         StringArray arguments;
         arguments.addTokens (commandLine, true);
         if (arguments.size() == 2 && arguments[0] == "--install-factory")

@@ -34,7 +34,7 @@ class OpenGlImage {
     void lock() { mutex_.lock(); }
     void unlock() { mutex_.unlock(); }
 
-    void setOwnImage(Image& image) {
+    void setOwnImage(const Image& image) {
       mutex_.lock();
       owned_image_ = std::make_unique<Image>(image);
       setImage(owned_image_.get());

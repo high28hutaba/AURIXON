@@ -3,6 +3,10 @@ if(CMAKE_HOST_APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 endif()
 project(AURIXON LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_OBJCXX_STANDARD 14)
+set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 
 if(NOT APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "This build config targets macOS and Linux. Windows uses plugin/builds/vs17.")
@@ -32,7 +36,7 @@ endforeach()
 add_library(aurixon_config INTERFACE)
 target_compile_features(aurixon_config INTERFACE cxx_std_14)
 target_compile_definitions(aurixon_config INTERFACE
-    NO_AUTH=1 INTEL_IPP=0 JUCE_OPENGL3=1 JUCE_USE_MP3AUDIOFORMAT=1
+    AURIXON_PORTABLE_FACTORY=1 NO_AUTH=1 INTEL_IPP=0 JUCE_OPENGL3=1 JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_VST3_EMULATE_VST2_CLASSIC_PRESETS=0
     JUCE_APP_VERSION=${AURIXON_VERSION} JUCE_APP_VERSION_HEX=${AURIXON_VERSION_CODE}
     JucePlugin_Build_VST=0 JucePlugin_Build_AU=0 JucePlugin_Build_AUv3=0
@@ -61,7 +65,8 @@ else()
     pkg_check_modules(AURIXON_LINUX REQUIRED IMPORTED_TARGET alsa freetype2 libcurl fftw3f
         gl x11 xext xinerama xrandr xcursor)
     find_package(Threads REQUIRED)
-    target_link_libraries(aurixon_config INTERFACE PkgConfig::AURIXON_LINUX Threads::Threads ${CMAKE_DL_LIBS})
+    find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+    target_link_libraries(aurixon_config INTERFACE PkgConfig::AURIXON_LINUX Threads::Threads OpenSSL::Crypto ${CMAKE_DL_LIBS})
     target_compile_definitions(aurixon_config INTERFACE LINUX=1)
 endif()
 

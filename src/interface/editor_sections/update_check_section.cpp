@@ -18,6 +18,7 @@
 #include "aurixon_release_version.h"
 #include "load_save.h"
 #include <future>
+#include <cstdio>
 
 #if JUCE_WINDOWS
 #ifndef NOMINMAX
@@ -33,6 +34,10 @@
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "wintrust.lib")
 #pragma comment(lib, "crypt32.lib")
+#elif AURIXON_PORTABLE_FACTORY && JUCE_MAC
+#include <CommonCrypto/CommonDigest.h>
+#elif AURIXON_PORTABLE_FACTORY && JUCE_LINUX
+#include <openssl/evp.h>
 #endif
 
 namespace {
@@ -81,6 +86,41 @@ namespace {
       BCRYPT_HASH_HANDLE hash_ = nullptr;
   };
 
+  using FactoryBlobHash = AurixonInstallerHash;
+#elif AURIXON_PORTABLE_FACTORY
+  class FactoryBlobHash {
+    public:
+#if JUCE_MAC
+      FactoryBlobHash() { CC_SHA1_Init(&state_); }
+      bool add(const unsigned char* data, int bytes) { return CC_SHA1_Update(&state_, data, bytes) == 1; }
+      String hex() {
+        unsigned char digest[CC_SHA1_DIGEST_LENGTH];
+        return CC_SHA1_Final(digest, &state_) == 1 ? String::toHexString(digest, sizeof(digest), 0) : String();
+      }
+    private:
+      CC_SHA1_CTX state_ {};
+#else
+      FactoryBlobHash() : ctx_(EVP_MD_CTX_new(), &EVP_MD_CTX_free) {
+        initialised_ = ctx_ && EVP_DigestInit_ex(ctx_.get(), EVP_sha1(), nullptr) == 1;
+      }
+      bool add(const unsigned char* data, int bytes) {
+        return initialised_ && EVP_DigestUpdate(ctx_.get(), data, bytes) == 1;
+      }
+      String hex() {
+        unsigned char digest[EVP_MAX_MD_SIZE];
+        unsigned int size = 0;
+        if (!initialised_ || EVP_DigestFinal_ex(ctx_.get(), digest, &size) != 1)
+          return {};
+        return String::toHexString(digest, int(size), 0);
+      }
+    private:
+      std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx_;
+      bool initialised_ = false;
+#endif
+  };
+#endif
+
+#if JUCE_WINDOWS || AURIXON_PORTABLE_FACTORY
   struct FactoryFile {
     String path;
     String hash;
@@ -180,7 +220,11 @@ namespace {
 
   bool factoryBlobMatches(InputStream& source, const FactoryFile& file, const std::function<bool()>& stop,
                           FileOutputStream* destination = nullptr) {
-    AurixonInstallerHash hash(true);
+#if JUCE_WINDOWS
+    FactoryBlobHash hash(true);
+#else
+    FactoryBlobHash hash;
+#endif
     const auto header = ("blob " + String(file.bytes)).toStdString();
     if (!hash.add(reinterpret_cast<const unsigned char*>(header.c_str()), int(header.size()) + 1))
       return false;
@@ -304,7 +348,11 @@ namespace {
     const auto previous = root.getNonexistentChildFile(".factory-previous", "", true);
     const bool had_previous = installed.exists();
     auto move = [](const File& from, const File& to) {
+#if JUCE_WINDOWS
       return MoveFileW(from.getFullPathName().toWideCharPointer(), to.getFullPathName().toWideCharPointer()) != FALSE;
+#else
+      return std::rename(from.getFullPathName().toRawUTF8(), to.getFullPathName().toRawUTF8()) == 0;
+#endif
     };
     bool installed_ok = false;
     if (!had_previous || move(installed, previous)) {
@@ -329,6 +377,9 @@ namespace {
     return installed_ok;
   }
 
+#endif
+
+#if JUCE_WINDOWS
   bool isTrustedAurixonInstaller(const File& file) {
     WINTRUST_FILE_INFO file_info = {};
     file_info.cbStruct = sizeof(file_info);
@@ -420,7 +471,7 @@ void UpdateCheckSection::report(State state, String detail) {
   triggerAsyncUpdate();
 }
 
-#if JUCE_WINDOWS
+#if JUCE_WINDOWS || AURIXON_PORTABLE_FACTORY
 bool aurixonInstallFactoryContent(const juce::File& root) {
   const auto inventory = readFactoryInventory();
   const auto stop = [] { return false; };
@@ -449,7 +500,7 @@ void UpdateCheckSection::findRelease() {
     return;
   }
   const int installed_comparison = LoadSave::compareVersionStrings(aurixonReleaseVersion(), version);
-#if JUCE_WINDOWS
+#if JUCE_WINDOWS || AURIXON_PORTABLE_FACTORY
   if (installed_comparison >= 0 && !threadShouldExit()) {
     const auto inventory = checkFactoryInventory(manual_.load());
     if (inventory.files.empty()) {
@@ -500,7 +551,7 @@ void UpdateCheckSection::findRelease() {
 }
 
 void UpdateCheckSection::downloadRelease() {
-#if JUCE_WINDOWS
+#if JUCE_WINDOWS || AURIXON_PORTABLE_FACTORY
   if (repairing_factory_.load()) {
     const auto inventory = readFactoryInventory();
     const bool installed = installFactoryInventory(LoadSave::getDataDirectory(), inventory,
@@ -512,6 +563,8 @@ void UpdateCheckSection::downloadRelease() {
            installed ? "Factory library updated." : "Factory download or verification failed.");
     return;
   }
+#endif
+#if JUCE_WINDOWS
   WebInputStream response(URL(download_url_), false);
   response.withConnectionTimeout(6000).withExtraHeaders("User-Agent: AURIXON/2\r\n");
   if (response.getStatusCode() != 200) {
