@@ -1479,7 +1479,8 @@ static bool InstallFactory(std::vector<unsigned char>& blob) {
 static bool IsInstallTarget(const wchar_t* name) {
   return !_wcsicmp(name, L"AURIXON.exe") ||
          !_wcsicmp(name, L"AURIXON.vst3\\Contents\\x86_64-win\\AURIXON.vst3") ||
-         !_wcsicmp(name, L"AURIXON Uninstall.exe");
+         !_wcsicmp(name, L"AURIXON Uninstall.exe") ||
+         !_wcsicmp(name, L"Licenses\\SFZero.txt");
 }
 
 static bool Wanted(const Entry& e) {

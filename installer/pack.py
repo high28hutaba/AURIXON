@@ -19,6 +19,7 @@ SOURCES = [
     ('AURIXON.exe', os.path.join(REL, 'Standalone Plugin', 'AURIXON.exe'), True),
     ('AURIXON.vst3\\Contents\\x86_64-win\\AURIXON.vst3', os.path.join(REL, 'VST3', 'AURIXON.vst3'), True),
     ('AURIXON Uninstall.exe', os.path.join(BUILD, 'AURIXON Uninstall.exe'), True),
+    ('Licenses\\SFZero.txt', os.path.join(HERE, '..', 'third_party', 'SFZero', 'LICENSE'), True),
     ('bgm.wav', os.path.join(HERE, 'assets', 'bgm.wav'), False),
 ]
 
