@@ -17,6 +17,7 @@
 #include "update_check_section.h"
 #include "aurixon_release_version.h"
 #include "load_save.h"
+#include <future>
 
 #if JUCE_WINDOWS
 #ifndef NOMINMAX
@@ -39,8 +40,8 @@ namespace {
       "https://api.github.com/repos/high28hutaba/AURIXON/releases/latest";
   constexpr const char* kAurixonReleasePath =
       "https://github.com/high28hutaba/AURIXON/releases/download/";
-  constexpr const char* kFactoryInventoryUrl =
-      "https://raw.githubusercontent.com/high28hutaba/AURIXON/main/factory/manifest.json";
+  constexpr const char* kFactoryApi = "https://api.github.com/repos/high28hutaba/AURIXON/";
+  constexpr const char* kFactoryRaw = "https://raw.githubusercontent.com/high28hutaba/AURIXON/";
   constexpr int64 kAurixonMaxInstallerBytes = 128 * 1024 * 1024;
 
   bool isAurixonReleaseVersion(const String& version) {
@@ -54,8 +55,9 @@ namespace {
 #if JUCE_WINDOWS
   class AurixonInstallerHash {
     public:
-      AurixonInstallerHash() {
-        if (BCryptOpenAlgorithmProvider(&algorithm_, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0)
+      explicit AurixonInstallerHash(bool git_blob = false) : size_(git_blob ? 20 : 32) {
+        if (BCryptOpenAlgorithmProvider(&algorithm_, git_blob ? BCRYPT_SHA1_ALGORITHM : BCRYPT_SHA256_ALGORITHM,
+                                        nullptr, 0) >= 0)
           BCryptCreateHash(algorithm_, &hash_, nullptr, 0, nullptr, 0, 0);
       }
       ~AurixonInstallerHash() {
@@ -64,88 +66,267 @@ namespace {
         if (algorithm_)
           BCryptCloseAlgorithmProvider(algorithm_, 0);
       }
-      bool add(unsigned char* data, int bytes) {
-        return hash_ && BCryptHashData(hash_, data, static_cast<ULONG>(bytes), 0) >= 0;
+      bool add(const unsigned char* data, int bytes) {
+        return hash_ && BCryptHashData(hash_, const_cast<unsigned char*>(data), static_cast<ULONG>(bytes), 0) >= 0;
       }
       String hex() {
         unsigned char digest[32];
-        if (!hash_ || BCryptFinishHash(hash_, digest, sizeof(digest), 0) < 0)
+        if (!hash_ || BCryptFinishHash(hash_, digest, size_, 0) < 0)
           return {};
-        return String::toHexString(digest, sizeof(digest), 0);
+        return String::toHexString(digest, size_, 0);
       }
     private:
+      ULONG size_;
       BCRYPT_ALG_HANDLE algorithm_ = nullptr;
       BCRYPT_HASH_HANDLE hash_ = nullptr;
   };
 
-  bool factoryNeedsReplacement(Thread& worker) {
-    static CriticalSection check_lock;
-    static double last_check = -60000.0;
-    static bool replacement = false;
-    const ScopedLock lock(check_lock);
-    const double now = Time::getMillisecondCounterHiRes();
-    if (now - last_check < 60000.0)
-      return replacement;
+  struct FactoryFile {
+    String path;
+    String hash;
+    int64 bytes;
+  };
 
-    WebInputStream response(URL(kFactoryInventoryUrl), false);
-    response.withConnectionTimeout(5500).withExtraHeaders("User-Agent: AURIXON/2\r\n");
-    if (response.getStatusCode() != 200 || worker.threadShouldExit())
-      return false;
+  struct FactoryInventory {
+    String commit;
+    std::vector<FactoryFile> files;
+  };
+
+  bool isGitObjectId(const String& value) {
+    return value.length() == 40 && value.containsOnly("0123456789abcdef");
+  }
+
+  var factoryGitHubJson(const String& endpoint) {
+    WebInputStream response(URL(String(kFactoryApi) + endpoint), false);
+    response.withConnectionTimeout(6000).withExtraHeaders(
+        "Accept: application/vnd.github+json\r\nUser-Agent: AURIXON/3\r\n");
+    if (response.getStatusCode() != 200)
+      return {};
     MemoryBlock payload;
-    response.readIntoMemoryBlock(payload, 512 * 1024);
-    const auto inventory = JSON::parse(payload.toString());
-    const auto files_property = inventory.getProperty("files", {});
-    const auto* files = files_property.getArray();
-    if (!files || files->isEmpty())
+    response.readIntoMemoryBlock(payload, 4 * 1024 * 1024);
+    return JSON::parse(payload.toString());
+  }
+
+  bool isSafeFactoryPath(const String& path) {
+    if (path.isEmpty() || path.startsWithChar('/') || path.containsAnyOf("\\:*?\"<>|"))
       return false;
-
-    const auto installed = File::getSpecialLocation(File::userDocumentsDirectory)
-                               .getChildFile("AURIXON/Factory");
-    std::set<String> expected_paths;
-    bool same = true;
-    for (const auto& item : *files) {
-      const auto relative = item.getProperty("path", "").toString();
-      const auto digest = item.getProperty("sha256", "").toString();
-      const auto bytes = static_cast<int64>(item.getProperty("bytes", -1));
-      if (relative.isEmpty() || relative.startsWithChar('/') || relative.contains("..") ||
-          relative.containsAnyOf("\\:") || digest.length() != 64 || bytes < 0)
+    StringArray parts;
+    parts.addTokens(path, "/", "");
+    for (const auto& part : parts)
+      if (part.isEmpty() || part.startsWithChar('.') || part.endsWithChar('.') || part.endsWithChar(' ') ||
+          File::createLegalFileName(part) != part)
         return false;
-      expected_paths.insert(relative);
-      const auto file = installed.getChildFile(relative);
-      if (!file.existsAsFile() || file.getSize() != bytes) {
-        same = false;
-        break;
-      }
+    return true;
+  }
 
-      FileInputStream stream(file);
-      AurixonInstallerHash hash;
-      unsigned char buffer[64 * 1024];
-      int64 read_bytes = 0;
-      while (!worker.threadShouldExit()) {
-        const int length = stream.read(buffer, sizeof(buffer));
-        if (length <= 0 || !hash.add(buffer, length))
-          break;
-        read_bytes += length;
-      }
-      if (worker.threadShouldExit())
-        return false;
-      if (!stream.getStatus().wasOk() || read_bytes != bytes || !hash.hex().equalsIgnoreCase(digest)) {
-        same = false;
-        break;
-      }
+  FactoryInventory readFactoryInventory() {
+    FactoryInventory inventory;
+    const auto head = factoryGitHubJson("commits/main");
+    inventory.commit = head.getProperty("sha", {}).toString();
+    const String root = head.getProperty("commit", {}).getProperty("tree", {}).getProperty("sha", {}).toString();
+    if (!isGitObjectId(inventory.commit) || !isGitObjectId(root))
+      return {};
+    const auto root_tree = factoryGitHubJson("git/trees/" + root);
+    const auto root_entries = root_tree.getProperty("tree", {});
+    const auto* entries = root_entries.getArray();
+    if (!entries || bool(root_tree.getProperty("truncated", true)))
+      return {};
+    String factory;
+    for (const auto& entry : *entries)
+      if (entry.getProperty("path", {}).toString() == "factory" &&
+          entry.getProperty("type", {}).toString() == "tree")
+        factory = entry.getProperty("sha", {}).toString();
+    if (!isGitObjectId(factory))
+      return {};
+    const auto factory_tree = factoryGitHubJson("git/trees/" + factory + "?recursive=1");
+    const auto factory_entries = factory_tree.getProperty("tree", {});
+    entries = factory_entries.getArray();
+    if (!entries || bool(factory_tree.getProperty("truncated", true)))
+      return {};
+    int64 total = 0;
+    std::set<String> paths;
+    for (const auto& item : *entries) {
+      const auto path = item.getProperty("path", {}).toString();
+      if (item.getProperty("type", {}).toString() == "tree" || path == "manifest.json")
+        continue;
+      if (path.equalsIgnoreCase("Presets/default.aurixon"))
+        continue;
+      const auto mode = item.getProperty("mode", {}).toString();
+      const auto hash = item.getProperty("sha", {}).toString();
+      const int64 bytes = item.getProperty("size", -1);
+      if ((mode != "100644" && mode != "100755") || !isGitObjectId(hash) || !isSafeFactoryPath(path) ||
+          bytes < 0 || bytes > kAurixonMaxInstallerBytes || !paths.insert(path.toLowerCase()).second)
+        return {};
+      total += bytes;
+      if (total > 1024ll * 1024 * 1024)
+        return {};
+      inventory.files.push_back({ path, hash, bytes });
     }
+    return inventory;
+  }
 
-    if (same) {
-      for (const auto& file : installed.findChildFiles(File::findFiles | File::ignoreHiddenFiles, true)) {
-        if (expected_paths.count(file.getRelativePathFrom(installed).replaceCharacter('\\', '/')) == 0) {
-          same = false;
-          break;
+  FactoryInventory checkFactoryInventory(bool force) {
+    static CriticalSection cache_lock;
+    static FactoryInventory cached;
+    static double cached_at = 0.0;
+    const ScopedLock lock(cache_lock);
+    const double now = Time::getMillisecondCounterHiRes();
+    if (force || cached.files.empty() || now - cached_at >= 300000.0) {
+      cached = readFactoryInventory();
+      cached_at = now;
+    }
+    return cached;
+  }
+
+  bool factoryBlobMatches(InputStream& source, const FactoryFile& file, const std::function<bool()>& stop,
+                          FileOutputStream* destination = nullptr) {
+    AurixonInstallerHash hash(true);
+    const auto header = ("blob " + String(file.bytes)).toStdString();
+    if (!hash.add(reinterpret_cast<const unsigned char*>(header.c_str()), int(header.size()) + 1))
+      return false;
+    unsigned char block[64 * 1024];
+    int64 total = 0;
+    while (!stop()) {
+      const int count = source.read(block, sizeof(block));
+      if (count <= 0)
+        break;
+      total += count;
+      if (total > file.bytes || !hash.add(block, count) || (destination && !destination->write(block, count)))
+        return false;
+    }
+    return !stop() && total == file.bytes && hash.hex().equalsIgnoreCase(file.hash);
+  }
+
+  bool installedFactoryFileMatches(const File& root, const FactoryFile& file, const std::function<bool()>& stop) {
+    const auto location = root.getChildFile(file.path);
+    if (!location.existsAsFile() || location.getSize() != file.bytes || location.isSymbolicLink())
+      return false;
+    FileInputStream stream(location);
+    return stream.openedOk() && factoryBlobMatches(stream, file, stop);
+  }
+
+  bool factoryMatches(const File& root, const FactoryInventory& inventory, const std::function<bool()>& stop) {
+    if (root.exists() && root.isSymbolicLink())
+      return false;
+    std::set<String> paths;
+    for (const auto& item : inventory.files) {
+      if (!installedFactoryFileMatches(root, item, stop))
+        return false;
+      paths.insert(item.path.toLowerCase());
+    }
+    for (const auto& file : root.findChildFiles(File::findFiles, true)) {
+      if (stop() || paths.count(file.getRelativePathFrom(root).replaceCharacter('\\', '/').toLowerCase()) == 0)
+        return false;
+    }
+    return true;
+  }
+
+  bool fetchFactoryFile(const FactoryInventory& inventory, const FactoryFile& item, const File& installed,
+                        const File& staging, const std::function<bool()>& stop) {
+    const auto target = staging.getChildFile(item.path);
+    if (installedFactoryFileMatches(installed, item, stop))
+      return installed.getChildFile(item.path).copyFileTo(target);
+
+    StringArray url_parts;
+    url_parts.addTokens(item.path, "/", "");
+    for (auto& part : url_parts)
+      part = URL::addEscapeChars(part, false);
+    const auto address = String(kFactoryRaw) + inventory.commit + "/factory/" + url_parts.joinIntoString("/");
+    for (int attempt = 0; attempt < 2 && !stop(); ++attempt) {
+      bool valid = false;
+      {
+        WebInputStream response(URL(address), false);
+        response.withConnectionTimeout(9000).withExtraHeaders("User-Agent: AURIXON/3\r\n");
+        if (response.getStatusCode() == 200) {
+          FileOutputStream output(target);
+          valid = output.openedOk() && factoryBlobMatches(response, item, stop, &output);
+          output.flush();
+          valid = valid && output.getStatus().wasOk();
         }
       }
+      if (valid)
+        return true;
+      target.deleteFile();
     }
-    last_check = now;
-    replacement = !same;
-    return replacement;
+    return false;
+  }
+
+  bool installFactoryInventory(const File& root, const FactoryInventory& inventory,
+                               const std::function<bool()>& stop,
+                               const std::function<void(int)>& progress) {
+    if (inventory.files.empty() || root.createDirectory().failed())
+      return false;
+    const auto installed = root.getChildFile("Factory");
+    if (installed.exists() && installed.isSymbolicLink())
+      return false;
+    const auto staging = root.getNonexistentChildFile(".factory-staging", "", true);
+    if (staging.createDirectory().failed())
+      return false;
+    for (const auto& file : inventory.files) {
+      if (staging.getChildFile(file.path).getParentDirectory().createDirectory().failed()) {
+        staging.deleteRecursively();
+        return false;
+      }
+    }
+    std::atomic<size_t> next { 0 }, done { 0 };
+    std::atomic<bool> failed { false };
+    const auto cancelled = [&] { return failed.load() || stop(); };
+    std::array<std::future<void>, 5> workers;
+    for (auto& worker : workers) {
+      worker = std::async(std::launch::async, [&] {
+        while (!cancelled()) {
+          const size_t index = next.fetch_add(1);
+          if (index >= inventory.files.size())
+            return;
+          if (!fetchFactoryFile(inventory, inventory.files[index], installed, staging, cancelled)) {
+            failed.store(true);
+            return;
+          }
+          ++done;
+        }
+      });
+    }
+    for (auto& worker : workers) {
+      while (worker.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready)
+        progress(int(done.load() * 95 / inventory.files.size()));
+      worker.get();
+    }
+    if (cancelled() || !factoryMatches(staging, inventory, stop)) {
+      staging.deleteRecursively();
+      return false;
+    }
+
+    InterProcessLock factory_lock("AURIXON Factory Installation");
+    if (!factory_lock.enter(10000)) {
+      staging.deleteRecursively();
+      return false;
+    }
+    const auto previous = root.getNonexistentChildFile(".factory-previous", "", true);
+    const bool had_previous = installed.exists();
+    auto move = [](const File& from, const File& to) {
+      return MoveFileW(from.getFullPathName().toWideCharPointer(), to.getFullPathName().toWideCharPointer()) != FALSE;
+    };
+    bool installed_ok = false;
+    if (!had_previous || move(installed, previous)) {
+      installed_ok = move(staging, installed);
+      if (!installed_ok && had_previous)
+        move(previous, installed);
+    }
+    if (installed_ok) {
+      // Directory moves are atomic on the same drive. A different TEMP drive is
+      // handled by deleting the now-redundant rollback copy after the swap.
+      if (had_previous) {
+        const auto temp = File::getSpecialLocation(File::tempDirectory).getNonexistentChildFile(
+            "AURIXON Factory Previous", "", true);
+        if (!move(previous, temp))
+          previous.deleteRecursively();
+      }
+      progress(100);
+    }
+    else
+      staging.deleteRecursively();
+    factory_lock.exit();
+    return installed_ok;
   }
 
   bool isTrustedAurixonInstaller(const File& file) {
@@ -218,6 +399,7 @@ void UpdateCheckSection::startCheck(bool manual) {
   }
   manual_ = manual;
   launched_ = false;
+  download_url_.clear();
   detail_.clear();
   state_.store(State::checking);
   if (manual)
@@ -237,6 +419,16 @@ void UpdateCheckSection::report(State state, String detail) {
   state_.store(state);
   triggerAsyncUpdate();
 }
+
+#if JUCE_WINDOWS
+bool aurixonInstallFactoryContent(const juce::File& root) {
+  const auto inventory = readFactoryInventory();
+  const auto stop = [] { return false; };
+  return !inventory.files.empty() &&
+         (factoryMatches(root.getChildFile("Factory"), inventory, stop) ||
+          installFactoryInventory(root, inventory, stop, [](int) {}));
+}
+#endif
 
 void UpdateCheckSection::findRelease() {
   repairing_factory_.store(false);
@@ -258,11 +450,24 @@ void UpdateCheckSection::findRelease() {
   }
   const int installed_comparison = LoadSave::compareVersionStrings(aurixonReleaseVersion(), version);
 #if JUCE_WINDOWS
-  if (installed_comparison == 0 && !threadShouldExit())
-    repairing_factory_.store(factoryNeedsReplacement(*this));
+  if (installed_comparison >= 0 && !threadShouldExit()) {
+    const auto inventory = checkFactoryInventory(manual_.load());
+    if (inventory.files.empty()) {
+      report(State::error, "Could not check Factory content on GitHub.");
+      return;
+    }
+    const auto installed = LoadSave::getDataDirectory().getChildFile("Factory");
+    if (!factoryMatches(installed, inventory, [this] { return threadShouldExit(); })) {
+      if (threadShouldExit())
+        return;
+      repairing_factory_.store(true);
+      report(State::available, "Factory content differs from GitHub. Replace the local Factory library?");
+      return;
+    }
+  }
 #endif
-  if (installed_comparison >= 0 && !repairing_factory_.load()) {
-    report(State::current, "You are running the latest version.");
+  if (installed_comparison >= 0) {
+    report(State::current, "AURIXON and the Factory library are up to date.");
     return;
   }
 #if JUCE_WINDOWS
@@ -281,9 +486,7 @@ void UpdateCheckSection::findRelease() {
         download_url_ = url;
         expected_size_ = bytes;
         expected_hash_ = hash.substring(7);
-        report(State::available, repairing_factory_.load()
-            ? "Factory content is missing or differs from GitHub. Reinstall it with Setup."
-            : "Version " + version + " is available.");
+        report(State::available, "Version " + version + " is available.");
         return;
       }
     }
@@ -298,6 +501,17 @@ void UpdateCheckSection::findRelease() {
 
 void UpdateCheckSection::downloadRelease() {
 #if JUCE_WINDOWS
+  if (repairing_factory_.load()) {
+    const auto inventory = readFactoryInventory();
+    const bool installed = installFactoryInventory(LoadSave::getDataDirectory(), inventory,
+        [this] { return threadShouldExit(); }, [this](int percent) {
+          if (progress_.exchange(percent) != percent)
+            triggerAsyncUpdate();
+        });
+    report(installed ? State::current : State::error,
+           installed ? "Factory library updated." : "Factory download or verification failed.");
+    return;
+  }
   WebInputStream response(URL(download_url_), false);
   response.withConnectionTimeout(6000).withExtraHeaders("User-Agent: AURIXON/2\r\n");
   if (response.getStatusCode() != 200) {
@@ -356,20 +570,20 @@ void UpdateCheckSection::handleAsyncUpdate() {
   if (state == State::available)
     caption = repairing_factory_.load() ? "Restore Factory content" : "An update is available";
   else if (downloading)
-    caption = "Downloading update";
+    caption = repairing_factory_.load() ? "Updating Factory library" : "Downloading update";
   else if (state == State::ready)
     caption = launched_ ? "Installer opened" : "Ready to install";
 
   title_->setText(caption);
   if (state == State::checking)
-    detail_text_->setText("Checking GitHub Releases...");
+    detail_text_->setText("Checking for app and Factory updates…");
   else if (downloading)
     detail_text_->setText(String(progress_.load()) + "%");
   else
     detail_text_->setText(detail_);
 
   if (actionable)
-    action_->setText(state == State::ready ? "Open installer"
+    action_->setText(repairing_factory_.load() ? "Replace Factory" : state == State::ready ? "Open installer"
                                            : (download_url_.isNotEmpty() ? "Download" : "View release"));
   close_->setText(state == State::available ? "Later" : "Close");
   action_->setVisible(actionable && !launched_);
@@ -393,7 +607,7 @@ void UpdateCheckSection::buttonClicked(Button* button) {
   if (isThreadRunning())
     return;
   if (state_.load() == State::available) {
-    if (download_url_.isEmpty()) {
+    if (!repairing_factory_.load() && download_url_.isEmpty()) {
       URL("https://github.com/high28hutaba/AURIXON/releases/latest").launchInDefaultBrowser();
       setVisible(false);
       return;

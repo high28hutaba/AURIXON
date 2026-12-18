@@ -146,6 +146,8 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
     void loadDefaultWavetable(int index);
     void resynthesizeToWavetable(int index);
     void saveWavetable(int index);
+    void saveAsset(const String& type, const String& name, const String& extension, const File& folder,
+                   std::function<Result(const File&, const String&)> writer);
     void saveLfo(const json& data);
     json getWavetableJson(int index);
     bool loadAudioAsWavetable(int index, const String& name, InputStream* audio_stream,
@@ -193,6 +195,7 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
     std::unique_ptr<ModulationManager> modulation_manager_;
     std::unique_ptr<ModulationMatrix> modulation_matrix_;
 
+    std::unique_ptr<TooltipWindow> hover_tooltips_;
     std::unique_ptr<AboutSection> about_section_;
     std::unique_ptr<AuthenticationSection> authentication_;
     std::unique_ptr<UpdateCheckSection> update_check_section_;

@@ -475,6 +475,9 @@ void SynthSection::setSliderHasHzAlternateDisplay(SynthSlider* slider) {
 }
 
 void SynthSection::addToggleButton(ToggleButton* button, bool show) {
+  const auto name = button->getName().toStdString();
+  if (button->getTooltip().isEmpty() && vital::Parameters::isParameter(name))
+    button->setTooltip(vital::Parameters::getDisplayName(name));
   button_lookup_[button->getName().toStdString()] = button;
   all_buttons_[button->getName().toStdString()] = button;
   button->addListener(this);
@@ -500,6 +503,9 @@ void SynthSection::addModulationButton(ModulationButton* button, bool show) {
 }
 
 void SynthSection::addSlider(SynthSlider* slider, bool show, bool listen) {
+  const auto name = slider->getName().toStdString();
+  if (slider->getTooltip().isEmpty() && vital::Parameters::isParameter(name))
+    slider->setTooltip(vital::Parameters::getDisplayName(name));
   slider_lookup_[slider->getName().toStdString()] = slider;
   all_sliders_[slider->getName().toStdString()] = slider;
   if (listen)

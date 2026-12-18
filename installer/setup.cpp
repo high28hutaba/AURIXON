@@ -51,7 +51,7 @@
 static const wchar_t* kCertThumb = L"17FEE742AE144E700E25E166C5A09E024164E05D";
 
 static const wchar_t* kProduct   = L"AURIXON";
-static const wchar_t* kVersion   = L"2.6.0";
+static const wchar_t* kVersion   = L"3.0.0";
 static const wchar_t* kPublisher = L"HIGH28";
 static const wchar_t* kKeyName   = L"AURIXON";
 
@@ -231,10 +231,16 @@ static bool ResetUserData(const std::vector<std::wstring>& roots) {
   const auto suffix = Fmt(L" Backup %04d%02d%02d-%02d%02d%02d-%03d-%lu", time.wYear, time.wMonth,
                           time.wDay, time.wHour, time.wMinute, time.wSecond, time.wMilliseconds,
                           GetCurrentProcessId());
+  wchar_t temp[MAX_PATH]{};
+  const DWORD length = GetTempPathW(ARRAYSIZE(temp), temp);
+  if (length == 0 || length >= ARRAYSIZE(temp)) return false;
+  const std::wstring backup_root = Join(temp, L"AURIXON" + suffix);
+  if (!CreateDirectoryW(backup_root.c_str(), nullptr)) return false;
   std::vector<std::pair<std::wstring, std::wstring>> moved;
-  auto rollback = [&moved] {
+  auto rollback = [&moved, &backup_root] {
     for (auto it = moved.rbegin(); it != moved.rend(); ++it)
       MoveFileW(it->second.c_str(), it->first.c_str());
+    RemoveDirectoryW(backup_root.c_str());
     return false;
   };
 
@@ -247,11 +253,12 @@ static bool ResetUserData(const std::vector<std::wstring>& roots) {
     }
     if (!(attrs & FILE_ATTRIBUTE_DIRECTORY)) return rollback();
     if (!(attrs & FILE_ATTRIBUTE_REPARSE_POINT) && DirEmpty(root)) continue;
-    const auto backup = root + suffix;
+    const auto backup = Join(backup_root, std::to_wstring(moved.size()));
     if (!MoveFileW(root.c_str(), backup.c_str())) return rollback();
     moved.emplace_back(root, backup);
   }
 
+  if (moved.empty()) RemoveDirectoryW(backup_root.c_str());
   const std::wstring& data = roots.front();
   EnsureDir(data.substr(0, data.find_last_of(L'\\')));
   if (CreateDirectoryW(data.c_str(), nullptr)) return true;
@@ -641,7 +648,7 @@ static const Strings kStrings[2] = {
     L"ファイルを削除しています…", L"レジストリを削除しています…",
     L"アンインストーラーを片付けています…",
 
-    L"インストールが完了しました", L"AURIXON 2.6.0 がこのコンピューターに登録されました。",
+    L"インストールが完了しました", L"AURIXON 3.0.0 がこのコンピューターに登録されました。",
     L"アンインストールが完了しました", L"AURIXON のファイルとショートカットを削除しました。",
     L"セットアップを閉じたあと AURIXON を起動する", L"閉じる",
 
@@ -685,7 +692,7 @@ static const Strings kStrings[2] = {
     L"Removing files…", L"Removing registry entries…",
     L"Removing the uninstaller…",
 
-    L"Installation complete", L"AURIXON 2.6.0 is now registered on this computer.",
+    L"Installation complete", L"AURIXON 3.0.0 is now registered on this computer.",
     L"Uninstall complete", L"The AURIXON files and shortcuts have been removed.",
     L"Launch AURIXON after closing setup", L"Close",
 
@@ -711,8 +718,8 @@ static const Strings& T() { return kStrings[g_lang]; }
 static const wchar_t* kWindowTitleJA = L"AURIXON アンインストール";
 static const wchar_t* kWindowTitleEN = L"AURIXON Uninstall";
 #else
-static const wchar_t* kWindowTitleJA = L"AURIXON 2.6.0 セットアップ";
-static const wchar_t* kWindowTitleEN = L"AURIXON 2.6.0 Setup";
+static const wchar_t* kWindowTitleJA = L"AURIXON 3.0.0 セットアップ";
+static const wchar_t* kWindowTitleEN = L"AURIXON 3.0.0 Setup";
 #endif
 
 // --------------------------------------------------------------------------
@@ -979,6 +986,7 @@ static struct Ui {
   bool runAfter = true;
   bool upgrade = false;
   bool install_ok = true;
+  bool factory_installed = true;
   bool busy = false;
   bool about = false;
   float progress = 0.0f;
@@ -1243,7 +1251,7 @@ static void PageDone(HDC dc) {
               kPanelX, 312, kPanelW, 24, 14, 700, C_LABEL,
               DT_CENTER | DT_SINGLELINE);
   const wchar_t* subtitle = g.mode == MODE_INSTALL ? T().done_install_sub : T().done_uninstall_sub;
-  TextOutline(dc, failed ? g.status : subtitle,
+  TextOutline(dc, (failed || (g.mode == MODE_INSTALL && !g.factory_installed)) ? g.status : subtitle,
               kPanelX, 338, kPanelW, 20, 9, 500, RGB(0xCE, 0xCE, 0xCE),
               DT_CENTER | DT_SINGLELINE);
 
@@ -1423,55 +1431,51 @@ static bool WriteMemory(const std::wstring& path, const unsigned char* data, uns
 }
 
 static bool InstallFactory(std::vector<unsigned char>& blob) {
-  const std::wstring prefix = L"Factory\\";
-  size_t count = 0;
-  for (const Entry& entry : g_payload) {
-    if (entry.name.compare(0, prefix.size(), prefix) == 0) ++count;
-  }
-  if (count == 0) return true;
-  const auto documents = DocumentsDir();
-  if (documents.empty()) return false;
   const auto root = DataDir();
-  EnsureDir(root);
-  const auto suffix = L" " + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
-  const auto staging = Join(root, L".factory-install" + suffix);
-  if (!CreateDirectoryW(staging.c_str(), nullptr)) return false;
-
-  size_t done = 0;
-  for (const Entry& entry : g_payload) {
-    if (entry.name.compare(0, prefix.size(), prefix) != 0) continue;
-    const auto relative = entry.name.substr(prefix.size());
-    bool safe = !relative.empty() && relative.back() != L'\\' && relative.find_first_of(L"/:") == std::wstring::npos;
-    size_t first = 0;
-    while (safe && first < relative.size()) {
-      const size_t next = relative.find(L'\\', first);
-      const auto part = relative.substr(first, next == std::wstring::npos ? next : next - first);
-      safe = !part.empty() && part.back() != L'.' && part.back() != L' ';
-      if (next == std::wstring::npos) break;
-      first = next + 1;
+  if (root.empty()) return false;
+  std::wstring executable = Join(g_dest, L"AURIXON.exe");
+  std::wstring temporary;
+  if (!g.optStandalone) {
+    wchar_t directory[MAX_PATH]{};
+    const DWORD length = GetTempPathW(ARRAYSIZE(directory), directory);
+    if (length == 0 || length >= ARRAYSIZE(directory)) return false;
+    temporary = Join(directory, L"AURIXON Factory " + std::to_wstring(GetCurrentProcessId()) +
+                                L"-" + std::to_wstring(GetTickCount64()));
+    if (!CreateDirectoryW(temporary.c_str(), nullptr)) return false;
+    executable = Join(temporary, L"AURIXON.exe");
+    bool extracted = false;
+    for (const Entry& entry : g_payload) {
+      if (entry.name != L"AURIXON.exe") continue;
+      extracted = UnpackEntry(entry, blob) &&
+                  WriteMemory(executable, blob.data(), static_cast<unsigned int>(blob.size()));
+      break;
     }
-    if (!safe || !UnpackEntry(entry, blob) ||
-        !WriteMemory(Join(staging, relative), blob.data(), static_cast<unsigned int>(blob.size()))) {
-      DeleteTree(staging);
+    if (!extracted) {
+      DeleteFileW(executable.c_str());
+      RemoveDirectoryW(temporary.c_str());
       return false;
     }
-    g.progress = 0.78f + 0.06f * static_cast<float>(++done) / static_cast<float>(count);
-    if (done % 8 == 0) Pump(8);
   }
 
-  const auto destination = Join(root, L"Factory");
-  const auto backup = Join(documents, L"AURIXON Factory Backup" + suffix);
-  const bool had_factory = GetFileAttributesW(destination.c_str()) != INVALID_FILE_ATTRIBUTES;
-  if (had_factory && !MoveFileW(destination.c_str(), backup.c_str())) {
-    DeleteTree(staging);
-    return false;
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process{};
+  std::wstring command = L"\"" + executable + L"\" --install-factory \"" + root + L"\"";
+  bool ok = false;
+  if (CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                     nullptr, nullptr, &startup, &process)) {
+    while (WaitForSingleObject(process.hProcess, 50) == WAIT_TIMEOUT)
+      Pump(8);
+    DWORD status = 1;
+    ok = GetExitCodeProcess(process.hProcess, &status) && status == 0;
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
   }
-  if (!MoveFileW(staging.c_str(), destination.c_str())) {
-    if (had_factory) MoveFileW(backup.c_str(), destination.c_str());
-    DeleteTree(staging);
-    return false;
+  if (!temporary.empty()) {
+    DeleteFileW(executable.c_str());
+    RemoveDirectoryW(temporary.c_str());
   }
-  return true;
+  return ok;
 }
 
 // Only these names land on disk; anything else in the payload (the BGM) is
@@ -1553,30 +1557,8 @@ static bool DoInstall() {
   if (!ok) return FinishInstall(false, T().st_partial);
   if (!g.upgrade && (!CanResetUserData(g_dest, user_data) || !ResetUserData(user_data)))
     return FinishInstall(false, T().reset_failed);
-  if (!InstallFactory(blob)) return FinishInstall(false, T().st_partial);
+  g.factory_installed = InstallFactory(blob);
   EnsureDir(Join(DataDir(), L"User\\Soundfonts"));
-  if (!DocumentsDir().empty()) {
-    for (const Entry& entry : g_payload) {
-      const std::wstring prefix = L"Skins\\";
-      const std::wstring extension = L".aurixonskin";
-      if (entry.name.compare(0, prefix.size(), prefix) != 0) continue;
-      const std::wstring name = entry.name.substr(prefix.size());
-      if (name.size() <= extension.size() || name.find_first_of(L"\\/:") != std::wstring::npos ||
-          name.compare(name.size() - extension.size(), extension.size(), extension) != 0)
-        continue;
-      const auto theme = Join(DataDir(), entry.name);
-      if (GetFileAttributesW(theme.c_str()) == INVALID_FILE_ATTRIBUTES && UnpackEntry(entry, blob)) {
-        EnsureDir(Join(DataDir(), L"Skins"));
-        HANDLE file = CreateFileW(theme.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file == INVALID_HANDLE_VALUE) continue;
-        DWORD written = 0;
-        const auto length = static_cast<DWORD>(blob.size());
-        const bool wrote = WriteFile(file, blob.data(), length, &written, nullptr) && written == length;
-        CloseHandle(file);
-        if (!wrote) DeleteFileW(theme.c_str());
-      }
-    }
-  }
 
   g.progress = 0.84f;
   g.status = T().st_shortcuts;
@@ -1607,7 +1589,9 @@ static bool DoInstall() {
   Pump(50);
   TrustCertificate();
 
-  return FinishInstall(true, T().st_done);
+  return FinishInstall(true, g.factory_installed ? T().st_done :
+      (g_lang == LANG_JA ? L"Factory素材はAURIXONからインストールできます。" :
+                           L"Open AURIXON to finish installing the Factory library."));
 #endif
 }
 

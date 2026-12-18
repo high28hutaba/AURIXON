@@ -65,7 +65,7 @@ namespace vital {
       }
 
       Sample* getSample(int index = 0) { return samplers_[index]->getSample(); }
-      SoundFontModule* getSoundFont() { return soundfont_; }
+      SoundFontModule* getSoundFont(int index) { return soundfonts_[index]; }
       Output* samplePhaseOutput(int index = 0) { return samplers_[index]->getPhaseOutput(); }
       void setFilterOn(int index, const Value* on) { filter_on_[index] = on; }
 
@@ -76,8 +76,9 @@ namespace vital {
       Value* soundfont_sources_[kNumOscillators] {};
       Value* sample_destinations_[kNumSamplers] {};
       SampleModule* samplers_[kNumSamplers] {};
-      SoundFontModule* soundfont_ = nullptr;
-      Value* soundfont_destination_ = nullptr;
+      SoundFontModule* soundfonts_[kNumSoundFonts] {};
+      Value* soundfont_destinations_[kNumSoundFonts] {};
+      Value* extended_modulation_sources_[kNumOscillators] {};
       const Value* filter_on_[kNumFilters] {};
 
       JUCE_LEAK_DETECTOR(ProducersModule)

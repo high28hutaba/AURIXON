@@ -17,6 +17,7 @@
 #include "sample_section.h"
 
 #include "load_save.h"
+#include "full_interface.h"
 #include "skin.h"
 #include "fonts.h"
 #include "paths.h"
@@ -116,6 +117,7 @@ SampleSection::SampleSection(int slot) : SynthSection("SMP " + String(slot + 1))
   addOpenGlComponent(sample_viewer_.get());
   addAndMakeVisible(sample_viewer_.get());
   sample_viewer_->addListener(this);
+  sample_viewer_->addMouseListener(this, false);
 
   preset_selector_ = std::make_unique<PresetSelector>();
   addSubSection(preset_selector_.get());
@@ -149,6 +151,7 @@ SampleSection::SampleSection(int slot) : SynthSection("SMP " + String(slot + 1))
 
   keytrack_ = std::make_unique<OpenGlShapeButton>(control_prefix_ + "keytrack");
   keytrack_->useOnColors(true);
+  keytrack_->setTooltip("Key Tracking: transpose the sample with the keyboard");
   keytrack_->setClickingTogglesState(true);
   addButton(keytrack_.get());
   keytrack_->addListener(this);
@@ -156,6 +159,7 @@ SampleSection::SampleSection(int slot) : SynthSection("SMP " + String(slot + 1))
 
   random_phase_ = std::make_unique<OpenGlShapeButton>(control_prefix_ + "random_phase");
   random_phase_->useOnColors(true);
+  random_phase_->setTooltip("Random Start Position");
   random_phase_->setClickingTogglesState(true);
   addButton(random_phase_.get());
   random_phase_->addListener(this);
@@ -164,6 +168,7 @@ SampleSection::SampleSection(int slot) : SynthSection("SMP " + String(slot + 1))
 
   loop_ = std::make_unique<OpenGlShapeButton>(control_prefix_ + "loop");
   loop_->useOnColors(true);
+  loop_->setTooltip("Loop Playback");
   loop_->setClickingTogglesState(true);
   addButton(loop_.get());
   loop_->addListener(this);
@@ -171,6 +176,7 @@ SampleSection::SampleSection(int slot) : SynthSection("SMP " + String(slot + 1))
 
   bounce_ = std::make_unique<OpenGlShapeButton>(control_prefix_ + "bounce");
   bounce_->useOnColors(true);
+  bounce_->setTooltip("Ping-Pong Playback");
   bounce_->setClickingTogglesState(true);
   addButton(bounce_.get());
   bounce_->addListener(this);
@@ -464,4 +470,71 @@ void SampleSection::quantizeUpdated() {
   SynthGuiInterface* parent = findParentComponentOfClass<SynthGuiInterface>();
   if (parent)
     parent->getSynth()->valueChangedInternal(control_prefix_ + "transpose_quantize", value);
+}
+
+void SampleSection::mouseDown(const MouseEvent& event) {
+  if (event.eventComponent != sample_viewer_.get() || !event.mods.isPopupMenu() || !sample_)
+    return;
+  const String prefix("AURIXON Sample\n");
+  const String clipboard = SystemClipboard::getTextFromClipboard();
+  PopupItems menu;
+  menu.addItem(0, "Save to Samples");
+  menu.addItem(1, "Copy");
+  if (clipboard.startsWith(prefix))
+    menu.addItem(2, "Paste");
+  showPopupSelector(this, event.getEventRelativeTo(this).getPosition(), menu, [this, prefix, clipboard](int item) {
+    if (!sample_)
+      return;
+    if (item == 1)
+      SystemClipboard::copyTextToClipboard(prefix + String(sample_->stateToJson().dump()));
+    else if (item == 2) {
+      try {
+        auto data = json::parse(clipboard.substring(prefix.length()).toStdString());
+        const auto length = data.value("length", 0);
+        if (length < vital::Sample::kMinSize || length > 17640000 || data.value("sample_rate", 0) <= 0)
+          return;
+        sample_->jsonToState(std::move(data));
+        if (auto* gui = findParentComponentOfClass<SynthGuiInterface>())
+          gui->getSynth()->valueChangedInternal(control_prefix_ + "position", position_->getValue());
+        reset();
+        updateRootTooltip();
+      }
+      catch (const json::exception&) {}
+    }
+    else if (item == 0) {
+      auto* full = findParentComponentOfClass<FullInterface>();
+      if (!full)
+        return;
+      const auto data = sample_->stateToJson();
+      full->saveAsset("Sample", String(sample_->getName()), "wav", LoadSave::getUserSampleDirectory(),
+                      [data](const File& target, const String& author) {
+        const int length = data.at("length");
+        const int channels = data.count("samples_stereo") ? 2 : 1;
+        AudioBuffer<float> audio(channels, length);
+        for (int channel = 0; channel < channels; ++channel) {
+          MemoryOutputStream pcm;
+          const auto bytes = data.at(channel ? "samples_stereo" : "samples").get<std::string>();
+          if (!Base64::convertFromBase64(pcm, String(bytes)) || pcm.getDataSize() != length * sizeof(int16_t))
+            return Result::fail("Invalid sample data.");
+          const auto* values = static_cast<const int16_t*>(pcm.getData());
+          for (int i = 0; i < length; ++i)
+            audio.setSample(channel, i, values[i] / 32768.0f);
+        }
+        TemporaryFile staged(target);
+        auto stream = staged.getFile().createOutputStream();
+        WavAudioFormat wav;
+        StringPairArray metadata;
+        if (author.isNotEmpty())
+          metadata.set("IART", author);
+        auto writer = std::unique_ptr<AudioFormatWriter>(
+            wav.createWriterFor(stream.get(), data.at("sample_rate").get<int>(), channels, 16, metadata, 0));
+        if (!writer)
+          return Result::fail("Could not open the WAV output.");
+        stream.release();
+        const bool wrote = writer->writeFromAudioSampleBuffer(audio, 0, length);
+        writer.reset();
+        return wrote && staged.overwriteTargetFileWithTemporary() ? Result::ok() : Result::fail("Could not save the WAV.");
+      });
+    }
+  });
 }

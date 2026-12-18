@@ -60,6 +60,22 @@ namespace {
 }
 
 
+namespace {
+  class AurixonTooltips : public TooltipWindow {
+    public:
+      explicit AurixonTooltips(FullInterface& editor) : TooltipWindow(nullptr, 650), editor_(editor) {}
+
+      String getTipFor(Component& component) override {
+        if (!editor_.isShowing() || !editor_.isParentOf(&component))
+          return {};
+        return TooltipWindow::getTipFor(component);
+      }
+
+    private:
+      FullInterface& editor_;
+  };
+}
+
 FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_interface"), width_(0), resized_width_(0),
                                                          last_render_scale_(0.0f), display_scale_(1.0f),
                                                          pixel_multiple_(1), setting_all_values_(false),
@@ -302,6 +318,7 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
   static std::atomic<bool> checked_release { false };
   if (LoadSave::shouldCheckForUpdates() && !LoadSave::shouldWorkOffline() && !checked_release.exchange(true))
     update_check_section_->startCheck(false);
+  hover_tooltips_ = std::make_unique<AurixonTooltips>(*this);
 
   open_gl_context_.setContinuousRepainting(true);
   open_gl_context_.setOpenGLVersionRequired(OpenGLContext::openGL3_2);
@@ -724,6 +741,8 @@ void FullInterface::setAllValues(vital::control_map& controls) {
   setting_all_values_ = true;
   SynthSection::setAllValues(controls);
   setting_all_values_ = false;
+  if (effects_interface_ && effects_interface_->isShowing())
+    repaintChildBackground(effects_interface_.get());
 }
 
 void FullInterface::setWavetableNames() {
@@ -1159,6 +1178,16 @@ void FullInterface::saveWavetable(int index) {
     destination.createDirectory();
   save_section_->setDirectory(destination);
   save_section_->setFileData(getWavetableJson(index));
+  save_section_->setVisible(true);
+}
+
+void FullInterface::saveAsset(const String& type, const String& name, const String& extension, const File& folder,
+                              std::function<Result(const File&, const String&)> writer) {
+  save_section_->setIsPreset(false);
+  save_section_->setFileType(type);
+  save_section_->setFileExtension(extension);
+  save_section_->setDirectory(folder);
+  save_section_->setAssetWriter(name, std::move(writer));
   save_section_->setVisible(true);
 }
 

@@ -223,8 +223,11 @@ FilterSection::FilterSection(int index, const vital::output_map& mono_modulation
     initializeInput(osc_inputs_[i], "OSC" + String(i + 1));
   for (int i = 0; i < vital::kNumSamplers; ++i)
     initializeInput(sample_inputs_[i], "SMP" + String(i + 1));
-  initializeInput(sample_inputs_[vital::kNumSamplers], "SF");
-  sample_inputs_[vital::kNumSamplers]->setTooltip("SoundFont input");
+  for (int i = 0; i < vital::kNumSoundFonts; ++i) {
+    auto& input = sample_inputs_[vital::kNumSamplers + i];
+    initializeInput(input, "SF" + String(i + 1));
+    input->setTooltip("SoundFont " + String(i + 1) + " input");
+  }
 
   for (int source = 0; source < vital::kNumFilters; ++source) {
     if (source == voice_index_)
@@ -477,7 +480,7 @@ void FilterSection::buttonClicked(Button* clicked_button) {
       listener->oscInputToggled(this, index, clicked_button->getToggleState());
     return;
   }
-  for (int index = 0; index <= vital::kNumSamplers; ++index) {
+  for (int index = 0; index < vital::kNumSamplers + vital::kNumSoundFonts; ++index) {
     if (clicked_button != sample_inputs_[index].get())
       continue;
     for (auto* listener : listeners_)
@@ -577,7 +580,7 @@ void FilterSection::clearFilterInput(int source) {
 void FilterSection::setRackInputs(int oscillators, int samplers, int filters) {
   for (int i = 0; i < vital::kNumOscillators; ++i)
     osc_inputs_[i]->setVisible((oscillators & (1 << i)) != 0);
-  for (int i = 0; i <= vital::kNumSamplers; ++i)
+  for (int i = 0; i < vital::kNumSamplers + vital::kNumSoundFonts; ++i)
     sample_inputs_[i]->setVisible((samplers & (1 << i)) != 0);
   for (int i = 0; i < vital::kNumFilters; ++i) {
     if (filter_inputs_[i])

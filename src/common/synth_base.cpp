@@ -299,12 +299,16 @@ File SynthBase::getSoundFontDirectory() {
   return LoadSave::getDataDirectory().getChildFile("User/Soundfonts");
 }
 
-std::shared_ptr<const vital::SoundFontBank> SynthBase::getSoundFont() {
-  return engine_->getSoundFont()->getBank();
+std::shared_ptr<const vital::SoundFontBank> SynthBase::getSoundFont(int index) {
+  return engine_->getSoundFont(index)->getBank();
 }
 
-void SynthBase::setSoundFont(std::shared_ptr<const vital::SoundFontBank> bank) {
-  engine_->getSoundFont()->setBank(std::move(bank));
+unsigned SynthBase::getSoundFontPlayhead(int index) {
+  return engine_->getSoundFont(index)->getPlayhead();
+}
+
+void SynthBase::setSoundFont(std::shared_ptr<const vital::SoundFontBank> bank, int index) {
+  engine_->getSoundFont(index)->setBank(std::move(bank));
 }
 
 LineGenerator* SynthBase::getLfoSource(int index) {
@@ -321,7 +325,8 @@ int SynthBase::getSampleRate() {
 
 void SynthBase::initEngine() {
   clearModulations();
-  setSoundFont(nullptr);
+  for (int index = 0; index < vital::kNumSoundFonts; ++index)
+    setSoundFont(nullptr, index);
   if (getWavetableCreator(0)) {
     for (int i = 0; i < vital::kNumOscillators; ++i)
       getWavetableCreator(i)->init();

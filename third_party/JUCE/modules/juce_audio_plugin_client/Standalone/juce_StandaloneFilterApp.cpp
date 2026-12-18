@@ -42,6 +42,10 @@
 
 #include "juce_StandaloneFilterWindow.h"
 
+#if JUCE_WINDOWS
+bool aurixonInstallFactoryContent(const juce::File& root);
+#endif
+
 namespace juce
 {
 
@@ -94,8 +98,22 @@ public:
     }
 
     //==============================================================================
-    void initialise (const String&) override
+    void initialise (const String& commandLine) override
     {
+       #if JUCE_WINDOWS
+        StringArray arguments;
+        arguments.addTokens (commandLine, true);
+        if (arguments.size() == 2 && arguments[0] == "--install-factory")
+        {
+            const auto directory = arguments[1].unquoted();
+            setApplicationReturnValue (File::isAbsolutePath (directory) &&
+                                       ::aurixonInstallFactoryContent (File (directory)) ? 0 : 1);
+            quit();
+            return;
+        }
+       #else
+        ignoreUnused (commandLine);
+       #endif
         mainWindow.reset (createWindow());
 
        #if JUCE_STANDALONE_FILTER_WINDOW_USE_KIOSK_MODE

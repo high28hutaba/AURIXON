@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>AURIXON</string>
+    <key>CFBundleIdentifier</key><string>@AURIXON_BUNDLE_ID@</string>
+    <key>CFBundleName</key><string>AURIXON</string>
+    <key>CFBundleDisplayName</key><string>AURIXON</string>
+    <key>CFBundleShortVersionString</key><string>@AURIXON_VERSION@</string>
+    <key>CFBundleVersion</key><string>@AURIXON_VERSION@</string>
+    <key>CFBundlePackageType</key><string>@AURIXON_PACKAGE_TYPE@</string>
+    <key>LSMinimumSystemVersion</key><string>@CMAKE_OSX_DEPLOYMENT_TARGET@</string>
+    <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>

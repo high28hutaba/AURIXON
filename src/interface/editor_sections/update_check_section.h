@@ -41,7 +41,7 @@ class UpdateCheckSection : public Overlay, private Thread, private AsyncUpdater 
     std::atomic<State> state_ { State::idle };
     std::atomic<int> progress_ { 0 };
     std::atomic<bool> repairing_factory_ { false };
-    bool manual_ = false;
+    std::atomic<bool> manual_ { false };
     bool launched_ = false;
     String detail_;
     String version_;

@@ -522,8 +522,10 @@ namespace vital {
       ValueDetails::kLinear, false, "%", "Phase Randomization", nullptr },
     { "distortion_type", 0x000000, 0.0, SynthOscillator::kNumDistortionTypes - 1, 0.0, 0.0, 1.0,
       ValueDetails::kIndexed, false, "", "Distortion Type", strings::kPhaseDistortionNames },
-    { "mod_source", 0x000604, -1.0, kNumOscillators + kNumSamplers - 1, -1.0, 0.0, 1.0,
+    { "mod_source", 0x000604, -1.0, kNumOscillators + kLegacyNumSamplers - 1, -1.0, 0.0, 1.0,
       ValueDetails::kIndexed, false, "", "FM/RM Source", nullptr },
+    { "mod_source_extra", 0x030000, 0.0, kNumSamplers + kNumSoundFonts, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Additional FM/RM Source" },
     { "mod_soundfont", 0x020600, 0.0, 1.0, 0.0, 0.0, 1.0,
       ValueDetails::kIndexed, false, "", "FM/RM SoundFont Source", strings::kOffOnNames },
     { "distortion_amount", 0x000000, 0.0, 1.0, 0.5, 0.0, 100.0,
@@ -661,7 +663,8 @@ namespace vital {
         if (entry.name.compare(0, 7, "sample_") != 0)
           continue;
         ValueDetails details = entry;
-        details.version_added = std::max<int>(details.version_added, kNewOscillatorVersion + 1);
+        details.version_added = sampler < kLegacyNumSamplers ?
+            std::max<int>(details.version_added, kNewOscillatorVersion + 1) : 0x030000;
         details.name = sampleControlPrefix(sampler) + entry.name.substr(7);
         details.display_name = "SMP " + std::to_string(sampler + 1) + " " + entry.display_name;
         details_lookup_[details.name] = details;
@@ -708,6 +711,40 @@ namespace vital {
                                         ValueDetails::kLinear, false, "dB", "SoundFont Trim" };
     details_lookup_[soundfont_trim.name] = soundfont_trim;
     details_list_.push_back(&details_lookup_[soundfont_trim.name]);
+
+    auto add_new = [&](ValueDetails details, std::string name, std::string label) {
+      details.name = std::move(name);
+      details.display_name = std::move(label);
+      details.version_added = 0x030000;
+      auto inserted = details_lookup_.emplace(details.name, details);
+      details_list_.push_back(&inserted.first->second);
+    };
+    for (int slot = 0; slot < kNumSoundFonts; ++slot) {
+      const auto prefix = soundFontControlPrefix(slot);
+      const std::string label = "SoundFont " + std::to_string(slot + 1) + " ";
+      if (slot > 0)
+        for (const auto* property : { "on", "destination", "transpose", "tune", "level", "pan",
+                                     "program", "auto_level", "present", "trim" }) {
+          auto details = details_lookup_.at(std::string("soundfont_") + property);
+          add_new(details, prefix + property, label + details.display_name.substr(10));
+        }
+      for (const auto* property : { "position", "random_phase", "loop", "bounce", "keytrack", "formant" }) {
+        auto details = details_lookup_.at(std::string("sample_") + property);
+        if (std::strcmp(property, "loop") == 0)
+          details.default_value = 0;
+        add_new(details, prefix + property, label + details.display_name);
+      }
+      auto key = program;
+      key.min = -1;
+      key.max = 127;
+      key.default_value = -1;
+      add_new(key, prefix + "fixed_key", label + "Fixed Key");
+    }
+    auto extended_rack = rack;
+    extended_rack.min = 0;
+    extended_rack.max = 3;
+    extended_rack.default_value = 0;
+    add_new(extended_rack, "voice_extra_sampler_slots", "Additional Sampler Rack Slots");
 
     int num_env_parameters = sizeof(env_parameter_list) / sizeof(ValueDetails);
     for (int env = 0; env < kNumEnvelopes; ++env)

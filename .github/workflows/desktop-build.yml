@@ -1,0 +1,95 @@
+name: Build AURIXON for macOS and Linux
+
+on:
+  push:
+    branches: [build/aurixon-3.0.0-desktop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux x86_64
+            runner: ubuntu-22.04
+            archive: Linux-x86_64
+            jobs: 3
+          - label: macOS Universal
+            runner: macos-15
+            archive: macOS-Universal
+            jobs: 2
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux development libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libfreetype-dev libcurl4-openssl-dev \
+            libfftw3-dev libgl1-mesa-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev
+      - name: Configure Linux
+        if: runner.os == 'Linux'
+        run: cmake -S . -B build-desktop -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Configure macOS
+        if: runner.os == 'macOS'
+        run: cmake -S . -B build-desktop -G Ninja -DCMAKE_BUILD_TYPE=Release '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'
+      - name: Build VST3 and standalone
+        run: cmake --build build-desktop --parallel ${{ matrix.jobs }}
+      - name: Verify Linux binaries
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          products=build-desktop/artifacts
+          plugin="$products/AURIXON.vst3/Contents/x86_64-linux/AURIXON.so"
+          test -x "$products/AURIXON"
+          file "$products/AURIXON" "$plugin"
+          nm -D --defined-only "$plugin" | awk '$3 == "GetPluginFactory" { found = 1 } END { exit !found }'
+          for binary in "$products/AURIXON" "$plugin"; do
+            ldd -r "$binary" > dependency-check.txt
+            if grep -E 'not found|undefined symbol' dependency-check.txt; then exit 1; fi
+          done
+      - name: Verify macOS bundles and sign locally
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          for bundle in build-desktop/artifacts/AURIXON.{app,vst3}; do
+            plutil -lint "$bundle/Contents/Info.plist"
+            lipo -verify_arch arm64 x86_64 "$bundle/Contents/MacOS/AURIXON"
+            codesign --force --sign - "$bundle"
+            codesign --verify --strict "$bundle"
+          done
+      - name: Package artifacts
+        env:
+          ARCHIVE_PLATFORM: ${{ matrix.archive }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/.*JucePlugin_VersionString *"\([0-9.]*\)".*/\1/p' plugin/JuceLibraryCode/JucePluginDefines.h)
+          test -n "$version"
+          name="AURIXON-$version-$ARCHIVE_PLATFORM"
+          mkdir -p dist "dist/$name/Licenses"
+          cp -R build-desktop/artifacts/. "dist/$name/"
+          cp LICENSE "dist/$name/"
+          cp third_party/SFZero/LICENSE "dist/$name/Licenses/SFZero.txt"
+          if [ "$RUNNER_OS" = macOS ]; then
+            ditto -c -k --sequesterRsrc --keepParent "dist/$name" "dist/$name.zip"
+          else
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+          fi
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: AURIXON-${{ matrix.archive }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error

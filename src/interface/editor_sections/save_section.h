@@ -77,6 +77,11 @@ class SaveSection : public Overlay, public TextEditor::Listener {
       }
     }
 
+    void setAssetWriter(const String& name, std::function<Result(const File&, const String&)> writer) {
+      asset_name_ = name;
+      asset_writer_ = std::move(writer);
+    }
+
     Rectangle<int> getSaveRect();
     Rectangle<int> getOverwriteRect();
 
@@ -92,6 +97,8 @@ class SaveSection : public Overlay, public TextEditor::Listener {
     String file_extension_;
     File file_directory_;
     json file_data_;
+    String asset_name_;
+    std::function<Result(const File&, const String&)> asset_writer_;
 
     OpenGlQuad body_;
 

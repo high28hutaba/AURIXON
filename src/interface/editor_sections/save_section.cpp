@@ -288,7 +288,7 @@ void SaveSection::setVisible(bool should_be_visible) {
     setSaveBounds();
     SynthGuiInterface* parent = findParentComponentOfClass<SynthGuiInterface>();
     if (parent && name_) {
-      name_->setText(parent->getSynth()->getPresetName());
+      name_->setText(asset_writer_ ? asset_name_ : parent->getSynth()->getPresetName());
       comments_->setText(parent->getSynth()->getComments());
       String style = parent->getSynth()->getStyle();
       for (int i = 0; i < LoadSave::kNumPresetStyles; ++i)
@@ -300,6 +300,8 @@ void SaveSection::setVisible(bool should_be_visible) {
   Graphics g(image);
   paintOpenGlChildrenBackgrounds(g);
 
+  if (!should_be_visible)
+    asset_writer_ = {};
   Overlay::setVisible(should_be_visible);
 
   // At this point the overlay has been made visible but isn't on screen yet, so
@@ -371,7 +373,15 @@ void SaveSection::save() {
     return;
   }
 
-  if (saving_preset_) {
+  if (asset_writer_) {
+    const auto result = asset_writer_(save_file, author_->getText().trim());
+    if (result.failed()) {
+      AlertWindow::showMessageBoxAsync(AlertWindow::WarningIcon, "Could not save " + file_type_,
+                                       result.getErrorMessage());
+      return;
+    }
+  }
+  else if (saving_preset_) {
     LoadSave::saveAuthor(author_->getText().trim().toStdString());
     SynthGuiInterface* parent = findParentComponentOfClass<SynthGuiInterface>();
     if (parent) {

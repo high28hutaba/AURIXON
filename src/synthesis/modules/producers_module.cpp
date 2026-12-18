@@ -34,10 +34,13 @@ namespace vital {
       addProcessor(samplers_[i]);
       samplers_[i]->enable(false);
     }
-    soundfont_ = new SoundFontModule();
-    addSubmodule(soundfont_);
-    addProcessor(soundfont_);
-    soundfont_->enable(false);
+    for (int index = 0; index < kNumSoundFonts; ++index) {
+      auto* soundfont = new SoundFontModule(index);
+      soundfonts_[index] = soundfont;
+      addSubmodule(soundfont);
+      addProcessor(soundfont);
+      soundfont->enable(false);
+    }
   }
 
   void ProducersModule::init() {
@@ -46,6 +49,7 @@ namespace vital {
       oscillator_destinations_[i] = createBaseControl("osc_" + number + "_destination");
       modulation_sources_[i] = createBaseControl("osc_" + number + "_mod_source");
       soundfont_sources_[i] = createBaseControl("osc_" + number + "_mod_soundfont");
+      extended_modulation_sources_[i] = createBaseControl("osc_" + number + "_mod_source_extra");
 
       oscillators_[i]->useInput(input(kReset), OscillatorModule::kReset);
       oscillators_[i]->useInput(input(kRetrigger), OscillatorModule::kRetrigger);
@@ -59,13 +63,18 @@ namespace vital {
       samplers_[i]->useInput(input(kNoteCount), SampleModule::kNoteCount);
       samplers_[i]->useInput(input(kMidi), SampleModule::kMidi);
     }
-    soundfont_destination_ = createBaseControl("soundfont_destination");
-    createBaseControl("soundfont_present");
-    soundfont_->useInput(input(kRetrigger), SoundFontModule::kEvent);
-    soundfont_->useInput(input(kMidi), SoundFontModule::kMidi);
-    soundfont_->useInput(input(kKey), SoundFontModule::kKey);
-    soundfont_->useInput(input(kVelocity), SoundFontModule::kVelocity);
-    soundfont_->useInput(input(kActiveVoices), SoundFontModule::kActiveVoices);
+    createBaseControl("voice_extra_sampler_slots");
+    for (int index = 0; index < kNumSoundFonts; ++index) {
+      const auto prefix = soundFontControlPrefix(index);
+      soundfont_destinations_[index] = createBaseControl(prefix + "destination");
+      createBaseControl(prefix + "present");
+      auto* soundfont = soundfonts_[index];
+      soundfont->useInput(input(kRetrigger), SoundFontModule::kEvent);
+      soundfont->useInput(input(kMidi), SoundFontModule::kMidi);
+      soundfont->useInput(input(kKey), SoundFontModule::kKey);
+      soundfont->useInput(input(kVelocity), SoundFontModule::kVelocity);
+      soundfont->useInput(input(kActiveVoices), SoundFontModule::kActiveVoices);
+    }
 
     SynthModule::init();
     for (int i = 0; i < kNumOscillators; ++i) {
@@ -82,7 +91,8 @@ namespace vital {
 
     for (auto* sampler : samplers_)
       getLocalProcessor(sampler)->process(num_samples);
-    getLocalProcessor(soundfont_)->process(num_samples);
+    for (auto* soundfont : soundfonts_)
+      getLocalProcessor(soundfont)->process(num_samples);
 
     SynthOscillator::DistortionType distortion_types[kNumOscillators];
     bool processed[kNumOscillators];
@@ -94,10 +104,13 @@ namespace vital {
                          source : getFirstModulationIndex(i);
       oscillators_[i]->oscillator()->setFirstOscillatorOutput(
           oscillators_[first_sources[i]]->output(OscillatorModule::kRaw));
-      const int sampler = source >= kNumOscillators && source < kNumOscillators + kNumSamplers ?
-                          source - kNumOscillators : 0;
-      auto* modulation = soundfont_sources_[i]->value() ? soundfont_->output(SoundFontModule::kRaw)
-                                                       : samplers_[sampler]->output(SampleModule::kRaw);
+      const int extended = extended_modulation_sources_[i]->value();
+      const int sampler = extended > 0 && extended <= kNumSamplers ? extended - 1 :
+                          source >= kNumOscillators ? source - kNumOscillators : 0;
+      const int soundfont = extended > kNumSamplers ? extended - kNumSamplers - 1 :
+                            soundfont_sources_[i]->value() ? 0 : -1;
+      auto* modulation = soundfont >= 0 ? soundfonts_[soundfont]->output(SoundFontModule::kRaw)
+                                        : samplers_[sampler]->output(SampleModule::kRaw);
       oscillators_[i]->oscillator()->setSampleOutput(modulation);
       processed[i] = false;
     }
@@ -146,6 +159,7 @@ namespace vital {
       route(oscillators_[i]->output(OscillatorModule::kLevelled)->buffer, oscillator_destinations_[i]->value());
     for (int i = 0; i < kNumSamplers; ++i)
       route(samplers_[i]->output(SampleModule::kLevelled)->buffer, sample_destinations_[i]->value());
-    route(soundfont_->output(SoundFontModule::kLevelled)->buffer, soundfont_destination_->value());
+    for (int index = 0; index < kNumSoundFonts; ++index)
+      route(soundfonts_[index]->output(SoundFontModule::kLevelled)->buffer, soundfont_destinations_[index]->value());
   }
 } // namespace vital

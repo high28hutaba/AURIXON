@@ -842,7 +842,7 @@ void OscillatorSection::buttonClicked(Button* clicked_button) {
         options.addItem(-1, "");
       options.addItem(i, getDistortionMenuString(i, index_).toStdString());
     }
-    constexpr int source_count = vital::kSoundFontSourceIndex + 1;
+    constexpr int source_count = vital::kSoundFontSourceIndex + vital::kNumSoundFonts;
     const auto* rack = findParentComponentOfClass<SynthesisInterface>();
     for (int mode = 0; mode < 2; ++mode) {
       bool first_source = true;
@@ -850,9 +850,10 @@ void OscillatorSection::buttonClicked(Button* clicked_button) {
         if (source == index_)
           continue;
         const bool oscillator = source < vital::kNumOscillators;
-        const bool soundfont = source == vital::kSoundFontSourceIndex;
-        const int local = oscillator ? source : source - vital::kNumOscillators;
-        if (rack && !(soundfont ? rack->hasSoundFont() :
+        const bool soundfont = source >= vital::kSoundFontSourceIndex;
+        const int local = soundfont ? source - vital::kSoundFontSourceIndex :
+                          oscillator ? source : source - vital::kNumOscillators;
+        if (rack && !(soundfont ? rack->hasSoundFont(local) :
                       oscillator ? rack->hasOscillator(local) : rack->hasSampler(local)))
           continue;
         if (first_source) {
@@ -860,8 +861,8 @@ void OscillatorSection::buttonClicked(Button* clicked_button) {
           first_source = false;
         }
         std::string label = mode ? "RM <- " : "FM <- ";
-        label += soundfont ? "SoundFont" :
-                 std::string(oscillator ? "OSC " : "SMP ") + std::to_string(local + 1);
+        label += std::string(soundfont ? "SoundFont " : oscillator ? "OSC " : "SMP ") +
+                 std::to_string(local + 1);
         options.addItem(Osc::kNumDistortionTypes + source + mode * source_count, label);
       }
     }
@@ -1052,7 +1053,9 @@ void OscillatorSection::setAllValues(vital::control_map& controls) {
   SynthSection::setAllValues(controls);
   current_spectral_morph_type_ = controls[spectral_morph_control_name_]->value();
   current_distortion_type_ = controls[distortion_control_name_]->value();
-  modulation_source_ = controls[modulation_soundfont_name_]->value() ? vital::kSoundFontSourceIndex
+  const int extended = controls[modulation_source_name_ + "_extra"]->value();
+  modulation_source_ = extended ? vital::kNumOscillators + extended - 1 :
+                       controls[modulation_soundfont_name_]->value() ? vital::kSoundFontSourceIndex
                                                                      : controls[modulation_source_name_]->value();
   current_destination_ = controls[destination_control_name_]->value();
   transpose_quantize_button_->setValue(static_cast<int>(controls[quantize_control_name_]->value()));
@@ -1396,7 +1399,8 @@ void OscillatorSection::setupDistortion() {
     const bool ring = current_distortion_type_ == Osc::kRmSample || current_distortion_type_ == Osc::kRmOscillatorA;
     const bool sampler = modulation_source_ >= vital::kNumOscillators;
     const int index = sampler ? modulation_source_ - vital::kNumOscillators : modulation_source_;
-    const String source = modulation_source_ == vital::kSoundFontSourceIndex ? String("SF") :
+    const String source = modulation_source_ >= vital::kSoundFontSourceIndex ?
+                          "SF " + String(modulation_source_ - vital::kSoundFontSourceIndex + 1) :
                           String(sampler ? "SMP " : "OSC ") + String(index + 1);
     distortion_type_text_->setText(String(ring ? "RM  " : "FM  ") + source);
   }
@@ -1435,9 +1439,13 @@ void OscillatorSection::notifyDistortionTypeChange() {
 
   SynthGuiInterface* parent = findParentComponentOfClass<SynthGuiInterface>();
   if (parent) {
-    const bool soundfont = modulation_source_ == vital::kSoundFontSourceIndex;
-    parent->getSynth()->valueChangedInternal(modulation_soundfont_name_, soundfont);
-    parent->getSynth()->valueChangedInternal(modulation_source_name_, soundfont ? -1 : modulation_source_);
+    const bool first_soundfont = modulation_source_ == vital::kSoundFontSourceIndex;
+    const bool extended = modulation_source_ >= vital::kNumOscillators + vital::kLegacyNumSamplers &&
+                          !first_soundfont;
+    parent->getSynth()->valueChangedInternal(modulation_soundfont_name_, first_soundfont);
+    parent->getSynth()->valueChangedInternal(modulation_source_name_, extended || first_soundfont ? -1 : modulation_source_);
+    parent->getSynth()->valueChangedInternal(modulation_source_name_ + "_extra",
+                                            extended ? modulation_source_ - vital::kNumOscillators + 1 : 0);
     parent->getSynth()->valueChangedInternal(distortion_control_name_, current_distortion_type_);
   }
 }

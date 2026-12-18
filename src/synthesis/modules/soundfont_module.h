@@ -55,7 +55,12 @@ namespace vital {
       enum { kEvent, kMidi, kKey, kVelocity, kActiveVoices, kNumInputs };
       enum { kRaw, kLevelled, kNumOutputs };
 
-      SoundFontModule();
+      explicit SoundFontModule(int index);
+      unsigned getPlayhead() const {
+        const auto current = playhead_->load(std::memory_order_relaxed);
+        const auto elapsed = juce::Time::getMillisecondCounter() - juce::uint32(current >> 32);
+        return elapsed <= 120 ? unsigned(current) : unsigned(current) & 0xffff0000u;
+      }
       void init() override;
       void process(int num_samples) override;
       Processor* clone() const override { return new SoundFontModule(*this); }
@@ -73,6 +78,14 @@ namespace vital {
         float release_level = 0.0f;
         float gain_left = 0.0f;
         float gain_right = 0.0f;
+        double grain_old = 0.0;
+        double grain_new = 0.0;
+        double old_step = 0.0;
+        double new_step = 0.0;
+        float grain_phase = 0.0f;
+        bool grains_active = false;
+        bool scanning = false;
+        int direction = 1;
       };
       struct Note {
         std::array<Layer, kMaxLayers> layers {};
@@ -82,16 +95,28 @@ namespace vital {
       };
 
       static float envelope(const Layer& layer);
-      static void addLayers(Note& note, const SoundFontProgram& program, bool release);
-      void render(Note& note, int from, int to, int lane, poly_float* samples, float pitch) const;
+      void addLayers(Note& note, const SoundFontProgram& program, bool release);
+      void render(Note& note, int from, int to, int lane, poly_float* samples, float pitch);
+      void publishPlayhead(const Note& note);
 
       std::shared_ptr<std::shared_ptr<const SoundFontBank>> bank_;
       std::weak_ptr<const SoundFontBank> active_bank_;
+      std::shared_ptr<std::atomic<juce::uint64>> playhead_;
+      std::string prefix_;
+      uint32_t random_state_ = 0x9e3779b9u;
       std::array<Note, poly_float::kSize / 2> notes_ {};
       int active_program_ = -1;
       Value* on_ = nullptr;
       Value* program_ = nullptr;
       Value* auto_level_ = nullptr;
+      Value* fixed_key_ = nullptr;
+      Value* keytrack_ = nullptr;
+      Value* formant_ = nullptr;
+      Value* random_ = nullptr;
+      Value* loop_ = nullptr;
+      Value* bounce_ = nullptr;
+      Output* position_ = nullptr;
+      Output* position_assigned_ = nullptr;
       Output* transpose_ = nullptr;
       Output* tune_ = nullptr;
       Output* level_ = nullptr;

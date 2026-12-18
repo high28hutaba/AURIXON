@@ -86,7 +86,7 @@ namespace vital {
       void setChannelRangeSlide(int from_channel, int to_channel, mono_float value, int sample);
       Wavetable* getWavetable(int index);
       Sample* getSample(int index = 0);
-      SoundFontModule* getSoundFont();
+      SoundFontModule* getSoundFont(int index);
       LineGenerator* getLfoSource(int index);
       int getArpStep();
       int getArpNote();

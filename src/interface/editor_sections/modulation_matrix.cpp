@@ -57,6 +57,13 @@ namespace {
     { "sample_", "Sampler 1", true },
     { "sample_2_", "Sampler 2", true },
     { "sample_3_", "Sampler 3", true },
+    { "sample_4_", "Sampler 4", true },
+    { "sample_5_", "Sampler 5", true },
+    { "soundfont_", "SoundFont 1", true },
+    { "soundfont_2_", "SoundFont 2", true },
+    { "soundfont_3_", "SoundFont 3", true },
+    { "soundfont_4_", "SoundFont 4", true },
+    { "soundfont_5_", "SoundFont 5", true },
     { "filter_1_", "Filter 1", true },
     { "filter_2_", "Filter 2", true },
     { "filter_3_", "Filter 3", true },
@@ -87,9 +94,10 @@ namespace {
     int prefix_length = static_cast<int>(prefix.length());
     int index = 0;
     for (const String& parameter_name : parameter_names) {
-      const bool extra_sampler = prefix == "sample_" &&
-                                 (parameter_name.startsWith("sample_2_") || parameter_name.startsWith("sample_3_"));
-      if (parameter_name.substring(0, prefix_length) == prefix && !extra_sampler) {
+      const bool numbered_subgroup = (prefix == "sample_" || prefix == "soundfont_") &&
+                                     parameter_name.length() > prefix_length &&
+                                     CharacterFunctions::isDigit(parameter_name[prefix_length]);
+      if (parameter_name.substring(0, prefix_length) == prefix && !numbered_subgroup) {
         const auto& details = vital::Parameters::getDetails(parameter_name.toStdString());
         items.addItem(index, local && !details.local_description.empty() ? details.local_description :
                                                                         details.display_name);

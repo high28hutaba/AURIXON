@@ -54,6 +54,7 @@ class SampleSection : public SynthSection, public SampleViewer::Listener, public
 
     void loadFile(const File& file) override;
     void sampleLoaded(const File& file) override { loadFile(file); }
+    void mouseDown(const MouseEvent& event) override;
     File getCurrentFile() override { return File(sample_->getLastBrowsedFile()); }
 
     void prevClicked() override;

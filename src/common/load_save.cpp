@@ -108,14 +108,22 @@ json LoadSave::stateToJson(SynthBase* synth, const CriticalSection& critical_sec
   for (int index = 1; index < vital::kNumSamplers; ++index)
     extra_samples.push_back(synth->getSample(index)->stateToJson());
   settings_data["additional_samples"] = std::move(extra_samples);
-  if (const auto bank = synth->getSoundFont()) {
+  auto save_soundfont = [&](int index) -> json {
+    const auto bank = synth->getSoundFont(index);
+    if (!bank)
+      return nullptr;
     const auto directory = SynthBase::getSoundFontDirectory();
     const bool in_library = bank->file.isAChildOf(directory);
-    settings_data["soundfont"] = {
+    return {
       { "path", (in_library ? bank->file.getRelativePathFrom(directory) : bank->file.getFullPathName()).toStdString() },
       { "library", in_library }
     };
-  }
+  };
+  settings_data["soundfont"] = save_soundfont(0);
+  auto extra_soundfonts = json::array();
+  for (int index = 1; index < vital::kNumSoundFonts; ++index)
+    extra_soundfonts.push_back(save_soundfont(index));
+  settings_data["additional_soundfonts"] = std::move(extra_soundfonts);
 
   json modulations;
   vital::ModulationConnectionBank& modulation_bank = synth->getModulationBank();
@@ -1106,32 +1114,38 @@ bool LoadSave::jsonToState(SynthBase* synth, std::map<std::string, String>& save
   loadControls(synth, settings);
   loadModulations(synth, modulations);
   loadSample(synth, sample);
-  const auto& soundfont = settings["soundfont"];
-  std::shared_ptr<const vital::SoundFontBank> soundfont_bank;
-  if (soundfont.is_object() && soundfont.count("path") && soundfont["path"].is_string()) {
-    const String path(soundfont["path"].get<std::string>());
-    const auto directory = SynthBase::getSoundFontDirectory();
-    File file;
-    if (soundfont.value("library", false)) {
-      const auto candidate = directory.getChildFile(path);
-      if (candidate.isAChildOf(directory))
-        file = candidate;
+  auto load_soundfont = [&](const json& soundfont, int index) {
+    std::shared_ptr<const vital::SoundFontBank> soundfont_bank;
+    if (soundfont.is_object() && soundfont.count("path") && soundfont["path"].is_string()) {
+      const String path(soundfont["path"].get<std::string>());
+      const auto directory = SynthBase::getSoundFontDirectory();
+      File file;
+      if (soundfont.value("library", false)) {
+        const auto candidate = directory.getChildFile(path);
+        if (candidate.isAChildOf(directory))
+          file = candidate;
+      }
+      else if (File::isAbsolutePath(path))
+        file = File(path);
+      if (file.existsAsFile()) {
+        const auto current = synth->getSoundFont(index);
+        String error;
+        soundfont_bank = current && current->file == file && !current->programs.empty()
+            ? current : vital::SoundFontBank::load(file, error);
+      }
+      if (file != File() && !soundfont_bank) {
+        auto missing = std::make_shared<vital::SoundFontBank>();
+        missing->file = file;
+        soundfont_bank = std::move(missing);
+      }
     }
-    else if (File::isAbsolutePath(path))
-      file = File(path);
-    if (file.existsAsFile()) {
-      const auto current = synth->getSoundFont();
-      String error;
-      soundfont_bank = current && current->file == file && !current->programs.empty()
-          ? current : vital::SoundFontBank::load(file, error);
-    }
-    if (file != File() && !soundfont_bank) {
-      auto missing = std::make_shared<vital::SoundFontBank>();
-      missing->file = file;
-      soundfont_bank = std::move(missing);
-    }
-  }
-  synth->setSoundFont(std::move(soundfont_bank));
+    synth->setSoundFont(std::move(soundfont_bank), index);
+  };
+  load_soundfont(settings["soundfont"], 0);
+  const auto& extra_soundfonts = settings["additional_soundfonts"];
+  for (int index = 1; index < vital::kNumSoundFonts; ++index)
+    load_soundfont(extra_soundfonts.is_array() && index - 1 < static_cast<int>(extra_soundfonts.size()) ?
+                       extra_soundfonts[index - 1] : json(), index);
   const json& extra_samples = settings["additional_samples"];
   for (int index = 1; index < vital::kNumSamplers; ++index) {
     auto* extra = synth->getSample(index);
@@ -1854,15 +1868,6 @@ File LoadSave::getDataDirectory() {
 
   if (!directory.exists())
     directory.createDirectory();
-
-  if (directory.exists() && directory.isDirectory()) {
-    static const char* kInitialFolders[] = { "Presets", "Wavetables", "Skins", "LFOs", "Samples" };
-    for (const char* folder : kInitialFolders) {
-      File child = directory.getChildFile(folder);
-      if (!child.exists())
-        child.createDirectory();
-    }
-  }
 
   return directory;
 }
