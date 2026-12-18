@@ -156,6 +156,8 @@ namespace vital {
     producers_->plug(retrigger(), ProducersModule::kRetrigger);
     producers_->plug(bent_midi_, ProducersModule::kMidi);
     producers_->plug(note_count(), ProducersModule::kNoteCount);
+    producers_->plug(note(), ProducersModule::kKey);
+    producers_->plug(velocity(), ProducersModule::kVelocity);
     producers_->plug(active_mask(), ProducersModule::kActiveVoices);
     addSubmodule(producers_);
     addProcessor(producers_);

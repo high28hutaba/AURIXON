@@ -57,6 +57,7 @@ namespace vital {
       ModulationConnectionBank& getModulationBank() { return modulation_bank_; }
       Wavetable* getWavetable(int index) { return producers_->getWavetable(index); }
       Sample* getSample(int index = 0) { return producers_->getSample(index); }
+      SoundFontModule* getSoundFont() { return producers_->getSoundFont(); }
       LineGenerator* getLfoSource(int index) { return &lfo_sources_[index]; }
       Output* getDirectOutput() { return getAccumulatedOutput(direct_output_->output()); }
 

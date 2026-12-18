@@ -34,6 +34,7 @@ namespace vital {
   class StatusOutput;
   class StereoMemory;
   class Sample;
+  struct SoundFontBank;
   class WaveFrame;
   class Wavetable;
 }
@@ -76,12 +77,16 @@ class SynthBase : public MidiManager::Listener {
     vital::Wavetable* getWavetable(int index);
     WavetableCreator* getWavetableCreator(int index);
     vital::Sample* getSample(int index = 0);
+    std::shared_ptr<const vital::SoundFontBank> getSoundFont();
+    void setSoundFont(std::shared_ptr<const vital::SoundFontBank> bank);
+    static File getSoundFontDirectory();
     LineGenerator* getLfoSource(int index);
 
     int getSampleRate();
     void initEngine();
     void loadTuningFile(const File& file);
     void loadInitPreset();
+    bool saveInitPreset();
     bool loadFromFile(File preset, std::string& error);
     void auditionPreset(const File& preset);
     void renderAudioToFile(File file, float seconds, float bpm, std::vector<int> notes, bool render_images);

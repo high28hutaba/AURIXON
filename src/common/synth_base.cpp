@@ -15,6 +15,7 @@
  */
 
 #include "synth_base.h"
+#include "soundfont_module.h"
 
 #include "sample_source.h"
 #include "sound_engine.h"
@@ -294,6 +295,18 @@ vital::Sample* SynthBase::getSample(int index) {
   return engine_->getSample(index);
 }
 
+File SynthBase::getSoundFontDirectory() {
+  return LoadSave::getDataDirectory().getChildFile("User/Soundfonts");
+}
+
+std::shared_ptr<const vital::SoundFontBank> SynthBase::getSoundFont() {
+  return engine_->getSoundFont()->getBank();
+}
+
+void SynthBase::setSoundFont(std::shared_ptr<const vital::SoundFontBank> bank) {
+  engine_->getSoundFont()->setBank(std::move(bank));
+}
+
 LineGenerator* SynthBase::getLfoSource(int index) {
   return engine_->getLfoSource(index);
 }
@@ -308,6 +321,7 @@ int SynthBase::getSampleRate() {
 
 void SynthBase::initEngine() {
   clearModulations();
+  setSoundFont(nullptr);
   if (getWavetableCreator(0)) {
     for (int i = 0; i < vital::kNumOscillators; ++i)
       getWavetableCreator(i)->init();
@@ -342,25 +356,36 @@ void SynthBase::loadInitPreset() {
   pauseProcessing(false);
 }
 
+bool SynthBase::saveInitPreset() {
+  const auto presets = LoadSave::getDataDirectory().getChildFile("User/Presets");
+  return presets.createDirectory().wasOk() &&
+         presets.getChildFile("default.aurixon").replaceWithText(saveToJson().dump());
+}
+
 bool SynthBase::loadInitContent() {
   const auto root = LoadSave::getDataDirectory();
   const auto user = root.getChildFile("User");
   const auto factory = root.getChildFile("Factory");
-  File preset = user.getChildFile("Presets/default.aurixon");
-  if (!preset.existsAsFile())
-    preset = factory.getChildFile("Init/default.aurixon");
+  const File user_preset = user.getChildFile("Presets/default.aurixon");
+  const File factory_preset = factory.getChildFile("Init/default.aurixon");
 
   json initial_state;
   bool loaded = false;
-  if (preset.existsAsFile()) {
+  for (const auto& preset : { user_preset, factory_preset }) {
+    if (!preset.existsAsFile())
+      continue;
     try {
       initial_state = json::parse(preset.loadFileAsString().toStdString());
       loaded = LoadSave::jsonToState(this, save_info_, initial_state);
     }
-    catch (const json::exception&) {
-      initEngine();
-      LoadSave::initSaveInfo(save_info_);
+    catch (const json::exception&) { }
+    if (loaded) {
+      if (preset == user_preset)
+        return true;
+      break;
     }
+    initEngine();
+    LoadSave::initSaveInfo(save_info_);
   }
 
   File table = user.getChildFile("Wavetables/NORMAL SHAPES.aurixontable");

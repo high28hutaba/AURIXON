@@ -19,6 +19,7 @@
 #include "synth_module.h"
 #include "oscillator_module.h"
 #include "sample_module.h"
+#include "soundfont_module.h"
 
 namespace vital {
   class ProducersModule : public SynthModule {
@@ -29,6 +30,8 @@ namespace vital {
         kMidi,
         kActiveVoices,
         kNoteCount,
+        kKey,
+        kVelocity,
         kNumInputs
       };
 
@@ -62,6 +65,7 @@ namespace vital {
       }
 
       Sample* getSample(int index = 0) { return samplers_[index]->getSample(); }
+      SoundFontModule* getSoundFont() { return soundfont_; }
       Output* samplePhaseOutput(int index = 0) { return samplers_[index]->getPhaseOutput(); }
       void setFilterOn(int index, const Value* on) { filter_on_[index] = on; }
 
@@ -69,8 +73,11 @@ namespace vital {
       OscillatorModule* oscillators_[kNumOscillators];
       Value* oscillator_destinations_[kNumOscillators];
       Value* modulation_sources_[kNumOscillators] {};
+      Value* soundfont_sources_[kNumOscillators] {};
       Value* sample_destinations_[kNumSamplers] {};
       SampleModule* samplers_[kNumSamplers] {};
+      SoundFontModule* soundfont_ = nullptr;
+      Value* soundfont_destination_ = nullptr;
       const Value* filter_on_[kNumFilters] {};
 
       JUCE_LEAK_DETECTOR(ProducersModule)

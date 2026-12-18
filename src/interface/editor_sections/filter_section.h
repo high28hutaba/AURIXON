@@ -104,7 +104,7 @@ class FilterSection : public SynthSection, public PresetSelector::Listener {
 
     int voice_index_ = -1;
     std::unique_ptr<OpenGlToggleButton> osc_inputs_[vital::kNumOscillators];
-    std::unique_ptr<OpenGlToggleButton> sample_inputs_[vital::kNumSamplers];
+    std::unique_ptr<OpenGlToggleButton> sample_inputs_[vital::kNumSamplers + 1];
     std::unique_ptr<SynthButton> filter_inputs_[vital::kNumFilters];
 
     std::unique_ptr<PlainTextComponent> filter_label_1_;

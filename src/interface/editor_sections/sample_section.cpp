@@ -284,8 +284,15 @@ void SampleSection::resized() {
                                label_height, label_height);
 
   int text_component_height = destination_selector_->getY() - top_row_y - widget_margin;
-  placeJointControls(pitch_x + widget_margin, top_row_y, pitch_width - 2 * widget_margin, text_component_height,
-                     transpose_.get(), tune_.get(), transpose_quantize_button_.get());
+  const int pitch_left = pitch_x + widget_margin;
+  const int pitch_right = pitch_x + pitch_width - widget_margin;
+  const int pitch_gap = jmax(6, 2 * widget_margin);
+  const int pitch_control = jlimit(0, text_component_height, (pitch_right - pitch_left - pitch_gap) / 2);
+  transpose_->setBounds(pitch_left, top_row_y, pitch_control, text_component_height);
+  tune_->setBounds(pitch_right - pitch_control, top_row_y, pitch_control, text_component_height);
+  transpose_quantize_button_->setBounds(pitch_left + pitch_control, top_row_y + label_height,
+                                        jmax(0, pitch_right - pitch_left - 2 * pitch_control),
+                                        jmax(0, text_component_height - label_height));
 
   placeKnobsInArea(Rectangle<int>(section2_x, 0, level_pan_width, getHeight()), { level_.get(), pan_.get() });
 

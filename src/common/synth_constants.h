@@ -32,6 +32,7 @@ namespace vital {
   constexpr int kNumMacros = 8;
   constexpr int kNumFilters = 4;
   constexpr int kNumSamplers = 3;
+  constexpr int kSoundFontSourceIndex = kNumOscillators + kNumSamplers;
 
   inline std::string voiceFilterInputControl(int destination, int source) {
     std::string control = "filter_" + std::to_string(destination + 1) + "_filter_input";

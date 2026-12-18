@@ -864,6 +864,10 @@ namespace vital {
     return voice_handler_->getSample(index);
   }
 
+  SoundFontModule* SoundEngine::getSoundFont() {
+    return voice_handler_->getSoundFont();
+  }
+
   LineGenerator* SoundEngine::getLfoSource(int index) {
     return voice_handler_->getLfoSource(index);
   }

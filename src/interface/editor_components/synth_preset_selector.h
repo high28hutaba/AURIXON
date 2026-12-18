@@ -39,6 +39,7 @@ class SynthPresetSelector : public SynthSection,
     enum MenuItems {
       kCancelled,
       kInitPreset,
+      kSetInitPreset,
       kSavePreset,
       kImportPreset,
       kExportPreset,
@@ -96,6 +97,7 @@ class SynthPresetSelector : public SynthSection,
     void makeBankExporterVisibile();
 
     void initPreset();
+    void setInitPreset();
     void savePreset();
     void importPreset();
     void exportPreset();

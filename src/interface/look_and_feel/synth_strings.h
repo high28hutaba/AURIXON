@@ -280,7 +280,9 @@ namespace strings {
     "Half",
     "Down",
     "Up",
-    "Tri"
+    "Tri",
+    "Pulse",
+    "Valley"
   };
 
   const std::string kVoicePriorityNames[] = {

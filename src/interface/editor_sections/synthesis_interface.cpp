@@ -25,6 +25,7 @@
 #include "synth_oscillator.h"
 #include "open_gl_image.h"
 #include "sample_section.h"
+#include "soundfont_section.h"
 
 namespace {
   constexpr int kSamplerStart = vital::kNumOscillators;
@@ -32,7 +33,8 @@ namespace {
   constexpr int kArpSlot = kFilterStart + vital::kNumFilters;
   constexpr int kChordSlot = kArpSlot + 1;
   constexpr int kScaleSlot = kChordSlot + 1;
-  constexpr int kVoiceRackSize = kScaleSlot + 1;
+  constexpr int kSoundFontSlot = kScaleSlot + 1;
+  constexpr int kVoiceRackSize = kSoundFontSlot + 1;
 }
 
 class VoiceRackAddButton : public OpenGlToggleButton {
@@ -128,6 +130,13 @@ SynthesisInterface::SynthesisInterface(Authentication* auth,
     container_->addSubSection(samplers_[i].get());
     samplers_[i]->addListener(this);
   }
+  soundfont_ = std::make_unique<SoundFontSection>();
+  container_->addSubSection(soundfont_.get());
+  soundfont_->onDestinationChanged = [this](int destination) {
+    for (auto& filter : filters_)
+      filter->setSampleInput(vital::kNumSamplers,
+          vital::constants::routesToVoiceFilter(destination, filter->voiceIndex()));
+  };
 
   arp_section_ = std::make_unique<ArpSection>();
   container_->addSubSection(arp_section_.get());
@@ -221,7 +230,7 @@ void SynthesisInterface::resized() {
     if (!modulePresent(slot))
       continue;
     const int factor = slot < kArpSlot ? 4 : slot < kScaleSlot ? 2 : 1;
-    const int height = slot < kFilterStart ? oscillator_height :
+    const int height = slot < kFilterStart || slot == kSoundFontSlot ? oscillator_height :
                          std::max(1, factor * (int)module->getKnobSectionHeight());
     module->setBounds(0, note_y, width, height);
     note_y += height + padding;
@@ -388,7 +397,14 @@ void SynthesisInterface::oscInputToggled(FilterSection* section, int index, bool
 }
 
 void SynthesisInterface::sampleInputToggled(FilterSection* section, int index, bool on) {
-  samplers_[index]->toggleFilterInput(section->voiceIndex(), on);
+  if (index == vital::kNumSamplers)
+    soundfont_->toggleFilterInput(section->voiceIndex(), on);
+  else
+    samplers_[index]->toggleFilterInput(section->voiceIndex(), on);
+}
+
+bool SynthesisInterface::hasSoundFont() const {
+  return modulePresent(kSoundFontSlot);
 }
 
 void SynthesisInterface::sampleDestinationChanged(SampleSection* section, int destination) {
@@ -402,6 +418,8 @@ void SynthesisInterface::sampleDestinationChanged(SampleSection* section, int de
 }
 
 SynthSection* SynthesisInterface::moduleAt(int slot) const {
+  if (slot == kSoundFontSlot)
+    return soundfont_.get();
   if (slot < kSamplerStart)
     return oscillators_[slot].get();
   if (slot < kFilterStart)
@@ -416,6 +434,8 @@ SynthSection* SynthesisInterface::moduleAt(int slot) const {
 }
 
 std::string SynthesisInterface::moduleControl(int slot) const {
+  if (slot == kSoundFontSlot)
+    return "soundfont_on";
   if (slot < kSamplerStart)
     return "osc_" + std::to_string(slot + 1) + "_on";
   if (slot < kFilterStart)
@@ -433,6 +453,8 @@ void SynthesisInterface::setAllValues(vital::control_map& controls) {
   rack_slots_ = rack_value == controls.end() ? -1 : int(rack_value->second->value());
   if (rack_slots_ < 0)
     rack_slots_ = 1;
+  if (controls.at("soundfont_present")->value())
+    rack_slots_ |= 1 << kSoundFontSlot;
   for (int slot = 0; slot < kVoiceRackSize; ++slot) {
     const auto on = controls.find(moduleControl(slot));
     if (on != controls.end() && on->second->value() != 0)
@@ -451,7 +473,10 @@ void SynthesisInterface::setModuleSlot(int slot, bool present) {
     rack_slots_ &= ~(1 << slot);
 
   auto* synth = parent->getSynth();
-  synth->valueChangedInternal("voice_rack_slots", rack_slots_);
+  if (slot == kSoundFontSlot)
+    synth->valueChangedInternal("soundfont_present", present);
+  else
+    synth->valueChangedInternal("voice_rack_slots", rack_slots_ & ((1 << kSoundFontSlot) - 1));
   const auto control = moduleControl(slot);
   if (slot >= kArpSlot && slot < kScaleSlot && present) {
     int other = slot == kArpSlot ? kChordSlot : kArpSlot;
@@ -478,7 +503,8 @@ void SynthesisInterface::updateRack() {
   for (int slot = 0; slot < kVoiceRackSize; ++slot)
     moduleAt(slot)->setVisible(modulePresent(slot));
   const int osc_mask = rack_slots_ & ((1 << vital::kNumOscillators) - 1);
-  const int sample_mask = (rack_slots_ >> kSamplerStart) & ((1 << vital::kNumSamplers) - 1);
+  const int sample_mask = ((rack_slots_ >> kSamplerStart) & ((1 << vital::kNumSamplers) - 1)) |
+                          (hasSoundFont() ? 1 << vital::kNumSamplers : 0);
   const int filter_mask = (rack_slots_ >> kFilterStart) & ((1 << vital::kNumFilters) - 1);
   for (auto& filter : filters_) {
     filter->setRackInputs(osc_mask, sample_mask, filter_mask);
@@ -489,6 +515,7 @@ void SynthesisInterface::updateRack() {
     oscillator->setFilterAvailability(filter_mask);
   for (auto& sampler : samplers_)
     sampler->setFilterAvailability(filter_mask);
+  soundfont_->setFilterAvailability(filter_mask);
   last_background_height_ = 0;
   resized();
 }
@@ -530,7 +557,8 @@ void SynthesisInterface::showAddModule() {
   for (int slot = 0; slot < kVoiceRackSize; ++slot) {
     if (modulePresent(slot))
       continue;
-    const auto label = slot == kArpSlot ? "Arpeggiator" : slot == kChordSlot ? "Chord" :
+    const auto label = slot == kSoundFontSlot ? "SoundFont" :
+                       slot == kArpSlot ? "Arpeggiator" : slot == kChordSlot ? "Chord" :
                        slot == kScaleSlot ? "Scale" : slot < kSamplerStart ? "Oscillator" :
                        slot < kFilterStart ? "Sampler" : "Filter";
     items.addItem(slot, label);

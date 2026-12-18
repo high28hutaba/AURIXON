@@ -15,6 +15,7 @@
  */
 
 #include "load_save.h"
+#include "soundfont_module.h"
 #include "modulation_connection_processor.h"
 #include "sound_engine.h"
 #include "midi_manager.h"
@@ -107,6 +108,14 @@ json LoadSave::stateToJson(SynthBase* synth, const CriticalSection& critical_sec
   for (int index = 1; index < vital::kNumSamplers; ++index)
     extra_samples.push_back(synth->getSample(index)->stateToJson());
   settings_data["additional_samples"] = std::move(extra_samples);
+  if (const auto bank = synth->getSoundFont()) {
+    const auto directory = SynthBase::getSoundFontDirectory();
+    const bool in_library = bank->file.isAChildOf(directory);
+    settings_data["soundfont"] = {
+      { "path", (in_library ? bank->file.getRelativePathFrom(directory) : bank->file.getFullPathName()).toStdString() },
+      { "library", in_library }
+    };
+  }
 
   json modulations;
   vital::ModulationConnectionBank& modulation_bank = synth->getModulationBank();
@@ -1097,6 +1106,32 @@ bool LoadSave::jsonToState(SynthBase* synth, std::map<std::string, String>& save
   loadControls(synth, settings);
   loadModulations(synth, modulations);
   loadSample(synth, sample);
+  const auto& soundfont = settings["soundfont"];
+  std::shared_ptr<const vital::SoundFontBank> soundfont_bank;
+  if (soundfont.is_object() && soundfont.count("path") && soundfont["path"].is_string()) {
+    const String path(soundfont["path"].get<std::string>());
+    const auto directory = SynthBase::getSoundFontDirectory();
+    File file;
+    if (soundfont.value("library", false)) {
+      const auto candidate = directory.getChildFile(path);
+      if (candidate.isAChildOf(directory))
+        file = candidate;
+    }
+    else if (File::isAbsolutePath(path))
+      file = File(path);
+    if (file.existsAsFile()) {
+      const auto current = synth->getSoundFont();
+      String error;
+      soundfont_bank = current && current->file == file && !current->programs.empty()
+          ? current : vital::SoundFontBank::load(file, error);
+    }
+    if (file != File() && !soundfont_bank) {
+      auto missing = std::make_shared<vital::SoundFontBank>();
+      missing->file = file;
+      soundfont_bank = std::move(missing);
+    }
+  }
+  synth->setSoundFont(std::move(soundfont_bank));
   const json& extra_samples = settings["additional_samples"];
   for (int index = 1; index < vital::kNumSamplers; ++index) {
     auto* extra = synth->getSample(index);

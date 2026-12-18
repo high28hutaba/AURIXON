@@ -37,6 +37,8 @@ class LfoSection : public SynthSection, public PresetSelector::Listener, public 
       kDown,
       kUp,
       kTri,
+      kPulse,
+      kValley,
       kNumPaintPatterns
     };
 
@@ -68,6 +70,11 @@ class LfoSection : public SynthSection, public PresetSelector::Listener, public 
             { 1.0f, 0.0f }
         };
       }
+      if (pattern == LfoSection::kPulse)
+        return { { 0.0f, 0.0f }, { 0.25f, 0.0f }, { 0.25f, 1.0f },
+                 { 0.75f, 1.0f }, { 0.75f, 0.0f }, { 1.0f, 0.0f } };
+      if (pattern == LfoSection::kValley)
+        return { { 0.0f, 1.0f }, { 0.5f, 0.0f }, { 1.0f, 1.0f } };
       return {
           { 0.0f, 1.0f },
           { 1.0f, 1.0f }
@@ -104,7 +111,6 @@ class LfoSection : public SynthSection, public PresetSelector::Listener, public 
     void setSmoothModeSelected(int result);
 
   private:
-    void applyStair(int steps);
 
     File current_file_;
 
@@ -129,7 +135,6 @@ class LfoSection : public SynthSection, public PresetSelector::Listener, public 
     std::unique_ptr<TextSelector> sync_type_;
 
     std::unique_ptr<PaintPatternSelector> paint_pattern_;
-    std::unique_ptr<TextSelector> stair_steps_;
     std::unique_ptr<OpenGlQuad> transpose_tune_divider_;
 
     std::unique_ptr<SynthSlider> grid_size_x_;

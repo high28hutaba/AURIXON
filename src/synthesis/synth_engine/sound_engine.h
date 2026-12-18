@@ -26,6 +26,7 @@ class LineGenerator;
 class Tuning;
 
 namespace vital {
+  class SoundFontModule;
   class ArpChordProcessor;
   class Decimator;
   class PeakMeter;
@@ -85,6 +86,7 @@ namespace vital {
       void setChannelRangeSlide(int from_channel, int to_channel, mono_float value, int sample);
       Wavetable* getWavetable(int index);
       Sample* getSample(int index = 0);
+      SoundFontModule* getSoundFont();
       LineGenerator* getLfoSource(int index);
       int getArpStep();
       int getArpNote();

@@ -32,6 +32,8 @@ namespace {
       return;
     if (result == SynthPresetSelector::kInitPreset)
       preset_selector->initPreset();
+    else if (result == SynthPresetSelector::kSetInitPreset)
+      preset_selector->setInitPreset();
     else if (result == SynthPresetSelector::kImportPreset)
       preset_selector->importPreset();
     else if (result == SynthPresetSelector::kExportPreset)
@@ -205,6 +207,7 @@ void SynthPresetSelector::showPopupMenu(Component* anchor) {
   options.addItem(kExportBank, "Export Bank");
   options.addItem(-1, "");
   options.addItem(kInitPreset, "Initialize Preset");
+  options.addItem(kSetInitPreset, "Set as Init Preset");
   options.addItem(-1, "");
   options.addItem(kLoadTuning, "Load Tuning File");
   if (!hasDefaultTuning())
@@ -280,6 +283,17 @@ void SynthPresetSelector::savePreset() {
     save_section_->setIsPreset(true);
     save_section_->setVisible(true);
   }
+}
+
+void SynthPresetSelector::setInitPreset() {
+  auto* parent = findParentComponentOfClass<SynthGuiInterface>();
+  if (parent == nullptr)
+    return;
+  const bool saved = parent->getSynth()->saveInitPreset();
+  AlertWindow::showMessageBoxAsync(saved ? AlertWindow::InfoIcon : AlertWindow::WarningIcon,
+                                  "Set as Init Preset",
+                                  saved ? "The current sound is now your init preset."
+                                        : "Could not save the init preset in the User folder.");
 }
 
 void SynthPresetSelector::importPreset() {

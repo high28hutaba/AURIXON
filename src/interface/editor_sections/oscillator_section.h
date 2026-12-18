@@ -131,6 +131,7 @@ class OscillatorSection : public SynthSection, public PresetSelector::Listener,
     int current_distortion_type_;
     int modulation_source_ = -1;
     std::string modulation_source_name_;
+    std::string modulation_soundfont_name_;
     int current_spectral_morph_type_;
     int filter_mask_ = 3;
     int current_destination_;

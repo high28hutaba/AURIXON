@@ -21,6 +21,7 @@
 #include "delay_section.cpp"
 #include "extra_mod_section.cpp"
 #include "update_check_section.cpp"
+#include "soundfont_section.cpp"
 #include "synth_section.cpp"
 #include "envelope_section.cpp"
 #include "bend_section.cpp"

@@ -27,6 +27,7 @@
 class ArpSection;
 class ChordSection;
 class ScaleSection;
+class SoundFontSection;
 class SynthesisContainer;
 class SynthesisViewport;
 
@@ -82,6 +83,7 @@ class SynthesisInterface : public SynthSection, public OscillatorSection::Listen
 
     bool hasOscillator(int index) const { return modulePresent(index); }
     bool hasSampler(int index) const { return modulePresent(vital::kNumOscillators + index); }
+    bool hasSoundFont() const;
 
     // Scroll the synthesis view by a delta in pixels. Clamped to the content.
     void scrollBy(int delta);
@@ -102,6 +104,7 @@ class SynthesisInterface : public SynthSection, public OscillatorSection::Listen
     std::unique_ptr<FilterSection> filters_[vital::kNumFilters];
     std::unique_ptr<OscillatorSection> oscillators_[vital::kNumOscillators];
     std::unique_ptr<SampleSection> samplers_[vital::kNumSamplers];
+    std::unique_ptr<SoundFontSection> soundfont_;
     std::unique_ptr<ArpSection> arp_section_;
     std::unique_ptr<ChordSection> chord_section_;
     std::unique_ptr<ScaleSection> scale_section_;

@@ -12,7 +12,7 @@ REL = os.path.join(HERE, '..', 'plugin', 'builds', 'vs17', 'x64', 'Release')
 dev = len(sys.argv) > 1 and sys.argv[1] == 'dev'
 src = os.path.join(BUILD, 'dev_setup.exe' if dev else 'setup.exe')
 dest = os.path.join(HERE, 'build',
-                    'dev_packed.exe' if dev else 'AURIXON Setup 2.5.0.exe')
+                    'dev_packed.exe' if dev else 'AURIXON Setup 2.6.0.exe')
 
 # name, path, installed?
 SOURCES = [

@@ -524,6 +524,8 @@ namespace vital {
       ValueDetails::kIndexed, false, "", "Distortion Type", strings::kPhaseDistortionNames },
     { "mod_source", 0x000604, -1.0, kNumOscillators + kNumSamplers - 1, -1.0, 0.0, 1.0,
       ValueDetails::kIndexed, false, "", "FM/RM Source", nullptr },
+    { "mod_soundfont", 0x020600, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "FM/RM SoundFont Source", strings::kOffOnNames },
     { "distortion_amount", 0x000000, 0.0, 1.0, 0.5, 0.0, 100.0,
       ValueDetails::kLinear, false, "%", "Distortion Amount", nullptr },
     { "distortion_spread", 0x000000, -0.5, 0.5, 0.0, 0.0, 200.0,
@@ -676,6 +678,36 @@ namespace vital {
     rack.version_added = kNewOscillatorVersion + 1;
     details_lookup_[rack.name] = rack;
     details_list_.push_back(&details_lookup_[rack.name]);
+
+    for (const auto* property : { "on", "destination", "transpose", "tune", "level", "pan" }) {
+      ValueDetails details = details_lookup_.at(std::string("sample_") + property);
+      details.name = std::string("soundfont_") + property;
+      details.display_name = "SoundFont " + details.display_name;
+      details.version_added = 0x020600;
+      details_lookup_[details.name] = details;
+      details_list_.push_back(&details_lookup_[details.name]);
+    }
+    ValueDetails program = details_lookup_.at("soundfont_on");
+    program.name = "soundfont_program";
+    program.display_name = "SoundFont Program";
+    program.max = 16383;
+    program.string_lookup = nullptr;
+    details_lookup_[program.name] = program;
+    details_list_.push_back(&details_lookup_[program.name]);
+    ValueDetails auto_level = details_lookup_.at("soundfont_on");
+    auto_level.name = "soundfont_auto_level";
+    auto_level.display_name = "SoundFont Auto Level";
+    details_lookup_[auto_level.name] = auto_level;
+    details_list_.push_back(&details_lookup_[auto_level.name]);
+    ValueDetails soundfont_present = details_lookup_.at("soundfont_on");
+    soundfont_present.name = "soundfont_present";
+    soundfont_present.display_name = "SoundFont Rack Slot";
+    details_lookup_[soundfont_present.name] = soundfont_present;
+    details_list_.push_back(&details_lookup_[soundfont_present.name]);
+    const ValueDetails soundfont_trim { "soundfont_trim", 0x020600, -24.0, 24.0, 0.0, 0.0, 1.0,
+                                        ValueDetails::kLinear, false, "dB", "SoundFont Trim" };
+    details_lookup_[soundfont_trim.name] = soundfont_trim;
+    details_list_.push_back(&details_lookup_[soundfont_trim.name]);
 
     int num_env_parameters = sizeof(env_parameter_list) / sizeof(ValueDetails);
     for (int env = 0; env < kNumEnvelopes; ++env)

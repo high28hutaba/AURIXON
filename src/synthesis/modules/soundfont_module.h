@@ -1,0 +1,102 @@
+#pragma once
+
+#include "synth_module.h"
+#include <array>
+#include <deque>
+#include <memory>
+#include <vector>
+
+namespace vital {
+  struct SoundFontRegion {
+    const float* left = nullptr;
+    const float* right = nullptr;
+    int start = 0;
+    int end = 0;
+    int loop_start = 0;
+    int loop_end = 0;
+    int low_key = 0;
+    int high_key = 127;
+    int low_velocity = 1;
+    int high_velocity = 127;
+    float sample_rate = 0.0f;
+    float root = 60.0f;
+    float transpose = 0.0f;
+    float keytrack = 1.0f;
+    float volume = 1.0f;
+    float pan = 0.0f;
+    float velocity_sensitivity = 1.0f;
+    float delay = 0.0f;
+    float attack = 0.0f;
+    float hold = 0.0f;
+    float decay = 0.0f;
+    float sustain = 1.0f;
+    float release = 0.01f;
+    bool release_trigger = false;
+    bool one_shot = false;
+    bool sustain_loop = false;
+  };
+
+  struct SoundFontProgram {
+    juce::String name;
+    float auto_gain = 1.0f;
+    std::deque<SoundFontRegion> regions;
+    std::array<std::vector<const SoundFontRegion*>, 128> keys;
+  };
+
+  struct SoundFontBank {
+    juce::File file;
+    std::shared_ptr<const void> sample_storage;
+    std::vector<SoundFontProgram> programs;
+
+    static std::shared_ptr<const SoundFontBank> load(const juce::File& file, juce::String& error);
+  };
+
+  class SoundFontModule : public SynthModule {
+    public:
+      enum { kEvent, kMidi, kKey, kVelocity, kActiveVoices, kNumInputs };
+      enum { kRaw, kLevelled, kNumOutputs };
+
+      SoundFontModule();
+      void init() override;
+      void process(int num_samples) override;
+      Processor* clone() const override { return new SoundFontModule(*this); }
+
+      void setBank(std::shared_ptr<const SoundFontBank> bank);
+      std::shared_ptr<const SoundFontBank> getBank() const;
+
+    private:
+      static constexpr int kMaxLayers = 64;
+      struct Layer {
+        const SoundFontRegion* region = nullptr;
+        double position = 0.0;
+        float time = 0.0f;
+        float release_time = -1.0f;
+        float release_level = 0.0f;
+        float gain_left = 0.0f;
+        float gain_right = 0.0f;
+      };
+      struct Note {
+        std::array<Layer, kMaxLayers> layers {};
+        int count = 0;
+        int key = -1;
+        int velocity = 0;
+      };
+
+      static float envelope(const Layer& layer);
+      static void addLayers(Note& note, const SoundFontProgram& program, bool release);
+      void render(Note& note, int from, int to, int lane, poly_float* samples, float pitch) const;
+
+      std::shared_ptr<std::shared_ptr<const SoundFontBank>> bank_;
+      std::weak_ptr<const SoundFontBank> active_bank_;
+      std::array<Note, poly_float::kSize / 2> notes_ {};
+      int active_program_ = -1;
+      Value* on_ = nullptr;
+      Value* program_ = nullptr;
+      Value* auto_level_ = nullptr;
+      Output* transpose_ = nullptr;
+      Output* tune_ = nullptr;
+      Output* level_ = nullptr;
+      Output* pan_ = nullptr;
+      Output* trim_ = nullptr;
+  };
+}
