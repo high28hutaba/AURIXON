@@ -71,9 +71,10 @@ class ValueBridge : public AudioProcessorParameter {
 
     String getText(float value, int maximumStringLength) const override {
       float adjusted = convertToEngineValue(value);
-      String result = "";
-      if (details_.string_lookup)
-        result = details_.string_lookup[std::max<int>(0, std::min(adjusted, details_.max))];
+      String result;
+      const auto& choices = details_.string_lookup;
+      if (choices.data && adjusted >= 0 && adjusted < choices.count)
+        result = choices.data[static_cast<int>(adjusted)];
       else {
         float display_value = details_.display_multiply * skewValue(adjusted) + details_.post_offset;
         result = String(display_value) + details_.display_units;

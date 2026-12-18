@@ -18,10 +18,22 @@
 
 #include "common.h"
 
+#include <cstddef>
 #include <map>
 #include <string>
 
 namespace vital {
+
+  struct ParameterTextChoices {
+    ParameterTextChoices() = default;
+    ParameterTextChoices(std::nullptr_t) { }
+
+    template <std::size_t size>
+    ParameterTextChoices(const std::string (&values)[size]) : data(values), count(int(size)) { }
+
+    const std::string* data = nullptr;
+    int count = 0;
+  };
 
   struct ValueDetails {
     enum ValueScale {
@@ -48,7 +60,7 @@ namespace vital {
     bool display_invert = false;
     std::string display_units;
     std::string display_name;
-    const std::string* string_lookup = nullptr;
+    ParameterTextChoices string_lookup;
     std::string local_description;
   } typedef ValueDetails;
 

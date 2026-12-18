@@ -343,8 +343,9 @@ class SynthSlider : public OpenGlSlider, public TextEditor::Listener {
 
     vital::ValueDetails::ValueScale getScalingType() const { return details_.value_scale; }
 
-    void setStringLookup(const std::string* lookup) {
+    void setStringLookup(const std::string* lookup, int count = -1) {
       string_lookup_ = lookup;
+      string_lookup_count_ = count;
     }
     void setScrollEnabled(bool enabled) {
       scroll_enabled_ = enabled;
@@ -485,6 +486,7 @@ class SynthSlider : public OpenGlSlider, public TextEditor::Listener {
     vital::ValueDetails alternate_details_;
 
     const std::string* string_lookup_;
+    int string_lookup_count_ = -1;
 
     Component* extra_modulation_target_;
     SynthGuiInterface* synth_interface_;

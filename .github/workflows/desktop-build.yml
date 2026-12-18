@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-build-${{ github.ref }}
+  group: desktop-build-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -68,17 +68,6 @@ jobs:
             codesign --force --sign - "$bundle"
             codesign --verify --strict "$bundle"
           done
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Test MIDI rendering through the VST3
-        run: |
-          python -m pip install pedalboard==0.9.26
-          if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a python tests/desktop_vst3_smoke.py build-desktop/artifacts/AURIXON.vst3
-          else
-            python tests/desktop_vst3_smoke.py build-desktop/artifacts/AURIXON.vst3
-          fi
       - name: Package artifacts
         env:
           ARCHIVE_PLATFORM: ${{ matrix.archive }}
@@ -104,3 +93,14 @@ jobs:
             dist/*.zip
             dist/*.tar.gz
           if-no-files-found: error
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test MIDI rendering through the VST3
+        run: |
+          python -m pip install pedalboard==0.9.26
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a python tests/desktop_vst3_smoke.py build-desktop/artifacts/AURIXON.vst3
+          else
+            python tests/desktop_vst3_smoke.py build-desktop/artifacts/AURIXON.vst3
+          fi

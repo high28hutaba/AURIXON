@@ -220,7 +220,7 @@ SynthSlider::SynthSlider(String name) : OpenGlSlider(name), show_popup_on_hover_
   setRotaryParameters(2.0f * vital::kPi - kRotaryAngle, 2.0f * vital::kPi + kRotaryAngle, true);
 
   details_ = vital::Parameters::getDetails(name.toStdString());
-  setStringLookup(details_.string_lookup);
+  setStringLookup(details_.string_lookup.data, details_.string_lookup.count);
 
   VITAL_ASSERT(details_.value_scale != vital::ValueDetails::kIndexed || details_.max - details_.min >= 1.0f);
   setDefaultRange();
@@ -419,7 +419,8 @@ String SynthSlider::getRawTextFromValue(double value) {
 String SynthSlider::getSliderTextFromValue(double value) {
   if (string_lookup_) {
     int lookup = vital::utils::iclamp(value, 0, getMaximum());
-    return string_lookup_[lookup];
+    if (string_lookup_count_ < 0 || lookup < string_lookup_count_)
+      return string_lookup_[lookup];
   }
 
   if (!has_parameter_assignment_)
@@ -443,7 +444,10 @@ String SynthSlider::getTextFromValue(double value) {
 double SynthSlider::getValueFromText(const String& text) {
   String cleaned = text.removeCharacters(" ").toLowerCase();
   if (string_lookup_) {
-    for (int i = 0; i <= getMaximum(); ++i) {
+    int last = static_cast<int>(getMaximum());
+    if (string_lookup_count_ >= 0)
+      last = std::min(last, string_lookup_count_ - 1);
+    for (int i = 0; i <= last; ++i) {
       if (cleaned == String(string_lookup_[i]).toLowerCase())
         return i;
     }
