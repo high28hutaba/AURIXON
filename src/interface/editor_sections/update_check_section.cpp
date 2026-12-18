@@ -15,6 +15,7 @@
  */
 
 #include "update_check_section.h"
+#include "aurixon_release_version.h"
 #include "load_save.h"
 
 #if JUCE_WINDOWS
@@ -255,7 +256,7 @@ void UpdateCheckSection::findRelease() {
     report(State::error, "The release version could not be read.");
     return;
   }
-  const int installed_comparison = LoadSave::compareVersionStrings(JucePlugin_VersionString, version);
+  const int installed_comparison = LoadSave::compareVersionStrings(aurixonReleaseVersion(), version);
 #if JUCE_WINDOWS
   if (installed_comparison == 0 && !threadShouldExit())
     repairing_factory_.store(factoryNeedsReplacement(*this));

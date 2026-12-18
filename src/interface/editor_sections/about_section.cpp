@@ -15,7 +15,7 @@
  */
 
 #include "about_section.h"
-#include "JucePluginDefines.h"
+#include "aurixon_release_version.h"
 #include "skin.h"
 #include "fonts.h"
 #include "load_save.h"
@@ -42,7 +42,7 @@ AboutSection::AboutSection(const String& name) : Overlay(name), body_(Shaders::k
   logo_->setInterceptsMouseClicks(false, false);
   addOpenGlComponent(logo_.get());
 
-  version_text_ = std::make_unique<PlainTextComponent>("version", String("version ") + JucePlugin_VersionString);
+  version_text_ = std::make_unique<PlainTextComponent>("version", String("version ") + aurixonReleaseVersion());
   addOpenGlComponent(version_text_.get());
   version_text_->setFontType(PlainTextComponent::kLight);
   version_text_->setTextSize(12.0f);
