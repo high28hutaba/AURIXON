@@ -1993,7 +1993,13 @@ std::vector<File> LoadSave::getLegacyPresetDirectories() {
 }
 
 std::vector<File> LoadSave::getSkinDirectories() {
-  return getDirectories(kSkinFolderName);
+  auto folders = getDirectories(kSkinFolderName);
+  if (File::areFileNamesCaseSensitive()) {
+    const auto factory_skins = getDataDirectory().getChildFile("Factory/skins");
+    if (factory_skins.isDirectory())
+      folders.push_back(factory_skins);
+  }
+  return folders;
 }
 
 std::vector<File> LoadSave::getSampleDirectories() {

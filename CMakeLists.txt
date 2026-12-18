@@ -54,8 +54,8 @@ target_include_directories(aurixon_config INTERFACE
 if(APPLE)
     foreach(framework IN ITEMS
             Accelerate AppKit AudioToolbox AVFoundation Carbon Cocoa CoreAudio CoreAudioKit
-            CoreFoundation CoreGraphics CoreMedia CoreMIDI CoreServices CoreVideo
-            Foundation IOKit Metal OpenGL QuartzCore Security)
+            CoreFoundation CoreGraphics CoreImage CoreMedia CoreMIDI CoreServices CoreText CoreVideo
+            Foundation ImageIO IOKit Metal OpenGL QuartzCore Security SystemConfiguration)
         find_library(AURIXON_${framework} NAMES ${framework} REQUIRED)
         target_link_libraries(aurixon_config INTERFACE "${AURIXON_${framework}}")
     endforeach()

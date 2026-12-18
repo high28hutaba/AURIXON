@@ -445,8 +445,8 @@ namespace vital {
       int keytrack_note_ = 60;
       mono_float arp_velocity_ = 0.8f;
       int arp_channel_ = 0;
-      std::atomic<int> display_step_ = -1;
-      std::atomic<int> display_note_ = -1;
+      std::atomic<int> display_step_ { -1 };
+      std::atomic<int> display_note_ { -1 };
       juce::Random random_;
   };
 

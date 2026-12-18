@@ -24,7 +24,7 @@ jobs:
             archive: Linux-x86_64
             jobs: 3
           - label: macOS Universal
-            runner: macos-15
+            runner: macos-15-intel
             archive: macOS-Universal
             jobs: 2
     runs-on: ${{ matrix.runner }}
