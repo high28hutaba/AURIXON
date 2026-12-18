@@ -110,9 +110,10 @@ namespace vital {
         }
         if (region.low_key > region.high_key)
           continue;
+        const size_t region_index = program.regions.size();
         program.regions.push_back(region);
         for (int key = region.low_key; key <= region.high_key; ++key)
-          program.keys[key].push_back(&program.regions.back());
+          program.keys[key].push_back(region_index);
         playable = true;
       }
       program.auto_gain = estimateProgramGain(program);

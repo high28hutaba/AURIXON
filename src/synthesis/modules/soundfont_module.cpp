@@ -47,9 +47,10 @@ namespace vital {
   void SoundFontModule::addLayers(Note& note, const SoundFontProgram& program, bool release) {
     if (note.key < 0)
       return;
-    for (auto* region : program.keys[note.key]) {
+    for (size_t region_index : program.keys[note.key]) {
       if (note.count == kMaxLayers)
         break;
+      const auto* region = &program.regions[region_index];
       if (region->release_trigger != release ||
           note.velocity < region->low_velocity || note.velocity > region->high_velocity)
         continue;

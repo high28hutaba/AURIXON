@@ -2,7 +2,6 @@
 
 #include "synth_module.h"
 #include <array>
-#include <deque>
 #include <memory>
 #include <vector>
 
@@ -39,8 +38,8 @@ namespace vital {
   struct SoundFontProgram {
     juce::String name;
     float auto_gain = 1.0f;
-    std::deque<SoundFontRegion> regions;
-    std::array<std::vector<const SoundFontRegion*>, 128> keys;
+    std::vector<SoundFontRegion> regions;
+    std::array<std::vector<size_t>, 128> keys;
   };
 
   struct SoundFontBank {
