@@ -604,6 +604,7 @@ struct Strings {
 
   const wchar_t* broken;
   const wchar_t* browse_title;
+  const wchar_t* bgm_prompt;
 
   const wchar_t* about;
   const wchar_t* exit_;
@@ -657,6 +658,7 @@ static const Strings kStrings[2] = {
     L"プリセット (%s) は残します。", L"削除",
 
     L"セットアップデータが壊れています。", L"インストール先を選択",
+    L"うるさくしますか？\n\n「はい」を選ぶと、セットアップ中にBGMが流れます。",
 
     L"バージョン情報", L"終了", L"-  T E A M   H I G H 2 8   P R E S E N T S  -",
     L"VST3 プラグイン / スタンドアロン", L"発行元 HIGH28 ・ 署名済みビルド",
@@ -701,6 +703,7 @@ static const Strings kStrings[2] = {
     L"Presets (%s) will be kept.", L"Remove",
 
     L"Setup data is damaged.", L"Choose the install location",
+    L"Make some noise?\n\nChoose Yes to play music during setup.",
 
     L"About", L"Exit", L"-  T E A M   H I G H 2 8   P R E S E N T S  -",
     L"VST3 plug-in / standalone build", L"Published by HIGH28 ・ signed build",
@@ -1923,6 +1926,7 @@ static void StartBgm() {
 }
 
 static void StopBgm() {
+  if (g_bgm.empty()) return;
   PlaySoundW(nullptr, nullptr, 0);
   g_bgm.clear();
   g_bgm.shrink_to_fit();
@@ -2051,7 +2055,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
   wc.style = CS_DROPSHADOW;
   RegisterClassExW(&wc);
 
-  StartBgm();
+  if (!uninstall && MessageBoxW(nullptr, T().bgm_prompt, kProduct,
+                                MB_YESNO | MB_DEFBUTTON2 | MB_SETFOREGROUND) == IDYES) {
+    StartBgm();
+  }
   ShowSplash(S(640), S(300));
 
   RECT work;
