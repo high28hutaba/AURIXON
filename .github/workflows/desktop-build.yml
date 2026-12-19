@@ -59,6 +59,7 @@ jobs:
             if grep -E 'not found|undefined symbol' dependency-check.txt; then exit 1; fi
           done
       - name: Verify macOS bundles and sign locally
+        id: verify_macos
         if: runner.os == 'macOS'
         run: |
           set -euo pipefail
@@ -68,36 +69,6 @@ jobs:
             codesign --force --sign - "$bundle"
             codesign --verify --strict "$bundle"
           done
-      - name: Validate Audio Unit
-        if: runner.os == 'macOS'
-        run: |
-          set -euo pipefail
-          destination="$HOME/Library/Audio/Plug-Ins/Components/AURIXON.component"
-          mkdir -p "$(dirname "$destination")"
-          ditto build-desktop/artifacts/AURIXON.component "$destination"
-          auval -v aumu Aurx Aurx | tee auval.log
-          grep -F 'AU VALIDATION SUCCEEDED' auval.log
-      - name: Test macOS Factory replacement
-        if: runner.os == 'macOS'
-        timeout-minutes: 10
-        run: |
-          set -euo pipefail
-          storage=$(mktemp -d "$RUNNER_TEMP/aurixon-factory.XXXXXX")
-          mkdir -p "$storage/Factory/Presets" "$storage/User"
-          printf 'outdated\n' > "$storage/Factory/old.txt"
-          printf 'user data\n' > "$storage/User/sentinel"
-          app=build-desktop/artifacts/AURIXON.app/Contents/MacOS/AURIXON
-          "$app" --install-factory "$storage"
-          test ! -e "$storage/Factory/old.txt"
-          test "$(cat "$storage/User/sentinel")" = 'user data'
-          preset=$(find "$storage/Factory/Presets" -name '*.aurixon' -type f | sed -n '1p')
-          test -s "$preset"
-          digest=$(shasum -a 256 "$preset")
-          printf 'bad preset\n' > "$preset"
-          "$app" --install-factory "$storage"
-          test "$(shasum -a 256 "$preset")" = "$digest"
-          test "$(cat "$storage/User/sentinel")" = 'user data'
-          echo 'Factory restored and User data preserved.'
       - name: Package artifacts
         env:
           ARCHIVE_PLATFORM: ${{ matrix.archive }}
@@ -136,3 +107,44 @@ jobs:
           fi
           "${host[@]}" python tests/desktop_vst3_smoke.py build-desktop/artifacts/AURIXON.vst3
           "${host[@]}" python tests/desktop_sfz_smoke.py build-desktop/artifacts/AURIXON.vst3
+      - name: Validate Audio Unit
+        if: ${{ !cancelled() && steps.verify_macos.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          component=build-desktop/artifacts/AURIXON.component
+          nm -gU "$component/Contents/MacOS/AURIXON" | awk '$3 == "_aurixonFactory" { found = 1 } END { exit !found }'
+          destination="/Library/Audio/Plug-Ins/Components/AURIXON.component"
+          sudo mkdir -p "$(dirname "$destination")"
+          sudo ditto "$component" "$destination"
+          pkill -TERM -x -u "$(id -u)" AudioComponentRegistrar || true
+          for attempt in {1..8}; do
+            auval -a > auval-components.log
+            if grep -Eq '^aumu[[:space:]]+Aurx[[:space:]]+Aurx' auval-components.log; then
+              break
+            fi
+            sleep 2
+          done
+          grep -i AURIXON auval-components.log
+          auval -v aumu Aurx Aurx | tee auval.log
+          grep -F 'AU VALIDATION SUCCEEDED' auval.log
+      - name: Test macOS Factory replacement
+        if: ${{ !cancelled() && steps.verify_macos.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          storage=$(mktemp -d "$RUNNER_TEMP/aurixon-factory.XXXXXX")
+          mkdir -p "$storage/Factory/Presets" "$storage/User"
+          printf 'outdated\n' > "$storage/Factory/old.txt"
+          printf 'user data\n' > "$storage/User/sentinel"
+          app=build-desktop/artifacts/AURIXON.app/Contents/MacOS/AURIXON
+          "$app" --install-factory "$storage"
+          test ! -e "$storage/Factory/old.txt"
+          test "$(cat "$storage/User/sentinel")" = 'user data'
+          preset=$(find "$storage/Factory/Presets" -name '*.aurixon' -type f | sed -n '1p')
+          test -s "$preset"
+          digest=$(shasum -a 256 "$preset")
+          printf 'bad preset\n' > "$preset"
+          "$app" --install-factory "$storage"
+          test "$(shasum -a 256 "$preset")" = "$digest"
+          test "$(cat "$storage/User/sentinel")" = 'user data'
+          echo 'Factory restored and User data preserved.'
