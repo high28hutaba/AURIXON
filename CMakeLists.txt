@@ -39,7 +39,7 @@ target_compile_definitions(aurixon_config INTERFACE
     AURIXON_PORTABLE_FACTORY=1 NO_AUTH=1 INTEL_IPP=0 JUCE_OPENGL3=1 JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_VST3_EMULATE_VST2_CLASSIC_PRESETS=0
     JUCE_APP_VERSION=${AURIXON_VERSION} JUCE_APP_VERSION_HEX=${AURIXON_VERSION_CODE}
-    JucePlugin_Build_VST=0 JucePlugin_Build_AU=0 JucePlugin_Build_AUv3=0
+    JucePlugin_Build_VST=0 JucePlugin_Build_AUv3=0
     JucePlugin_Build_RTAS=0 JucePlugin_Build_AAX=0 JucePlugin_Build_Unity=0)
 target_include_directories(aurixon_config INTERFACE
     ${juce_code} third_party/JUCE/modules
@@ -53,12 +53,14 @@ target_include_directories(aurixon_config INTERFACE
 
 if(APPLE)
     foreach(framework IN ITEMS
-            Accelerate AppKit AudioToolbox AVFoundation Carbon Cocoa CoreAudio CoreAudioKit
+            Accelerate AppKit AudioToolbox AudioUnit AVFoundation Carbon Cocoa CoreAudio CoreAudioKit
             CoreFoundation CoreGraphics CoreImage CoreMedia CoreMIDI CoreServices CoreText CoreVideo
             Foundation ImageIO IOKit Metal OpenGL QuartzCore Security SystemConfiguration)
         find_library(AURIXON_${framework} NAMES ${framework} REQUIRED)
         target_link_libraries(aurixon_config INTERFACE "${AURIXON_${framework}}")
     endforeach()
+    find_library(AURIXON_CURL NAMES curl REQUIRED)
+    target_link_libraries(aurixon_config INTERFACE "${AURIXON_CURL}")
     target_compile_definitions(aurixon_config INTERFACE GL_SILENCE_DEPRECATION=1)
 else()
     find_package(PkgConfig REQUIRED)
@@ -84,6 +86,7 @@ add_library(aurixon_shared OBJECT
     ${juce_sources})
 target_link_libraries(aurixon_shared PRIVATE aurixon_config)
 target_compile_definitions(aurixon_shared PRIVATE JucePlugin_Build_VST3=1 JucePlugin_Build_Standalone=1
+    JucePlugin_Build_AU=$<BOOL:${APPLE}>
     JUCE_SHARED_CODE=1)
 set_target_properties(aurixon_shared PROPERTIES POSITION_INDEPENDENT_CODE ON
     CXX_VISIBILITY_PRESET hidden OBJCXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
@@ -93,13 +96,13 @@ if(APPLE)
     target_sources(aurixon_vst3 PRIVATE ${juce_code}/include_juce_audio_plugin_client_VST_utils.mm)
 endif()
 target_link_libraries(aurixon_vst3 PRIVATE aurixon_config aurixon_shared)
-target_compile_definitions(aurixon_vst3 PRIVATE JucePlugin_Build_VST3=1 JucePlugin_Build_Standalone=0)
+target_compile_definitions(aurixon_vst3 PRIVATE JucePlugin_Build_VST3=1 JucePlugin_Build_Standalone=0 JucePlugin_Build_AU=0)
 set_target_properties(aurixon_vst3 PROPERTIES PREFIX "" OUTPUT_NAME "AURIXON"
     CXX_VISIBILITY_PRESET hidden OBJCXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
 
 add_executable(aurixon_standalone ${juce_code}/include_juce_audio_plugin_client_Standalone.cpp)
 target_link_libraries(aurixon_standalone PRIVATE aurixon_config aurixon_shared)
-target_compile_definitions(aurixon_standalone PRIVATE JucePlugin_Build_VST3=0 JucePlugin_Build_Standalone=1)
+target_compile_definitions(aurixon_standalone PRIVATE JucePlugin_Build_VST3=0 JucePlugin_Build_Standalone=1 JucePlugin_Build_AU=0)
 set_target_properties(aurixon_standalone PROPERTIES OUTPUT_NAME "AURIXON")
 
 set(AURIXON_PRODUCTS "${CMAKE_BINARY_DIR}/artifacts")
@@ -114,6 +117,19 @@ if(APPLE)
     set(AURIXON_PACKAGE_TYPE APPL)
     set(AURIXON_BUNDLE_ID audio.vial.synth.standalone)
     configure_file(cmake/AurixonInfo.plist.in "${app_bundle}/Info.plist" @ONLY)
+
+    set(au_bundle "${AURIXON_PRODUCTS}/AURIXON.component/Contents")
+    add_library(aurixon_au MODULE
+        ${juce_code}/include_juce_audio_plugin_client_AU_1.mm
+        ${juce_code}/include_juce_audio_plugin_client_AU_2.mm)
+    target_link_libraries(aurixon_au PRIVATE aurixon_config aurixon_shared)
+    target_compile_definitions(aurixon_au PRIVATE JucePlugin_Build_VST3=0 JucePlugin_Build_Standalone=0
+        JucePlugin_Build_AU=1 JucePlugin_AUExportPrefix=aurixon JucePlugin_AUExportPrefixQuoted="aurixon")
+    set_target_properties(aurixon_au PROPERTIES PREFIX "" SUFFIX "" OUTPUT_NAME "AURIXON"
+        LIBRARY_OUTPUT_DIRECTORY "${au_bundle}/MacOS"
+        CXX_VISIBILITY_PRESET hidden OBJCXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
+    math(EXPR AURIXON_AU_VERSION "${AURIXON_VERSION_CODE}")
+    configure_file(cmake/AurixonComponentInfo.plist.in "${au_bundle}/Info.plist" @ONLY)
 else()
     string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" architecture)
     if(architecture MATCHES "^(x86_64|amd64)$")

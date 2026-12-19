@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>AURIXON</string>
+    <key>CFBundleIdentifier</key><string>audio.vial.synth.component</string>
+    <key>CFBundleName</key><string>AURIXON</string>
+    <key>CFBundleDisplayName</key><string>AURIXON</string>
+    <key>CFBundleShortVersionString</key><string>@AURIXON_VERSION@</string>
+    <key>CFBundleVersion</key><string>@AURIXON_VERSION@</string>
+    <key>CFBundlePackageType</key><string>BNDL</string>
+    <key>LSMinimumSystemVersion</key><string>@CMAKE_OSX_DEPLOYMENT_TARGET@</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>AudioComponents</key>
+    <array>
+        <dict>
+            <key>name</key><string>AURIXON: AURIXON</string>
+            <key>description</key><string>AURIXON Spectral Synthesizer</string>
+            <key>type</key><string>aumu</string>
+            <key>subtype</key><string>Aurx</string>
+            <key>manufacturer</key><string>Aurx</string>
+            <key>factoryFunction</key><string>aurixonFactory</string>
+            <key>version</key><integer>@AURIXON_AU_VERSION@</integer>
+        </dict>
+    </array>
+</dict>
+</plist>

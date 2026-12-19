@@ -36,6 +36,7 @@
 #pragma comment(lib, "crypt32.lib")
 #elif AURIXON_PORTABLE_FACTORY && JUCE_MAC
 #include <CommonCrypto/CommonDigest.h>
+#include <curl/curl.h>
 #elif AURIXON_PORTABLE_FACTORY && JUCE_LINUX
 #include <openssl/evp.h>
 #endif
@@ -121,6 +122,68 @@ namespace {
 #endif
 
 #if JUCE_WINDOWS || AURIXON_PORTABLE_FACTORY
+#if AURIXON_PORTABLE_FACTORY && JUCE_MAC
+  bool fetchMacUpdate(const String& address, const char* accept, long timeout_ms, OutputStream& output,
+                      int64 bytes, const std::function<bool()>& stop) {
+    // Use the system HTTPS client synchronously on the update worker. Its callbacks
+    // finish before the staging stream or the updater can be destroyed.
+    static const bool initialised = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
+    if (!initialised || stop())
+      return false;
+    const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), &curl_easy_cleanup);
+    if (!curl)
+      return false;
+    const std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(
+        accept ? curl_slist_append(nullptr, accept) : nullptr, &curl_slist_free_all);
+    if (accept && !headers)
+      return false;
+
+    struct Transfer {
+      OutputStream& output;
+      const std::function<bool()>& stop;
+      size_t remaining;
+    } transfer { output, stop, static_cast<size_t>(bytes) };
+    const auto write = +[](char* data, size_t size, size_t count, void* context) -> size_t {
+      auto& transfer = *static_cast<Transfer*>(context);
+      if (size == 0 || count > transfer.remaining / size || transfer.stop())
+        return 0;
+      const size_t length = size * count;
+      try {
+        if (!transfer.output.write(data, length))
+          return 0;
+      }
+      catch (...) {
+        return 0;
+      }
+      transfer.remaining -= length;
+      return length;
+    };
+    const auto progress = +[](void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int {
+      return static_cast<Transfer*>(context)->stop() ? 1 : 0;
+    };
+
+    if (curl_easy_setopt(curl.get(), CURLOPT_PROTOCOLS, long(CURLPROTO_HTTPS)) != CURLE_OK ||
+        curl_easy_setopt(curl.get(), CURLOPT_REDIR_PROTOCOLS, long(CURLPROTO_HTTPS)) != CURLE_OK)
+      return false;
+    curl_easy_setopt(curl.get(), CURLOPT_URL, address.toRawUTF8());
+    curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers.get());
+    curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, "AURIXON/3");
+    curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl.get(), CURLOPT_MAXREDIRS, 4L);
+    curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT_MS, timeout_ms);
+    curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT_MS, timeout_ms + 30000L);
+    curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, write);
+    curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &transfer);
+    curl_easy_setopt(curl.get(), CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl.get(), CURLOPT_XFERINFOFUNCTION, progress);
+    curl_easy_setopt(curl.get(), CURLOPT_XFERINFODATA, &transfer);
+    long status = 0;
+    return curl_easy_perform(curl.get()) == CURLE_OK &&
+           curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &status) == CURLE_OK && status == 200;
+  }
+#endif
+
   struct FactoryFile {
     String path;
     String hash;
@@ -137,6 +200,12 @@ namespace {
   }
 
   var factoryGitHubJson(const String& endpoint) {
+#if AURIXON_PORTABLE_FACTORY && JUCE_MAC
+    MemoryOutputStream payload;
+    if (!fetchMacUpdate(String(kFactoryApi) + endpoint, "Accept: application/vnd.github+json", 6000,
+                        payload, 4 * 1024 * 1024, [] { return false; }))
+      return {};
+#else
     WebInputStream response(URL(String(kFactoryApi) + endpoint), false);
     response.withConnectionTimeout(6000).withExtraHeaders(
         "Accept: application/vnd.github+json\r\nUser-Agent: AURIXON/3\r\n");
@@ -144,6 +213,7 @@ namespace {
       return {};
     MemoryBlock payload;
     response.readIntoMemoryBlock(payload, 4 * 1024 * 1024);
+#endif
     return JSON::parse(payload.toString());
   }
 
@@ -259,6 +329,10 @@ namespace {
       paths.insert(item.path.toLowerCase());
     }
     for (const auto& file : root.findChildFiles(File::findFiles, true)) {
+#if JUCE_MAC
+      if (file.getFileName() == ".DS_Store")
+        continue;
+#endif
       if (stop() || paths.count(file.getRelativePathFrom(root).replaceCharacter('\\', '/').toLowerCase()) == 0)
         return false;
     }
@@ -279,6 +353,12 @@ namespace {
     for (int attempt = 0; attempt < 2 && !stop(); ++attempt) {
       bool valid = false;
       {
+#if AURIXON_PORTABLE_FACTORY && JUCE_MAC
+        FileOutputStream output(target);
+        valid = output.openedOk() && fetchMacUpdate(address, nullptr, 9000, output, item.bytes, stop);
+        output.flush();
+        valid = valid && output.getStatus().wasOk();
+#else
         WebInputStream response(URL(address), false);
         response.withConnectionTimeout(9000).withExtraHeaders("User-Agent: AURIXON/3\r\n");
         if (response.getStatusCode() == 200) {
@@ -287,7 +367,11 @@ namespace {
           output.flush();
           valid = valid && output.getStatus().wasOk();
         }
+#endif
       }
+#if AURIXON_PORTABLE_FACTORY && JUCE_MAC
+      valid = valid && installedFactoryFileMatches(staging, item, stop);
+#endif
       if (valid)
         return true;
       target.deleteFile();
@@ -303,7 +387,7 @@ namespace {
     const auto installed = root.getChildFile("Factory");
     if (installed.exists() && installed.isSymbolicLink())
       return false;
-    const auto staging = root.getNonexistentChildFile(".factory-staging", "", true);
+    const auto staging = root.getChildFile(".factory-staging-" + Uuid().toString());
     if (staging.createDirectory().failed())
       return false;
     for (const auto& file : inventory.files) {
@@ -316,24 +400,30 @@ namespace {
     std::atomic<bool> failed { false };
     const auto cancelled = [&] { return failed.load() || stop(); };
     std::array<std::future<void>, 5> workers;
-    for (auto& worker : workers) {
-      worker = std::async(std::launch::async, [&] {
-        while (!cancelled()) {
-          const size_t index = next.fetch_add(1);
-          if (index >= inventory.files.size())
-            return;
-          if (!fetchFactoryFile(inventory, inventory.files[index], installed, staging, cancelled)) {
-            failed.store(true);
-            return;
+    try {
+      for (auto& worker : workers) {
+        worker = std::async(std::launch::async, [&] {
+          while (!cancelled()) {
+            const size_t index = next.fetch_add(1);
+            if (index >= inventory.files.size())
+              return;
+            if (!fetchFactoryFile(inventory, inventory.files[index], installed, staging, cancelled)) {
+              failed.store(true);
+              return;
+            }
+            ++done;
           }
-          ++done;
-        }
-      });
+        });
+      }
     }
+    catch (...) { failed.store(true); }
     for (auto& worker : workers) {
+      if (!worker.valid())
+        continue;
       while (worker.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready)
         progress(int(done.load() * 95 / inventory.files.size()));
-      worker.get();
+      try { worker.get(); }
+      catch (...) { failed.store(true); }
     }
     if (cancelled() || !factoryMatches(staging, inventory, stop)) {
       staging.deleteRecursively();
@@ -342,6 +432,11 @@ namespace {
 
     InterProcessLock factory_lock("AURIXON Factory Installation");
     if (!factory_lock.enter(10000)) {
+      staging.deleteRecursively();
+      return false;
+    }
+    if (cancelled() || installed.isSymbolicLink()) {
+      factory_lock.exit();
       staging.deleteRecursively();
       return false;
     }
@@ -483,6 +578,13 @@ bool aurixonInstallFactoryContent(const juce::File& root) {
 
 void UpdateCheckSection::findRelease() {
   repairing_factory_.store(false);
+#if AURIXON_PORTABLE_FACTORY && JUCE_MAC
+  const auto release = factoryGitHubJson("releases/latest");
+  if (release.isVoid()) {
+    report(State::error, "Could not check GitHub Releases.");
+    return;
+  }
+#else
   WebInputStream response(URL(kAurixonReleaseApi), false);
   response.withConnectionTimeout(6000).withExtraHeaders(
       "Accept: application/vnd.github+json\r\nUser-Agent: AURIXON/2\r\n");
@@ -493,6 +595,7 @@ void UpdateCheckSection::findRelease() {
   MemoryBlock payload;
   response.readIntoMemoryBlock(payload, 1024 * 1024);
   const auto release = JSON::parse(payload.toString());
+#endif
   const auto tag = release.getProperty("tag_name", "").toString();
   auto version = tag.startsWithChar('v') ? tag.substring(1) : tag;
   if (!isAurixonReleaseVersion(version)) {

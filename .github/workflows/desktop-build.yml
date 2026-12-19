@@ -43,7 +43,7 @@ jobs:
       - name: Configure macOS
         if: runner.os == 'macOS'
         run: cmake -S . -B build-desktop -G Ninja -DCMAKE_BUILD_TYPE=Release '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'
-      - name: Build VST3 and standalone
+      - name: Build plug-ins and standalone
         run: cmake --build build-desktop --parallel ${{ matrix.jobs }}
       - name: Verify Linux binaries
         if: runner.os == 'Linux'
@@ -62,12 +62,42 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           set -euo pipefail
-          for bundle in build-desktop/artifacts/AURIXON.{app,vst3}; do
+          for bundle in build-desktop/artifacts/AURIXON.{app,vst3,component}; do
             plutil -lint "$bundle/Contents/Info.plist"
             lipo "$bundle/Contents/MacOS/AURIXON" -verify_arch arm64 x86_64
             codesign --force --sign - "$bundle"
             codesign --verify --strict "$bundle"
           done
+      - name: Validate Audio Unit
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          destination="$HOME/Library/Audio/Plug-Ins/Components/AURIXON.component"
+          mkdir -p "$(dirname "$destination")"
+          ditto build-desktop/artifacts/AURIXON.component "$destination"
+          auval -v aumu Aurx Aurx | tee auval.log
+          grep -F 'AU VALIDATION SUCCEEDED' auval.log
+      - name: Test macOS Factory replacement
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          storage=$(mktemp -d "$RUNNER_TEMP/aurixon-factory.XXXXXX")
+          mkdir -p "$storage/Factory/Presets" "$storage/User"
+          printf 'outdated\n' > "$storage/Factory/old.txt"
+          printf 'user data\n' > "$storage/User/sentinel"
+          app=build-desktop/artifacts/AURIXON.app/Contents/MacOS/AURIXON
+          "$app" --install-factory "$storage"
+          test ! -e "$storage/Factory/old.txt"
+          test "$(cat "$storage/User/sentinel")" = 'user data'
+          preset=$(find "$storage/Factory/Presets" -name '*.aurixon' -type f | sed -n '1p')
+          test -s "$preset"
+          digest=$(shasum -a 256 "$preset")
+          printf 'bad preset\n' > "$preset"
+          "$app" --install-factory "$storage"
+          test "$(shasum -a 256 "$preset")" = "$digest"
+          test "$(cat "$storage/User/sentinel")" = 'user data'
+          echo 'Factory restored and User data preserved.'
       - name: Package artifacts
         env:
           ARCHIVE_PLATFORM: ${{ matrix.archive }}
@@ -81,6 +111,7 @@ jobs:
           cp LICENSE "dist/$name/"
           cp third_party/SFZero/LICENSE "dist/$name/Licenses/SFZero.txt"
           if [ "$RUNNER_OS" = macOS ]; then
+            cp README-macOS.md "dist/$name/"
             ditto -c -k --sequesterRsrc --keepParent "dist/$name" "dist/$name.zip"
           else
             tar -C dist -czf "dist/$name.tar.gz" "$name"
