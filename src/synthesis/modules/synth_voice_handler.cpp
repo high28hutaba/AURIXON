@@ -324,7 +324,10 @@ namespace vital {
     if (reset_mask.anyMask())
       resetFeedbacks(reset_mask);
 
+    for (auto& playheads : block_playheads_)
+      playheads.count = 0;
     VoiceHandler::process(num_samples);
+    publishWaveformPlayheads();
     int num_voices = getNumActiveVoices();
     num_voices_.buffer[0] = num_voices;
     note_retriggered_.clearTrigger();
@@ -352,6 +355,47 @@ namespace vital {
         }
       }
     }
+  }
+
+  void SynthVoiceHandler::captureVoiceOutputs(poly_mask active_mask) {
+    const auto add = [&](int slot, float phase) {
+      auto& playheads = block_playheads_[slot];
+      if (phase >= 0.0f && phase <= 1.0f && playheads.count < kMaxPolyphony)
+        playheads.positions[playheads.count++] = phase;
+    };
+    for (int sampler = 0; sampler < kNumSamplers; ++sampler) {
+      const auto encoded = producers_->samplePhaseOutput(sampler)->buffer[0];
+      const auto decoded = utils::decodePhaseAndVoice(encoded);
+      for (int lane = 0; lane < poly_float::kSize; lane += 2) {
+        if (active_mask[lane] && decoded.second[lane] > 0.0f)
+          add(sampler, decoded.first[lane]);
+      }
+    }
+    for (int soundfont = 0; soundfont < kNumSoundFonts; ++soundfont) {
+      const auto phase = producers_->getSoundFont(soundfont)->output(SoundFontModule::kPlayhead)->buffer[0];
+      for (int lane = 0; lane < poly_float::kSize; lane += 2)
+        if (active_mask[lane])
+          add(kNumSamplers + soundfont, phase[lane]);
+    }
+  }
+
+  void SynthVoiceHandler::publishWaveformPlayheads() {
+    for (int i = 0; i < int(waveform_playheads_.size()); ++i) {
+      const auto& source = block_playheads_[i];
+      auto& target = waveform_playheads_[i];
+      for (int index = 0; index < source.count; ++index)
+        target.positions[index].store(source.positions[index], std::memory_order_relaxed);
+      target.count.store(source.count, std::memory_order_release);
+    }
+  }
+
+  WaveformPlayheads SynthVoiceHandler::getWaveformPlayheads(int index, bool soundfont) const {
+    const auto& source = waveform_playheads_[soundfont ? kNumSamplers + index : index];
+    WaveformPlayheads result;
+    result.count = source.count.load(std::memory_order_acquire);
+    for (int i = 0; i < result.count; ++i)
+      result.positions[i] = source.positions[i].load(std::memory_order_relaxed);
+    return result;
   }
 
   void SynthVoiceHandler::noteOn(int note, mono_float velocity, int sample, int channel) {

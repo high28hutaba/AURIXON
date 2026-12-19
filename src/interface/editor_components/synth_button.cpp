@@ -55,6 +55,11 @@ void OpenGlShapeButtonComponent::render(OpenGlWrapper& open_gl, bool animate) {
 
   Colour active_color;
   Colour hover_color;
+  if (!button_->isEnabled()) {
+    shape_.setColor(off_normal_color_.withMultipliedAlpha(0.42f));
+    shape_.render(open_gl, animate);
+    return;
+  }
   if (button_->getToggleState() && use_on_colors_) {
     if (down_)
       active_color = on_down_color_;

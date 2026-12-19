@@ -15,6 +15,7 @@
  */
 
 #include "full_interface.h"
+#include "soundfont_module.h"
 
 #include "about_section.h"
 #include "bank_exporter.h"
@@ -461,7 +462,8 @@ void FullInterface::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate)
                           (about_section_ && about_section_->isVisible()) ||
                           (update_check_section_ && update_check_section_->isVisible());
   const bool browser_open = (preset_browser_ && preset_browser_->isVisible()) ||
-                            (preset_browser_legacy_ && preset_browser_legacy_->isVisible());
+                            (preset_browser_legacy_ && preset_browser_legacy_->isVisible()) ||
+                            (popup_browser_ && popup_browser_->isVisible());
   int index = 0;
   for (auto& sub_section : sub_sections_) {
     if (sub_section->isVisible() && !sub_section->isAlwaysOnTop() &&
@@ -1224,7 +1226,14 @@ void FullInterface::popupBrowser(SynthSection* owner, Rectangle<int> bounds, std
                                  String extensions, std::string passthrough_name,
                                  std::string additional_folders_name) {
   popup_browser_->setIgnoreBounds(getLocalArea(owner, owner->getLocalBounds()));
-  popup_browser_->setBrowserBounds(getLocalArea(owner, bounds));
+  auto popup_bounds = getLocalArea(owner, bounds);
+  if (passthrough_name == "Soundfonts") {
+    const auto available = getLocalBounds().reduced(getPadding());
+    popup_bounds.setSize(jmin(popup_bounds.getWidth(), available.getWidth()),
+                         jmin(popup_bounds.getHeight(), available.getHeight()));
+    popup_bounds = popup_bounds.constrainedWithin(available);
+  }
+  popup_browser_->setBrowserBounds(popup_bounds);
   popup_browser_->setVisible(true);
   popup_browser_->grabKeyboardFocus();
   popup_browser_->setOwner(owner);
@@ -1234,6 +1243,14 @@ void FullInterface::popupBrowser(SynthSection* owner, Rectangle<int> bounds, std
 void FullInterface::popupBrowserUpdate(SynthSection* owner) {
   if (popup_browser_)
     popup_browser_->setOwner(owner);
+}
+
+void FullInterface::updateSoundFontPrograms(SynthSection* owner,
+                                             const std::vector<vital::SoundFontProgram>& programs, int selected) {
+  PopupItems items;
+  for (int i = 0; i < int(programs.size()); ++i)
+    items.addItem(i, programs[i].name.toStdString(), i == selected);
+  popup_browser_->setProgramChoices(owner, items);
 }
 
 void FullInterface::popupPresetMenu(Component* source, Point<int> position, bool legacy) {

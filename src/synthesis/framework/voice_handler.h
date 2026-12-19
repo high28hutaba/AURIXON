@@ -414,6 +414,7 @@ namespace vital {
 
     protected:
       virtual bool shouldAccumulate(Output* output);
+      virtual void captureVoiceOutputs(poly_mask active_mask) { }
 
     private:
       Voice* grabVoice();

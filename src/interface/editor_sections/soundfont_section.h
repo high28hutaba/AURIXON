@@ -4,10 +4,13 @@
 #include "synth_section.h"
 #include "synth_slider.h"
 
+#include "transpose_quantize.h"
+
 class SoundFontWaveform;
 namespace vital { struct SoundFontBank; }
 
-class SoundFontSection : public SynthSection, public FileDragAndDropTarget, private AsyncUpdater, private Timer {
+class SoundFontSection : public SynthSection, public FileDragAndDropTarget,
+                        public TransposeQuantizeButton::Listener, private AsyncUpdater, private Timer {
   public:
     explicit SoundFontSection(int index);
     ~SoundFontSection() override;
@@ -17,6 +20,11 @@ class SoundFontSection : public SynthSection, public FileDragAndDropTarget, priv
     void setAllValues(vital::control_map& controls) override;
     void setFilterAvailability(int mask) { filter_mask_ = mask; }
     void toggleFilterInput(int index, bool enabled);
+    void loadFile(const File& file) override;
+    File getCurrentFile() override;
+    void browseExternalFile();
+    void selectBrowserProgram(int program);
+    void quantizeUpdated() override;
     bool isInterestedInFileDrag(const StringArray& files) override;
     void filesDropped(const StringArray& files, int x, int y) override;
     std::function<void(int)> onDestinationChanged;
@@ -53,7 +61,9 @@ class SoundFontSection : public SynthSection, public FileDragAndDropTarget, priv
     OpenGlShapeButton fixed_ { "Fixed Mapping Key" };
     SynthSlider transpose_, tune_, level_, pan_, trim_, position_;
     std::unique_ptr<SoundFontWaveform> waveform_;
-    Component::SafePointer<Component> browser_;
+    TransposeQuantizeButton transpose_snap_;
+    std::shared_ptr<const vital::SoundFontBank> preview_bank_;
+    std::unique_ptr<FileChooser> picker_;
     int selected_program_ = 0;
     int fixed_key_ = -1;
     int destination_ = 3;

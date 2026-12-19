@@ -58,6 +58,7 @@ namespace vital {
       Wavetable* getWavetable(int index) { return producers_->getWavetable(index); }
       Sample* getSample(int index = 0) { return producers_->getSample(index); }
       SoundFontModule* getSoundFont(int index) { return producers_->getSoundFont(index); }
+      WaveformPlayheads getWaveformPlayheads(int index, bool soundfont) const;
       LineGenerator* getLfoSource(int index) { return &lfo_sources_[index]; }
       Output* getDirectOutput() { return getAccumulatedOutput(direct_output_->output()); }
 
@@ -72,6 +73,15 @@ namespace vital {
       }
 
     private:
+      void captureVoiceOutputs(poly_mask active_mask) override;
+      void publishWaveformPlayheads();
+      struct PublishedPlayheads {
+        std::array<std::atomic<float>, kMaxPolyphony> positions {};
+        std::atomic<int> count { 0 };
+      };
+      std::array<WaveformPlayheads, kNumSamplers + kNumSoundFonts> block_playheads_ {};
+      std::array<PublishedPlayheads, kNumSamplers + kNumSoundFonts> waveform_playheads_ {};
+
       void createNoteArticulation();
       void createProducers();
       void createModulators();

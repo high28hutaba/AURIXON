@@ -292,13 +292,12 @@ void SampleSection::resized() {
   int text_component_height = destination_selector_->getY() - top_row_y - widget_margin;
   const int pitch_left = pitch_x + widget_margin;
   const int pitch_right = pitch_x + pitch_width - widget_margin;
-  const int pitch_gap = jmax(6, 2 * widget_margin);
-  const int pitch_control = jlimit(0, text_component_height, (pitch_right - pitch_left - pitch_gap) / 2);
+  const int pitch_control = jmax(0, (pitch_right - pitch_left) * 3 / 10);
   transpose_->setBounds(pitch_left, top_row_y, pitch_control, text_component_height);
   tune_->setBounds(pitch_right - pitch_control, top_row_y, pitch_control, text_component_height);
-  transpose_quantize_button_->setBounds(pitch_left + pitch_control, top_row_y + label_height,
+  transpose_quantize_button_->setBounds(pitch_left + pitch_control, top_row_y + text_component_height / 2 - label_height,
                                         jmax(0, pitch_right - pitch_left - 2 * pitch_control),
-                                        jmax(0, text_component_height - label_height));
+                                        2 * label_height);
 
   placeKnobsInArea(Rectangle<int>(section2_x, 0, level_pan_width, getHeight()), { level_.get(), pan_.get() });
 
@@ -376,7 +375,8 @@ void SampleSection::updateRootTooltip() {
   const float root = sample_ ? sample_->getRootNote() : -1.0f;
   auto_root_->setTooltip(root < 0.0f ? "Auto Root: detect pitch and tune the sample to the played key" :
       "Auto Root: " + MidiMessage::getMidiNoteName(roundToInt(root), true, true, 4));
-  formant_->setTooltip("Preserve the formants of pitched samples when changing note");
+  formant_->setEnabled(root >= 0.0f);
+  formant_->setTooltip(root >= 0.0f ? "Keep Formant" : "Keep Formant needs a detected root note");
 }
 
 void SampleSection::buttonClicked(Button* clicked_button) {

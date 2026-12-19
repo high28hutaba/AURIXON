@@ -53,7 +53,7 @@ namespace vital {
   class SoundFontModule : public SynthModule {
     public:
       enum { kEvent, kMidi, kKey, kVelocity, kActiveVoices, kNumInputs };
-      enum { kRaw, kLevelled, kNumOutputs };
+      enum { kRaw, kLevelled, kPlayhead, kNumOutputs };
 
       explicit SoundFontModule(int index);
       unsigned getPlayhead() const {
@@ -109,6 +109,7 @@ namespace vital {
       Value* on_ = nullptr;
       Value* program_ = nullptr;
       Value* auto_level_ = nullptr;
+      Value* transpose_quantize_ = nullptr;
       Value* fixed_key_ = nullptr;
       Value* keytrack_ = nullptr;
       Value* formant_ = nullptr;

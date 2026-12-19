@@ -48,11 +48,17 @@ class SoundFontWaveform : public OpenGlImageComponent {
 
     void resized() override { redrawImage(true); }
 
-    void setPlayhead(float phase) {
-      phase_ = phase;
-      const int pixel = phase < 0.0f ? -1 : roundToInt(phase * getWidth());
-      if (pixel != last_pixel_) {
-        last_pixel_ = pixel;
+    void setPlayheads(const vital::WaveformPlayheads& positions) {
+      std::array<int, vital::kMaxPolyphony> pixels {};
+      int count = 0;
+      for (int i = 0; i < positions.count; ++i) {
+        const int x = roundToInt(positions.positions[i] * getWidth());
+        if (std::find(pixels.begin(), pixels.begin() + count, x) == pixels.begin() + count)
+          pixels[count++] = x;
+      }
+      if (pixels != playhead_pixels_ || count != playhead_count_) {
+        playhead_pixels_ = pixels;
+        playhead_count_ = count;
         redrawImage(true);
       }
     }
@@ -71,17 +77,16 @@ class SoundFontWaveform : public OpenGlImageComponent {
         const float half = jmax(0.35f, peaks_[i] * centre * 0.84f);
         g.drawLine(x, centre - half, x, centre + half, jmin(1.5f, width));
       }
-      if (phase_ >= 0.0f) {
-        g.setColour(Colours::white.withAlpha(0.85f));
-        g.drawVerticalLine(jlimit(1, getWidth() - 2, roundToInt(phase_ * getWidth())), 2, getHeight() - 2);
-      }
+      g.setColour(Colours::white.withAlpha(0.85f));
+      for (int i = 0; i < playhead_count_; ++i)
+        g.drawVerticalLine(jlimit(1, getWidth() - 2, playhead_pixels_[i]), 2, getHeight() - 2);
     }
 
   private:
     std::shared_ptr<const vital::SoundFontBank> bank_;
     const vital::SoundFontRegion* region_ = nullptr;
-    float phase_ = -1.0f;
-    int last_pixel_ = -1;
+    std::array<int, vital::kMaxPolyphony> playhead_pixels_ {};
+    int playhead_count_ = 0;
     std::array<float, 128> peaks_ {};
 };
 
@@ -117,134 +122,7 @@ namespace {
     return icon;
   }
 
-  class SoundFontLibrary : public Component {
-    struct Column : ListBoxModel {
-      Column(Component& parent, String title) : list(title, this), label({}, title) {
-        label.setColour(Label::textColourId, Colour(0xffc3c3cd));
-        list.setColour(ListBox::backgroundColourId, Colour(0xff1e2026));
-        list.setRowHeight(26);
-        parent.addAndMakeVisible(label);
-        parent.addAndMakeVisible(list);
-      }
-      ~Column() override { list.setModel(nullptr); }
-      int getNumRows() override { return values.size(); }
-      void paintListBoxItem(int row, Graphics& g, int w, int h, bool selected) override {
-        if (selected)
-          g.fillAll(Colour(0xff624e86));
-        g.setColour(Colour(0xffeeeaf5));
-        g.drawFittedText(values[row], 9, 0, w - 16, h, Justification::centredLeft, 1);
-      }
-      void selectedRowsChanged(int row) override { if (onSelect) onSelect(row); }
-      void listBoxItemDoubleClicked(int row, const MouseEvent&) override { returnKeyPressed(row); }
-      void returnKeyPressed(int row) override { if (onOpen) onOpen(row); }
-      void setBounds(Rectangle<int> area) {
-        label.setBounds(area.removeFromTop(24));
-        list.setBounds(area);
-      }
-      void setValues(StringArray new_values) {
-        list.deselectAllRows();
-        values = std::move(new_values);
-        list.updateContent();
-        list.repaint();
-      }
-      ListBox list;
-      Label label;
-      StringArray values;
-      std::function<void(int)> onSelect, onOpen;
-    };
 
-    public:
-      SoundFontLibrary(std::function<void(const File&)> select_file,
-                       std::function<void(std::shared_ptr<const vital::SoundFontBank>, int)> apply)
-          : folders_(*this, "Folder"), files_(*this, "SoundFont"), programs_(*this, "Program"),
-            select_file_(std::move(select_file)), apply_(std::move(apply)) {
-        addAndMakeVisible(explorer_);
-        addAndMakeVisible(choose_);
-        explorer_.setTooltip("Open an SF2 or SFZ file in the system file picker");
-        std::set<File> directories;
-        for (const auto& library : LoadSave::getDirectories("Soundfonts")) {
-          for (const auto& file : library.findChildFiles(File::findFiles, true, "*.sf2;*.sfz"))
-            directories.insert(file.getParentDirectory());
-        }
-        const auto user = SynthBase::getSoundFontDirectory();
-        directories.insert(user);
-        StringArray folder_names;
-        for (const auto& directory : directories) {
-          folder_paths_.add(directory);
-          folder_names.add(directory == user ? "User / Soundfonts" :
-                           directory.getRelativePathFrom(LoadSave::getDataDirectory()));
-        }
-        folders_.setValues(std::move(folder_names));
-        folders_.onSelect = [this](int row) {
-          const auto directory = folder_paths_[row];
-          file_paths_.clear();
-          if (directory.isDirectory())
-            directory.findChildFiles(file_paths_, File::findFiles, false, "*.sf2;*.sfz");
-          StringArray names;
-          for (const auto& file : file_paths_)
-            names.add(file.getFileName());
-          files_.setValues(std::move(names));
-        };
-        files_.onSelect = [this](int row) {
-          bank_.reset();
-          programs_.setValues({});
-          choose_.setEnabled(false);
-          select_file_(isPositiveAndBelow(row, file_paths_.size()) ? file_paths_[row] : File());
-        };
-        programs_.onSelect = [this](int row) { choose_.setEnabled(bank_ != nullptr && row >= 0); };
-        programs_.onOpen = [this](int row) {
-          if (!bank_ || row < 0)
-            return;
-          apply_(bank_, row);
-          if (auto* window = findParentComponentOfClass<DialogWindow>())
-            window->exitModalState(0);
-        };
-        choose_.onClick = [this] { programs_.returnKeyPressed(programs_.list.getSelectedRow()); };
-        choose_.setEnabled(false);
-        explorer_.onClick = [this] {
-          const int directory = folders_.list.getSelectedRow();
-          chooser_ = std::make_unique<FileChooser>("Open SoundFont", folder_paths_[directory], "*.sf2;*.sfz");
-          Component::SafePointer<SoundFontLibrary> safe(this);
-          chooser_->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
-                               [safe](const FileChooser& chooser) mutable {
-            if (safe && chooser.getResult().existsAsFile())
-              safe->select_file_(chooser.getResult());
-          });
-        };
-        setSize(700, 410);
-        folders_.list.selectRow(folder_paths_.indexOf(user));
-      }
-
-      void showBank(std::shared_ptr<const vital::SoundFontBank> bank, int program) {
-        StringArray names;
-        if (bank) {
-          for (const auto& entry : bank->programs)
-            names.add(entry.name);
-        }
-        programs_.setValues(std::move(names));
-        bank_ = std::move(bank);
-        programs_.list.selectRow(program);
-      }
-
-      void resized() override {
-        auto area = getLocalBounds().reduced(10);
-        auto bar = area.removeFromTop(30);
-        explorer_.setBounds(bar.removeFromLeft(116));
-        choose_.setBounds(bar.removeFromRight(140));
-        area.removeFromTop(5);
-        folders_.setBounds(area.removeFromLeft(getWidth() / 4).withTrimmedRight(5));
-        files_.setBounds(area.removeFromLeft(area.getWidth() / 2).withTrimmedRight(5));
-        programs_.setBounds(area);
-      }
-    private:
-      Column folders_, files_, programs_;
-      TextButton explorer_ { "Explorer…" }, choose_ { "Load Program" };
-      Array<File> folder_paths_, file_paths_;
-      std::function<void(const File&)> select_file_;
-      std::function<void(std::shared_ptr<const vital::SoundFontBank>, int)> apply_;
-      std::shared_ptr<const vital::SoundFontBank> bank_;
-      std::unique_ptr<FileChooser> chooser_;
-  };
 }
 
 SoundFontSection::SoundFontSection(int index) : SynthSection("SoundFont " + String(index + 1)),
@@ -255,6 +133,9 @@ SoundFontSection::SoundFontSection(int index) : SynthSection("SoundFont " + Stri
     pan_(prefix_ + "pan"), trim_(prefix_ + "trim"), position_(prefix_ + "position") {
   setSkinOverride(Skin::kSample);
   addButton(&on_);
+  addOpenGlComponent(&transpose_snap_);
+  transpose_snap_.setTooltip("Transpose Snap");
+  transpose_snap_.addQuantizeListener(this);
   setActivator(&on_);
   for (auto* button : { &name_, &route_, &auto_level_ })
     addButton(button);
@@ -305,9 +186,6 @@ SoundFontSection::SoundFontSection(int index) : SynthSection("SoundFont " + Stri
 
 SoundFontSection::~SoundFontSection() {
   stopTimer();
-  if (auto* browser = browser_.getComponent())
-    if (auto* window = browser->findParentComponentOfClass<DialogWindow>())
-      window->exitModalState(0);
   if (loader_)
     loader_->removeAllJobs(true, -1);
   cancelPendingUpdate();
@@ -324,8 +202,10 @@ void SoundFontSection::resized() {
   route_previous_.setBounds(route_.getBounds().withWidth(row));
   route_next_.setBounds(route_.getBounds().withLeft(route_.getRight() - row));
   pitch.removeFromTop(row);
-  transpose_.setBounds(pitch.removeFromLeft(pitch.getWidth() / 2).reduced(margin));
-  tune_.setBounds(pitch.reduced(margin));
+  const int pitch_side = pitch.getWidth() * 3 / 10;
+  transpose_.setBounds(pitch.removeFromLeft(pitch_side));
+  tune_.setBounds(pitch.removeFromRight(pitch_side));
+  transpose_snap_.setBounds(pitch.withSizeKeepingCentre(pitch.getWidth(), jmin(pitch.getHeight(), 2 * row)));
   auto icons = content.removeFromRight(content.getWidth() / 6);
   const int icon_height = icons.getHeight() / 3;
   for (const auto& pair : { std::make_pair(&keytrack_, &random_), std::make_pair(&loop_, &bounce_),
@@ -371,13 +251,14 @@ void SoundFontSection::paintBackground(Graphics& g) {
 void SoundFontSection::setAllValues(vital::control_map& controls) {
   SynthSection::setAllValues(controls);
   ++load_request_;
+  preview_bank_.reset();
+  transpose_snap_.setValue(int(controls.at(prefix_ + "transpose_quantize")->value()));
   selected_program_ = int(controls.at(prefix_ + "program")->value());
   destination_ = int(controls.at(prefix_ + "destination")->value());
   fixed_key_ = int(controls.at(prefix_ + "fixed_key")->value());
-  if (auto* browser = browser_.getComponent())
-    if (auto* window = browser->findParentComponentOfClass<DialogWindow>())
-      window->exitModalState(0);
   refresh();
+  if (auto* full = findParentComponentOfClass<FullInterface>())
+    full->updateSoundFontPrograms(this, {}, -1);
 }
 
 void SoundFontSection::refresh() {
@@ -395,6 +276,9 @@ void SoundFontSection::refresh() {
                             "Fixed Mapping Key: play one mapped sound on every key");
   keytrack_.setEnabled(fixed);
   formant_.setEnabled(fixed);
+  keytrack_.setTooltip(fixed ? "Key Tracking: transpose the fixed sample with the keyboard" :
+                             "Key Tracking requires a Fixed Mapping Key");
+  formant_.setTooltip(fixed ? "Keep Formant" : "Keep Formant requires a Fixed Mapping Key");
   route_.setText(strings::kDestinationNames[destination_]);
   if (onDestinationChanged)
     onDestinationChanged(destination_);
@@ -426,36 +310,66 @@ void SoundFontSection::timerCallback() {
       region = &program.regions.front();
   }
   waveform_->setRegion(bank, region);
-  const bool playing = (packed & 65535u) != 0;
-  waveform_->setPlayhead(playing && region ? ((packed & 65535u) - 1) / 65534.0f : -1.0f);
+  waveform_->setPlayheads(region ? synth->getWaveformPlayheads(index_, true) : vital::WaveformPlayheads {});
 }
 
 void SoundFontSection::browse() {
-  if (auto* existing = browser_.getComponent()) {
-    if (auto* window = existing->findParentComponentOfClass<DialogWindow>())
-      window->toFront(true);
+  auto* gui = findParentComponentOfClass<SynthGuiInterface>();
+  auto* full = findParentComponentOfClass<FullInterface>();
+  if (!gui || !full)
+    return;
+  preview_bank_ = gui->getSynth()->getSoundFont(index_);
+  const auto directory = SynthBase::getSoundFontDirectory();
+  directory.createDirectory();
+  showPopupBrowser(this, {name_.getRight(), name_.getY(), roundToInt(690 * size_ratio_),
+                          roundToInt(400 * size_ratio_)},
+                   {}, "*.sf2;*.sfz", "Soundfonts", "additional_soundfont_folders");
+  if (preview_bank_)
+    full->updateSoundFontPrograms(this, preview_bank_->programs, selected_program_);
+}
+
+File SoundFontSection::getCurrentFile() {
+  if (preview_bank_)
+    return preview_bank_->file;
+  if (auto* gui = findParentComponentOfClass<SynthGuiInterface>()) {
+    if (const auto bank = gui->getSynth()->getSoundFont(index_))
+      return bank->file;
+  }
+  return {};
+}
+
+void SoundFontSection::loadFile(const File& file) {
+  if (preview_bank_ && preview_bank_->file == file) {
+    ++load_request_;
+    if (auto* full = findParentComponentOfClass<FullInterface>())
+      full->updateSoundFontPrograms(this, preview_bank_->programs, selected_program_);
     return;
   }
-  Component::SafePointer<SoundFontSection> safe(this);
-  auto* browser = new SoundFontLibrary([safe](const File& file) mutable {
-    if (safe)
-      safe->queueLoad(file, 0, false);
-  }, [safe](std::shared_ptr<const vital::SoundFontBank> bank, int program) mutable {
-    if (safe)
-      safe->applyBank(std::move(bank), program);
+  if (auto* full = findParentComponentOfClass<FullInterface>())
+    full->updateSoundFontPrograms(this, {}, -1);
+  queueLoad(file, 0, false);
+}
+
+void SoundFontSection::browseExternalFile() {
+  picker_ = std::make_unique<FileChooser>("Open SoundFont", SynthBase::getSoundFontDirectory(), "*.sf2;*.sfz");
+  const Component::SafePointer<SoundFontSection> safe(this);
+  picker_->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+                       [safe](const FileChooser& picker) {
+    if (auto* section = safe.getComponent()) {
+      if (picker.getResult().existsAsFile())
+        section->loadFile(picker.getResult());
+    }
   });
-  browser_ = browser;
+}
+
+void SoundFontSection::selectBrowserProgram(int program) {
+  if (preview_bank_ && isPositiveAndBelow(program, int(preview_bank_->programs.size())))
+    applyBank(preview_bank_, program);
+}
+
+void SoundFontSection::quantizeUpdated() {
   if (auto* gui = findParentComponentOfClass<SynthGuiInterface>())
-    browser->showBank(gui->getSynth()->getSoundFont(index_), selected_program_);
-  DialogWindow::LaunchOptions options;
-  options.dialogTitle = "SoundFont Library";
-  options.dialogBackgroundColour = Colour(0xff292a32);
-  options.componentToCentreAround = findParentComponentOfClass<FullInterface>();
-  options.escapeKeyTriggersCloseButton = true;
-  options.useNativeTitleBar = true;
-  options.resizable = true;
-  options.content.setOwned(browser);
-  options.launchAsync();
+    gui->getSynth()->valueChangedInternal(prefix_ + "transpose_quantize", transpose_snap_.getValue());
 }
 
 void SoundFontSection::queueLoad(const File& file, int program, bool commit) {
@@ -495,8 +409,11 @@ void SoundFontSection::handleAsyncUpdate() {
   }
   else if (loaded.commit)
     applyBank(std::move(loaded.bank), loaded.program);
-  else if (auto* browser = dynamic_cast<SoundFontLibrary*>(browser_.getComponent()))
-    browser->showBank(std::move(loaded.bank), loaded.program);
+  else {
+    preview_bank_ = std::move(loaded.bank);
+    if (auto* full = findParentComponentOfClass<FullInterface>())
+      full->updateSoundFontPrograms(this, preview_bank_->programs, -1);
+  }
 }
 
 void SoundFontSection::applyBank(std::shared_ptr<const vital::SoundFontBank> bank, int program) {

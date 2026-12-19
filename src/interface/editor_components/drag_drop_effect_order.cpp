@@ -703,13 +703,15 @@ void DragDropEffectOrder::paintBackground(Graphics& g) {
   g.setColour(kRackText);
   g.setFont(Fonts::instance()->proportional_regular().withPointHeight(12.0f));
   String title = "EFFECTS";
-  g.drawText(title, padding, 8, width - 2 * padding - 70, 18, Justification::centredLeft);
-
-  int title_width = Fonts::instance()->proportional_regular().withPointHeight(12.0f)
-                        .getStringWidth(title);
-  g.setColour(kRackAccent);
-  g.drawText("(" + String((int)chain_.size()) + ")", padding + title_width + 6, 8, 60, 18,
-             Justification::centredLeft);
+  const int header_width = std::max(0, bypassBounds().getX() - 2 * padding);
+  const auto title_bounds = Rectangle<int>(padding, 8, header_width, 18);
+  g.drawFittedText(title, title_bounds, Justification::centredLeft, 1);
+  const int title_width = g.getCurrentFont().getStringWidth(title);
+  if (header_width >= title_width + 30) {
+    g.setColour(kRackAccent);
+    g.drawText("(" + String(int(chain_.size())) + ")", padding + title_width + 6, 8,
+               header_width - title_width - 6, 18, Justification::centredLeft);
+  }
 
   // Chain-wide bypass and mix sit above the rows: they are part of the rack, not
   // of any single effect.

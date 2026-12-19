@@ -734,6 +734,9 @@ namespace vital {
           details.default_value = 0;
         add_new(details, prefix + property, label + details.display_name);
       }
+      add_new(details_lookup_.at("sample_transpose_quantize"), prefix + "transpose_quantize",
+              label + "Transpose Snap");
+      details_lookup_.at(prefix + "transpose_quantize").version_added = 0x030100;
       auto key = program;
       key.min = -1;
       key.max = 127;

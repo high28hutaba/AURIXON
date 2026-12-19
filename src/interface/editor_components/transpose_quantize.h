@@ -67,7 +67,7 @@ class TransposeQuantizeCallOut : public SynthSection {
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TransposeQuantizeCallOut)
 };
 
-class TransposeQuantizeButton : public OpenGlImageComponent, public TransposeQuantizeCallOut::Listener {
+class TransposeQuantizeButton : public OpenGlImageComponent, public TransposeQuantizeCallOut::Listener, public SettableTooltipClient {
   public:
     class Listener {
       public:

@@ -405,7 +405,7 @@ void EffectsInterface::redoBackgroundImage() {
 }
 
 void EffectsInterface::resized() {
-  static constexpr float kEffectOrderWidthPercent = 0.2f;
+  static constexpr float kEffectOrderWidthPercent = 0.28f;
 
   ScopedLock lock(open_gl_critical_section_);
 
@@ -424,7 +424,9 @@ void EffectsInterface::resized() {
     scroll_bar_->setVisible(true);
     scroll_bar_->getGlComponent()->setVisible(true);
 
-    int order_width = getWidth() * kEffectOrderWidthPercent;
+    const int order_width = std::min(int(getWidth() * 0.36f),
+                                     std::max(roundToInt(180.0f * size_ratio_),
+                                              roundToInt(getWidth() * kEffectOrderWidthPercent)));
     effect_order_->setSizeRatio(size_ratio_);
     effect_order_->setBounds(0, 0, order_width, getHeight());
     int viewport_x = order_width + large_padding - shadow_width;

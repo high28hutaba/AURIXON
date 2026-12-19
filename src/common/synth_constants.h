@@ -81,6 +81,10 @@ namespace vital {
   constexpr int kNumFormants = 4;
   constexpr int kNumChannels = 2;
   constexpr int kMaxPolyphony = 33;
+  struct WaveformPlayheads {
+    std::array<float, kMaxPolyphony> positions {};
+    int count = 0;
+  };
   constexpr int kMaxActivePolyphony = 32;
   constexpr int kLfoDataResolution = 2048;
   constexpr int kMaxModulationConnections = 64;

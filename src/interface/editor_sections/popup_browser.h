@@ -97,6 +97,7 @@ class PopupList : public SynthSection, ScrollBar::Listener {
     }
     void showSelected(bool show) { show_selected_ = show; }
     void select(int select);
+    void scrollToSelection();
 
   private:
     int getViewPosition() {
@@ -113,6 +114,8 @@ class PopupList : public SynthSection, ScrollBar::Listener {
     bool show_selected_;
 
     float view_position_;
+    int cached_first_row_ = 0;
+    std::mutex row_cache_lock_;
     std::unique_ptr<OpenGlScrollBar> scroll_bar_;
     OpenGlImage rows_;
     OpenGlQuad highlight_;
@@ -410,6 +413,7 @@ class RackCardSelector : public SynthSection, private Timer {
 };
 
 class PopupBrowser : public SynthSection,
+                     public PopupList::Listener,
                      public SelectionList::Listener,
                      public TextEditor::Listener,
                      public KeyListener,
@@ -442,6 +446,9 @@ class PopupBrowser : public SynthSection,
     void loadPresets(std::vector<File> directories, const String& extensions,
                      const std::string& passthrough_name, const std::string& additional_folders_name);
 
+    void setProgramChoices(SynthSection* owner, const PopupItems& items);
+    void newSelection(PopupList* list, int id, int index) override;
+
     void setOwner(SynthSection* owner) {
       owner_ = owner;
       if (owner_)
@@ -456,6 +463,9 @@ class PopupBrowser : public SynthSection,
     OpenGlQuad border_;
     OpenGlQuad horizontal_divider_;
     OpenGlQuad vertical_divider_;
+    OpenGlQuad program_divider_ { Shaders::kColorFragment };
+    std::unique_ptr<PopupList> program_list_;
+    PopupItems programs_;
 
     std::unique_ptr<SelectionList> folder_list_;
     std::unique_ptr<SelectionList> selection_list_;

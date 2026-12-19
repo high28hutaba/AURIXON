@@ -187,6 +187,7 @@ int TransposeQuantizeCallOut::getHoverIndex(const MouseEvent& e) {
 
 TransposeQuantizeButton::TransposeQuantizeButton() : OpenGlImageComponent("Transpose Quantize"),
                                                      global_snap_(false), hover_(false) {
+  setTooltip("Transpose Snap");
   for (int i = 0; i < vital::kNotesPerOctave; ++i)
     selected_[i] = false;
 }

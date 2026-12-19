@@ -81,6 +81,7 @@ class SynthBase : public MidiManager::Listener {
     void setSoundFont(std::shared_ptr<const vital::SoundFontBank> bank, int index = 0);
     static File getSoundFontDirectory();
     unsigned getSoundFontPlayhead(int index);
+    vital::WaveformPlayheads getWaveformPlayheads(int index, bool soundfont) const;
     LineGenerator* getLfoSource(int index);
 
     int getSampleRate();

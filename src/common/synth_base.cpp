@@ -303,6 +303,10 @@ std::shared_ptr<const vital::SoundFontBank> SynthBase::getSoundFont(int index) {
   return engine_->getSoundFont(index)->getBank();
 }
 
+vital::WaveformPlayheads SynthBase::getWaveformPlayheads(int index, bool soundfont) const {
+  return engine_->getWaveformPlayheads(index, soundfont);
+}
+
 unsigned SynthBase::getSoundFontPlayhead(int index) {
   return engine_->getSoundFont(index)->getPlayhead();
 }

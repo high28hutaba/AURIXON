@@ -864,6 +864,10 @@ namespace vital {
     return voice_handler_->getSample(index);
   }
 
+  WaveformPlayheads SoundEngine::getWaveformPlayheads(int index, bool soundfont) const {
+    return voice_handler_->getWaveformPlayheads(index, soundfont);
+  }
+
   SoundFontModule* SoundEngine::getSoundFont(int index) {
     return voice_handler_->getSoundFont(index);
   }

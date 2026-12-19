@@ -20,7 +20,7 @@
 #include "synth_gui_interface.h"
 
 SampleViewer::SampleViewer(int slot) : OpenGlLineRenderer(kResolution), bottom_(kResolution),
-                               playheads_(vital::poly_float::kSize, Shaders::kColorFragment),
+                               playheads_(vital::kMaxPolyphony, Shaders::kColorFragment),
                                dragging_overlay_(Shaders::kColorFragment) {
   addAndMakeVisible(bottom_);
   animate_ = false;
@@ -208,12 +208,17 @@ void SampleViewer::render(OpenGlWrapper& open_gl, bool animate) {
   if (animate && isActive() && getWidth() > 0) {
     const float width = 2.0f / getWidth();
     int count = 0;
-    for (int lane = 0; lane < vital::poly_float::kSize; ++lane) {
-      if (sample_phase_output_->isClearValue(encoded_phase[lane]) || voice[lane] <= 0.0f ||
-          (lane % 2 == 1 && std::abs(phase[lane] - phase[lane - 1]) < width * 0.5f))
-        continue;
-      const float left = jlimit(-1.0f, 1.0f - width, -1.0f + 2.0f * phase[lane] - width * 0.5f);
-      playheads_.setQuad(count++, left, -1.0f, width, 2.0f);
+    if (auto* parent = findParentComponentOfClass<SynthGuiInterface>()) {
+      const auto positions = parent->getSynth()->getWaveformPlayheads(sampler_slot_, false);
+      std::array<float, vital::kMaxPolyphony> drawn {};
+      for (int voice_index = 0; voice_index < positions.count; ++voice_index) {
+        const float left = jlimit(-1.0f, 1.0f - width, -1.0f + 2.0f * positions.positions[voice_index] - width * 0.5f);
+        const auto same_pixel = [&](float previous) { return std::abs(left - previous) < width; };
+        if (std::any_of(drawn.begin(), drawn.begin() + count, same_pixel))
+          continue;
+        drawn[count] = left;
+        playheads_.setQuad(count++, left, -1.0f, width, 2.0f);
+      }
     }
     if (count > 0) {
       playheads_.setColor(line.withAlpha(0.75f));

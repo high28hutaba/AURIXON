@@ -320,6 +320,7 @@ namespace vital {
       poly_mask alive_mask = constants::kFullMask;
       if (voice_killer_)
         alive_mask = ~utils::getSilentMask(voice_killer_->buffer, num_samples);
+      poly_mask captured = ~constants::kFullMask;
       for (Voice* single_voice : aggregate_voice->voices) {
         bool released = single_voice->state().event == kVoiceOff || single_voice->state().event == kVoiceKill;
         bool alive = (single_voice->voice_mask() & alive_mask).sum();
@@ -329,7 +330,10 @@ namespace vital {
           free_voices_.push_back(single_voice);
           single_voice->markDead();
         }
+        else if (active)
+          captured |= single_voice->voice_mask();
       }
+      captureVoiceOutputs(captured);
     }
 
     combineAccumulatedOutputs(num_samples);

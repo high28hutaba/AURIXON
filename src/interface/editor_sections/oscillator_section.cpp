@@ -834,54 +834,9 @@ void OscillatorSection::buttonClicked(Button* clicked_button) {
     showPopupSelector(this, position, options, [=](int selection) { setSpectralMorphSelected(selection); });
   }
   else if (clicked_button == distortion_type_selector_.get()) {
-    PopupItems options;
-    
-    using Osc = vital::SynthOscillator;
-    for (int i = 0; i < Osc::kFmOscillatorA; ++i) {
-      if (isDistortionMenuSeparator(i))
-        options.addItem(-1, "");
-      options.addItem(i, getDistortionMenuString(i, index_).toStdString());
-    }
-    constexpr int source_count = vital::kSoundFontSourceIndex + vital::kNumSoundFonts;
-    const auto* rack = findParentComponentOfClass<SynthesisInterface>();
-    for (int mode = 0; mode < 2; ++mode) {
-      bool first_source = true;
-      for (int source = 0; source < source_count; ++source) {
-        if (source == index_)
-          continue;
-        const bool oscillator = source < vital::kNumOscillators;
-        const bool soundfont = source >= vital::kSoundFontSourceIndex;
-        const int local = soundfont ? source - vital::kSoundFontSourceIndex :
-                          oscillator ? source : source - vital::kNumOscillators;
-        if (rack && !(soundfont ? rack->hasSoundFont(local) :
-                      oscillator ? rack->hasOscillator(local) : rack->hasSampler(local)))
-          continue;
-        if (first_source) {
-          options.addItem(-1, "");
-          first_source = false;
-        }
-        std::string label = mode ? "RM <- " : "FM <- ";
-        label += std::string(soundfont ? "SoundFont " : oscillator ? "OSC " : "SMP ") +
-                 std::to_string(local + 1);
-        options.addItem(Osc::kNumDistortionTypes + source + mode * source_count, label);
-      }
-    }
-
-    Point<int> position(distortion_type_selector_->getX(), distortion_type_selector_->getBottom());
-    showPopupSelector(this, position, options, [this, source_count](int selection) {
-      if (selection < Osc::kNumDistortionTypes) {
-        if (selection >= 0)
-          setDistortionSelected(selection);
-        return;
-      }
-      const int option = selection - Osc::kNumDistortionTypes;
-      const int source = option % source_count;
-      const bool ring = option >= source_count;
-      const bool sampler = source >= vital::kNumOscillators;
-      const int type = ring ? (sampler ? Osc::kRmSample : Osc::kRmOscillatorA)
-                            : (sampler ? Osc::kFmSample : Osc::kFmOscillatorA);
-      setDistortionSelected(type, source);
-    });
+    const auto options = distortionMenuOptions();
+    const Point<int> position(distortion_type_selector_->getX(), distortion_type_selector_->getBottom());
+    showPopupSelector(this, position, options, [this](int selection) { applyDistortionMenuOption(selection); });
   }
   else if (clicked_button == destination_selector_.get()) {
     PopupItems options;
@@ -926,14 +881,8 @@ void OscillatorSection::buttonClicked(Button* clicked_button) {
     int new_morph_type = (current_spectral_morph_type_ + 1) % vital::SynthOscillator::kNumSpectralMorphTypes;
     setSpectralMorphSelected(new_morph_type);
   }
-  else if (clicked_button == prev_distortion_.get()) {
-    int new_distortion_type = current_distortion_type_ - 1 + vital::SynthOscillator::kNumDistortionTypes;
-    setDistortionSelected(new_distortion_type % vital::SynthOscillator::kNumDistortionTypes);
-  }
-  else if (clicked_button == next_distortion_.get()) {
-    int new_distortion_type = (current_distortion_type_ + 1) % vital::SynthOscillator::kNumDistortionTypes;
-    setDistortionSelected(new_distortion_type);
-  }
+  else if (clicked_button == prev_distortion_.get() || clicked_button == next_distortion_.get())
+    stepDistortionMenu(clicked_button == next_distortion_.get() ? 1 : -1);
   else
     SynthSection::buttonClicked(clicked_button);
 }
@@ -1177,6 +1126,77 @@ int OscillatorSection::getFirstModulationSource() const {
   if (modulation_source_ >= 0 && modulation_source_ < vital::kNumOscillators && modulation_source_ != index_)
     return modulation_source_;
   return vital::ProducersModule::getFirstModulationIndex(index_);
+}
+
+PopupItems OscillatorSection::distortionMenuOptions() const {
+  PopupItems options;
+  using Osc = vital::SynthOscillator;
+  for (int i = 0; i < Osc::kFmOscillatorA; ++i) {
+    if (isDistortionMenuSeparator(i))
+      options.addItem(-1, "");
+    options.addItem(i, getDistortionMenuString(i, index_).toStdString());
+  }
+  constexpr int source_count = vital::kSoundFontSourceIndex + vital::kNumSoundFonts;
+  const auto* rack = findParentComponentOfClass<SynthesisInterface>();
+  for (int mode = 0; mode < 2; ++mode) {
+    bool first_source = true;
+    for (int source = 0; source < source_count; ++source) {
+      if (source == index_)
+        continue;
+      const bool oscillator = source < vital::kNumOscillators;
+      const bool soundfont = source >= vital::kSoundFontSourceIndex;
+      const int local = soundfont ? source - vital::kSoundFontSourceIndex :
+                        oscillator ? source : source - vital::kNumOscillators;
+      if (rack && !(soundfont ? rack->hasSoundFont(local) :
+                    oscillator ? rack->hasOscillator(local) : rack->hasSampler(local)))
+        continue;
+      if (first_source) {
+        options.addItem(-1, "");
+        first_source = false;
+      }
+      std::string label = mode ? "RM <- " : "FM <- ";
+      label += std::string(soundfont ? "SoundFont " : oscillator ? "OSC " : "SMP ") +
+               std::to_string(local + 1);
+      options.addItem(Osc::kNumDistortionTypes + source + mode * source_count, label);
+    }
+  }
+  return options;
+}
+
+void OscillatorSection::applyDistortionMenuOption(int selection) {
+  using Osc = vital::SynthOscillator;
+  constexpr int source_count = vital::kSoundFontSourceIndex + vital::kNumSoundFonts;
+  if (selection < Osc::kNumDistortionTypes) {
+    if (selection >= 0)
+      setDistortionSelected(selection);
+    return;
+  }
+  const int option = selection - Osc::kNumDistortionTypes;
+  const int source = option % source_count;
+  const bool ring = option >= source_count;
+  const bool sampler = source >= vital::kNumOscillators;
+  const int type = ring ? (sampler ? Osc::kRmSample : Osc::kRmOscillatorA)
+                        : (sampler ? Osc::kFmSample : Osc::kFmOscillatorA);
+  setDistortionSelected(type, source);
+}
+
+void OscillatorSection::stepDistortionMenu(int direction) {
+  using Osc = vital::SynthOscillator;
+  constexpr int source_count = vital::kSoundFontSourceIndex + vital::kNumSoundFonts;
+  int current = current_distortion_type_;
+  if (current >= Osc::kFmOscillatorA) {
+    const bool ring = current == Osc::kRmOscillatorA || current == Osc::kRmOscillatorB || current == Osc::kRmSample;
+    current = modulation_source_ < 0 ? -1 :
+        Osc::kNumDistortionTypes + modulation_source_ + (ring ? source_count : 0);
+  }
+  std::vector<int> visible;
+  for (const auto& item : distortionMenuOptions().items)
+    if (item.id >= 0)
+      visible.push_back(item.id);
+  const int count = static_cast<int>(visible.size());
+  const auto selected = std::find(visible.begin(), visible.end(), current);
+  const int offset = selected == visible.end() ? (direction > 0 ? -1 : 0) : int(selected - visible.begin());
+  applyDistortionMenuOption(visible[(offset + direction + count) % count]);
 }
 
 void OscillatorSection::setDistortionSelected(int selection, int source) {

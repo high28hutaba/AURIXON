@@ -87,6 +87,7 @@ namespace vital {
       Wavetable* getWavetable(int index);
       Sample* getSample(int index = 0);
       SoundFontModule* getSoundFont(int index);
+      WaveformPlayheads getWaveformPlayheads(int index, bool soundfont) const;
       LineGenerator* getLfoSource(int index);
       int getArpStep();
       int getArpNote();

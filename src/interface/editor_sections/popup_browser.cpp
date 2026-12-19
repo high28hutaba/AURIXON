@@ -15,6 +15,7 @@
  */
 
 #include "popup_browser.h"
+#include "soundfont_section.h"
 
 #include "skin.h"
 #include "fonts.h"
@@ -237,6 +238,7 @@ void PopupList::select(int selection) {
   for (int i = 0; i < selections_.size(); ++i)
     selections_.items[i].selected = false;
   selections_.items[selected_].selected = true;
+  scrollToSelection();
 
   for (Listener* listener : listeners_)
     listener->newSelection(this, selections_.items[selection].id, selection);
@@ -252,16 +254,19 @@ void PopupList::initOpenGlComponents(OpenGlWrapper& open_gl) {
 }
 
 void PopupList::redoImage() {
-  if (getWidth() <= 0 || getHeight() <= 0)
+  const int row = getRowHeight();
+  if (getWidth() <= 0 || getHeight() <= 0 || row <= 0)
     return;
 
   int mult = getPixelMultiple();
-  int row_height = getRowHeight() * mult;
+  int row_height = row * mult;
   int image_width = getWidth() * mult;
 
   Colour text_color = findColour(Skin::kTextComponentText, true);
   Colour lighten = findColour(Skin::kLightenScreen, true);
-  int image_height = std::max(row_height * selections_.size(), getHeight());
+  const int first = getViewPosition() / row;
+  const int last = std::min(first + (getHeight() + row - 1) / row + 1, selections_.size());
+  const int image_height = std::max(row_height, (last - first) * row_height);
   Image rows_image(Image::ARGB, image_width, image_height, true);
   Graphics g(rows_image);
   g.setColour(text_color);
@@ -269,18 +274,21 @@ void PopupList::redoImage() {
 
   int padding = getTextPadding();
   int width = (getWidth() - 2 * padding) * mult;
-  for (int i = 0; i < selections_.size(); ++i) {
+  for (int i = first; i < last; ++i) {
+    const int offset = i - first;
     if (selections_.items[i].id < 0) {
       g.setColour(lighten);
-      int y = row_height * (i + 0.5f);
+      int y = row_height * (offset + 0.5f);
       g.drawRect(padding, y, width, 1);
     }
     else {
       g.setColour(text_color);
       String name = selections_.items[i].name;
-      g.drawText(name, padding, row_height * i, width, row_height, Justification::centredLeft, true);
+      g.drawText(name, padding, row_height * offset, width, row_height, Justification::centredLeft, true);
     }
   }
+  const std::lock_guard<std::mutex> lock(row_cache_lock_);
+  cached_first_row_ = first;
   rows_.setOwnImage(rows_image);
 }
 
@@ -295,20 +303,25 @@ void PopupList::moveQuadToRow(OpenGlQuad& quad, int row) {
 }
 
 void PopupList::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) {
+  if (getWidth() <= 0 || getHeight() <= 0)
+    return;
   Rectangle<int> view_bounds(getLocalBounds());
   OpenGlComponent::setViewPort(this, view_bounds, open_gl);
 
-  float image_width = vital::utils::nextPowerOfTwo(getWidth());
-  float image_height = vital::utils::nextPowerOfTwo(rows_.getImageHeight());
-  float width_ratio = image_width / getWidth();
-  float height_ratio = image_height / (getPixelMultiple() * getHeight());
-  float y_offset = 2.0f * getViewPosition() / getHeight();
+  {
+    const std::lock_guard<std::mutex> lock(row_cache_lock_);
+    float image_width = vital::utils::nextPowerOfTwo(getWidth());
+    float image_height = vital::utils::nextPowerOfTwo(rows_.getImageHeight());
+    float width_ratio = image_width / getWidth();
+    float height_ratio = image_height / (getPixelMultiple() * getHeight());
+    float y_offset = 2.0f * (getViewPosition() - cached_first_row_ * getRowHeight()) / getHeight();
 
-  rows_.setTopLeft(-1.0f, 1.0f + y_offset);
-  rows_.setTopRight(2.0f * width_ratio - 1.0f, 1.0f + y_offset);
-  rows_.setBottomLeft(-1.0f, 1.0f + y_offset - 2.0f * height_ratio);
-  rows_.setBottomRight(2.0f * width_ratio - 1.0f, 1.0f + y_offset - 2.0f * height_ratio);
-  rows_.drawImage(open_gl);
+    rows_.setTopLeft(-1.0f, 1.0f + y_offset);
+    rows_.setTopRight(2.0f * width_ratio - 1.0f, 1.0f + y_offset);
+    rows_.setBottomLeft(-1.0f, 1.0f + y_offset - 2.0f * height_ratio);
+    rows_.setBottomRight(2.0f * width_ratio - 1.0f, 1.0f + y_offset - 2.0f * height_ratio);
+    rows_.drawImage(open_gl);
+  }
 
   if (hovered_ >= 0) {
     moveQuadToRow(hover_, hovered_);
@@ -338,6 +351,22 @@ void PopupList::destroyOpenGlComponents(OpenGlWrapper& open_gl) {
 void PopupList::resetScrollPosition() {
   view_position_ = 0;
   setScrollBarRange();
+  redoImage();
+}
+
+void PopupList::scrollToSelection() {
+  if (selected_ < 0 || getHeight() <= 0)
+    return;
+  const int top = selected_ * getRowHeight();
+  const int bottom = top + getRowHeight();
+  if (top < getViewPosition())
+    view_position_ = top;
+  else if (bottom > getViewPosition() + getHeight())
+    view_position_ = bottom - getHeight();
+  else
+    return;
+  setScrollBarRange();
+  redoImage();
 }
 
 void PopupList::mouseWheelMove(const MouseEvent& e, const MouseWheelDetails& wheel) {
@@ -347,10 +376,14 @@ void PopupList::mouseWheelMove(const MouseEvent& e, const MouseWheelDetails& whe
   int scrollable_range = getScrollableRange();
   view_position_ = std::min(view_position_, 1.0f * scrollable_range - scaled_height);
   setScrollBarRange();
+  if (getViewPosition() / std::max(1, getRowHeight()) != cached_first_row_)
+    redoImage();
 }
 
 void PopupList::scrollBarMoved(ScrollBar* scroll_bar, double range_start) {
   view_position_ = range_start;
+  if (getViewPosition() / std::max(1, getRowHeight()) != cached_first_row_)
+    redoImage();
 }
 
 void PopupList::setScrollBarRange() {
@@ -928,6 +961,7 @@ void SelectionList::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate)
   Rectangle<int> view_bounds(getLocalBounds());
   OpenGlComponent::setViewPort(this, view_bounds, open_gl);
 
+  rows_.lock();
   float image_width = vital::utils::nextPowerOfTwo(getWidth());
   float image_height = vital::utils::nextPowerOfTwo(row_height);
   float width_ratio = image_width / getWidth();
@@ -1416,7 +1450,16 @@ PopupBrowser::PopupBrowser() : SynthSection("Popup Browser"),
   selection_list_->addListener(this);
   addSubSection(selection_list_.get());
   selection_list_->setAlwaysOnTop(true);
-                                 
+
+  addOpenGlComponent(&program_divider_);
+  program_list_ = std::make_unique<PopupList>();
+  program_list_->addListener(this);
+  program_list_->showSelected(true);
+  addSubSection(program_list_.get());
+  program_list_->setAlwaysOnTop(true);
+  program_list_->setVisible(false);
+  program_divider_.setVisible(false);
+
   for (int i = 0; i < 4; ++i) {
     addAndMakeVisible(closing_areas_[i]);
     closing_areas_[i].addListener(this);
@@ -1498,9 +1541,12 @@ void PopupBrowser::resized() {
     search_box_->setColour(TextEditor::highlightColourId, findColour(Skin::kTextEditorSelection, true));
   }
 
-  int selection_list_width = browser_bounds_.getWidth() * kBrowseWidthRatio;
+  const bool soundfont = library_category_ == "Soundfonts";
+  const int total_width = browser_bounds_.getWidth();
+  const int program_width = soundfont ? total_width * 38 / 100 : 0;
+  const int folder_list_width = soundfont ? total_width / 4 : int(total_width * kBrowseWidthRatio);
+  const int selection_list_width = total_width - folder_list_width - program_width;
   int top_height = kTopHeight * size_ratio_;
-  int folder_list_width = browser_bounds_.getWidth() - selection_list_width;
   int list_height = browser_bounds_.getHeight() - top_height - 2;
   int x = browser_bounds_.getX();
   int y = browser_bounds_.getY();
@@ -1509,6 +1555,10 @@ void PopupBrowser::resized() {
   selection_list_->setBounds(x + folder_list_width, y + top_height + 1, selection_list_width - 3, list_height);
   horizontal_divider_.setBounds(x + 1, y + top_height - 1, browser_bounds_.getWidth() - 2, 1);
   vertical_divider_.setBounds(x + folder_list_width, y + top_height, 1, list_height);
+  const int program_x = x + folder_list_width + selection_list_width;
+  program_list_->setBounds(program_x + 1, y + top_height + 1, std::max(0, program_width - 3), list_height);
+  program_divider_.setBounds(program_x, y + top_height, 1, list_height);
+  program_divider_.setColor(border);
 
   int padding = getPadding();
   int text_height = top_height - 2 * padding;
@@ -1566,6 +1616,11 @@ void PopupBrowser::allSelected() {
       folder.findChildFiles(files, File::findFiles, true, extensions_);
   }
 
+  if (library_category_ == "Soundfonts" && owner_) {
+    const auto selected = owner_->getCurrentFile();
+    if (selected.existsAsFile())
+      files.addIfNotAlreadyThere(selected);
+  }
   selection_list_->setSelections(files);
   selection_list_->resetScrollPosition();
 }
@@ -1626,14 +1681,23 @@ void PopupBrowser::closingAreaClicked(PopupClosingArea* closing_area, const Mous
 void PopupBrowser::checkNoContent() {
   if (search_box_)
     search_box_->setVisible(true);
-  download_button_->setText(vital_library_ ? "Library: Legacy" : "Library: AURIXON");
-  const bool wavetable = library_category_ == LoadSave::kWavetableFolderName;
-  random_file_button_->setVisible(wavetable);
-  random_file_button_->getGlComponent()->setVisible(wavetable);
+  const bool soundfont = library_category_ == "Soundfonts";
+  download_button_->setText(soundfont ? "Explorer" : vital_library_ ? "Library: Legacy" : "Library: AURIXON");
+  const bool can_randomize = soundfont || library_category_ == LoadSave::kWavetableFolderName;
+  random_file_button_->setTooltip(soundfont ? "Choose a random program or SoundFont" :
+                                            "Open a random wavetable from the current results");
+  random_file_button_->setVisible(can_randomize);
+  random_file_button_->getGlComponent()->setVisible(can_randomize);
+  program_list_->setVisible(soundfont);
+  program_divider_.setVisible(soundfont);
   download_button_->setVisible(true);
 }
 
 void PopupBrowser::checkStoreButton() {
+  if (library_category_ == "Soundfonts") {
+    store_button_->setVisible(false);
+    return;
+  }
   if (owner_) {
     std::string author = owner_->getFileAuthor();
     String type = folder_list_->getPassthroughFolderName();
@@ -1649,9 +1713,14 @@ void PopupBrowser::loadPresets(std::vector<File> directories, const String& exte
     library_category_ = passthrough_name;
     own_additional_folders_ = additional_folders_name;
   }
-  const auto roots_name = vital_library_ ? std::string() : own_additional_folders_;
+  const bool legacy = vital_library_ && library_category_ != "Soundfonts";
+  const auto roots_name = legacy ? std::string() : own_additional_folders_;
   if (!library_category_.empty())
-    directories = LoadSave::getLibraryDirectories(library_category_, vital_library_);
+    directories = LoadSave::getLibraryDirectories(library_category_, legacy);
+  programs_ = {};
+  program_list_->setSelections(programs_);
+  if (library_category_ == "Soundfonts")
+    folder_list_->setSelected(SelectionList::getAllFile());
   checkNoContent();
   extensions_ = extensions;
   if (search_box_)
@@ -1676,6 +1745,11 @@ void PopupBrowser::loadPresets(std::vector<File> directories, const String& exte
   folder_list_->filter("");
   if (!folder_list_->selected().exists()) {
     LoadSave::getAllFilesOfTypeInDirectories(presets, extensions_, directories);
+    if (library_category_ == "Soundfonts" && owner_) {
+      const auto selected = owner_->getCurrentFile();
+      if (selected.existsAsFile())
+        presets.addIfNotAlreadyThere(selected);
+    }
     selection_list_->setSelections(presets);
   }
   selection_list_->filter("");
@@ -1711,6 +1785,29 @@ void PopupBrowser::loadPresets(std::vector<File> directories, const String& exte
   }
   checkNoContent();
   checkStoreButton();
+  resized();
+}
+
+void PopupBrowser::setProgramChoices(SynthSection* owner, const PopupItems& items) {
+  if (owner != owner_ || library_category_ != "Soundfonts" || !isVisible())
+    return;
+  programs_ = items;
+  program_list_->setSelections(programs_);
+  program_list_->scrollToSelection();
+  const auto selected = owner->getCurrentFile();
+  auto files = selection_list_->getSelections();
+  if (programs_.size() > 0 && selected.existsAsFile() && !files.contains(selected)) {
+    files.add(selected);
+    selection_list_->setSelections(files);
+    filterPresets();
+  }
+  selection_list_->setSelected(selected);
+}
+
+void PopupBrowser::newSelection(PopupList* list, int id, int) {
+  if (list == program_list_.get())
+    if (auto* soundfont = dynamic_cast<SoundFontSection*>(owner_))
+      soundfont->selectBrowserProgram(id);
 }
 
 void PopupBrowser::filterPresets() {
@@ -1729,9 +1826,17 @@ void PopupBrowser::textEditorEscapeKeyPressed(TextEditor& editor) {
 void PopupBrowser::buttonClicked(Button* clicked_button) {
   if (clicked_button == exit_button_.get())
     setVisible(false);
-  else if (clicked_button == random_file_button_.get())
-    selection_list_->selectRandomFile();
+  else if (clicked_button == random_file_button_.get()) {
+    if (library_category_ == "Soundfonts" && programs_.size() > 0)
+      program_list_->select(Random::getSystemRandom().nextInt(programs_.size()));
+    else
+      selection_list_->selectRandomFile();
+  }
   else if (clicked_button == download_button_.get()) {
+    if (auto* soundfont = dynamic_cast<SoundFontSection*>(owner_)) {
+      soundfont->browseExternalFile();
+      return;
+    }
     vital_library_ = !vital_library_;
     folder_list_->setSelected(File());
     loadPresets({}, extensions_, library_category_, own_additional_folders_);

@@ -112,6 +112,9 @@ class OscillatorSection : public SynthSection, public PresetSelector::Listener,
     void showTtwtSettings();
     void setupSpectralMorph();
     void setupDistortion();
+    PopupItems distortionMenuOptions() const;
+    void applyDistortionMenuOption(int selection);
+    void stepDistortionMenu(int direction);
     void setupDestination();
     void setDistortionPhaseVisible(bool visible);
     void notifySpectralMorphTypeChange();

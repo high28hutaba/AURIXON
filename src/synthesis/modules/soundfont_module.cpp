@@ -12,6 +12,7 @@ namespace vital {
     on_ = createBaseControl(prefix_ + "on");
     program_ = createBaseControl(prefix_ + "program");
     auto_level_ = createBaseControl(prefix_ + "auto_level");
+    transpose_quantize_ = createBaseControl(prefix_ + "transpose_quantize");
     fixed_key_ = createBaseControl(prefix_ + "fixed_key");
     keytrack_ = createBaseControl(prefix_ + "keytrack");
     formant_ = createBaseControl(prefix_ + "formant");
@@ -224,6 +225,8 @@ namespace vital {
     auto* samples = output(kRaw)->buffer;
     auto* levelled = output(kLevelled)->buffer;
     utils::zeroBuffer(samples, num_samples);
+    poly_float phases(-1.0f);
+    output(kPlayhead)->buffer[0] = phases;
     const auto bank = on_->value() ? getBank() : nullptr;
     if (!bank || bank->programs.empty()) {
       active_program_ = -1;
@@ -246,8 +249,15 @@ namespace vital {
     const auto* event = input(kEvent)->source;
     const auto midi = input(kMidi)->at(0);
     const int fixed_key = static_cast<int>(fixed_key_->value());
-    const auto pitch = (fixed_key >= 0 && keytrack_->value() == 0.0f ? poly_float(float(fixed_key)) : midi) +
-                       transpose_->buffer[0] + tune_->buffer[0];
+    const auto base_pitch = fixed_key >= 0 && keytrack_->value() == 0.0f ? poly_float(float(fixed_key)) : midi;
+    const auto transpose = transpose_->buffer[0];
+    const int quantize = int(transpose_quantize_->value());
+    auto pitch = base_pitch + transpose;
+    if (utils::isTransposeSnapping(quantize)) {
+      pitch = utils::isTransposeQuantizeGlobal(quantize) ? utils::snapTranspose(pitch, quantize) :
+                                                          base_pitch + utils::snapTranspose(transpose, quantize);
+    }
+    pitch += tune_->buffer[0];
     const auto active = input(kActiveVoices)->source->trigger_value;
     for (int index = 0; index < int(notes_.size()); ++index) {
       const int lane = index * 2;
@@ -283,12 +293,19 @@ namespace vital {
         }
       }
       render(note, offset, num_samples, lane, samples, pitch[lane]);
+      if (note.count) {
+        const auto& layer = note.layers.front();
+        const auto& region = *layer.region;
+        phases.set(lane, juce::jlimit(0.0f, 1.0f, float((layer.position - region.start) /
+                   std::max(1, region.end - region.start - 1))));
+      }
       const bool new_note = event->trigger_mask[lane] && event->trigger_value[lane] == kVoiceOn;
       const auto shown_key = unsigned(playhead_->load(std::memory_order_relaxed)) >> 24;
       if (new_note || (note.count && shown_key == unsigned(note.key + 1)))
         publishPlayhead(note);
     }
 
+    output(kPlayhead)->buffer[0] = phases;
     const float auto_gain = auto_level_->value() ? program.auto_gain : 1.0f;
     const poly_float pan = futils::panAmplitude(utils::clamp(pan_->buffer[0], -1.0f, 1.0f)) * auto_gain;
     for (int i = 0; i < num_samples; ++i) {
