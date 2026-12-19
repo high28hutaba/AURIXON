@@ -58,7 +58,7 @@ def load_sfz(plugin, path):
     settings.update(
         voice_rack_slots=0, modulations=[], soundfont_present=1, soundfont_on=1,
         soundfont=dict(path=str(path), library=False), soundfont_destination=4,
-        soundfont_level=0.8, soundfont_auto_level=0, soundfont_program=0,
+        soundfont_level=0.8, soundfont_auto_level=0, soundfont_program=0, soundfont_fixed_key=-1,
         voice_transpose=0, env_1_attack=0.01, env_1_sustain=1,
     )
     component.text = encode_juce_state(json.dumps(state).encode() + b"\0" + suffix)

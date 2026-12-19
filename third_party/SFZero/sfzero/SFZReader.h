@@ -46,7 +46,7 @@ public:
   virtual ~StringSlice() {}
 
   unsigned int length() const { return static_cast<unsigned int>(end_ - start_); }
-  bool operator==(const char *other) const { return strncmp(start_, other, length()) == 0 && other[length()] == '\0'; }
+  bool operator==(const char *other) const { return strlen(other) == length() && strncmp(start_, other, length()) == 0; }
   const char *getStart() const { return start_; }
   const char *getEnd() const { return end_; }
 private:
