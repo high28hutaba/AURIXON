@@ -26,472 +26,429 @@ void sfzero::Reader::read(const juce::File &file)
   read(static_cast<const char *>(contents.getData()), static_cast<int>(contents.getSize()));
 }
 
-void sfzero::Reader::read(const char *text, unsigned int length)
+namespace
 {
-  const char *p = text;
-  const char *end = text + length;
-  char c = 0;
+bool isHorizontalSpace(char c) { return c == ' ' || c == '\t'; }
+bool isLineEnd(char c) { return c == '\r' || c == '\n'; }
 
-  sfzero::Region curGroup;
-  sfzero::Region curRegion;
-  sfzero::Region *buildingRegion = nullptr;
-  bool inControl = false;
-  juce::String defaultPath;
-
-  while (p < end)
-  {
-    // We're at the start of a line; skip any whitespace.
-    while (p < end)
-    {
-      c = *p;
-      if ((c != ' ') && (c != '\t'))
-      {
-        break;
-      }
-      p += 1;
-    }
-    if (p >= end)
-    {
-      break;
-    }
-
-    // Check if it's a comment line.
-    if (c == '/')
-    {
-      // Skip to end of line.
-      while (p < end)
-      {
-        c = *++p;
-        if ((c == '\n') || (c == '\r'))
-        {
-          break;
-        }
-      }
-      p = handleLineEnd(p);
-      continue;
-    }
-
-    // Check if it's a blank line.
-    if ((c == '\r') || (c == '\n'))
-    {
-      p = handleLineEnd(p);
-      continue;
-    }
-
-    // Handle elements on the line.
-    while (p < end)
-    {
-      c = *p;
-
-      // Tag.
-      if (c == '<')
-      {
-        p += 1;
-        const char *tagStart = p;
-        while (p < end)
-        {
-          c = *p++;
-          if ((c == '\n') || (c == '\r'))
-          {
-            error("Unterminated tag");
-            goto fatalError;
-          }
-          else if (c == '>')
-          {
-            break;
-          }
-        }
-        if (p >= end)
-        {
-          error("Unterminated tag");
-          goto fatalError;
-        }
-        sfzero::StringSlice tag(tagStart, p - 1);
-        if (tag == "region")
-        {
-          if (buildingRegion && (buildingRegion == &curRegion))
-          {
-            finishRegion(&curRegion);
-          }
-          curRegion = curGroup;
-          buildingRegion = &curRegion;
-          inControl = false;
-        }
-        else if (tag == "group")
-        {
-          if (buildingRegion && (buildingRegion == &curRegion))
-          {
-            finishRegion(&curRegion);
-          }
-          curGroup.clear();
-          buildingRegion = &curGroup;
-          inControl = false;
-        }
-        else if (tag == "control")
-        {
-          if (buildingRegion && (buildingRegion == &curRegion))
-          {
-            finishRegion(&curRegion);
-          }
-          curGroup.clear();
-          buildingRegion = nullptr;
-          inControl = true;
-        }
-        else
-        {
-          error("Illegal tag");
-        }
-      }
-      // Comment.
-      else if (c == '/')
-      {
-        // Skip to end of line.
-        while (p < end)
-        {
-          c = *p;
-          if ((c == '\r') || (c == '\n'))
-          {
-            break;
-          }
-          p += 1;
-        }
-      }
-      // Parameter.
-      else
-      {
-        // Get the parameter name.
-        const char *parameterStart = p;
-        while (p < end)
-        {
-          c = *p++;
-          if ((c == '=') || (c == ' ') || (c == '\t') || (c == '\r') || (c == '\n'))
-          {
-            break;
-          }
-        }
-        if ((p >= end) || (c != '='))
-        {
-          error("Malformed parameter");
-          goto nextElement;
-        }
-        sfzero::StringSlice opcode(parameterStart, p - 1);
-        if (inControl)
-        {
-          if (opcode == "default_path")
-          {
-            p = readPathInto(&defaultPath, p, end);
-          }
-          else
-          {
-            const char *valueStart = p;
-            while (p < end)
-            {
-              c = *p;
-              if ((c == ' ') || (c == '\t') || (c == '\n') || (c == '\r'))
-              {
-                break;
-              }
-              p++;
-            }
-            juce::String value(valueStart, p - valueStart);
-            juce::String fauxOpcode = juce::String(opcode.getStart(), opcode.length()) + " (in <control>)";
-            sound_->addUnsupportedOpcode(fauxOpcode);
-          }
-        }
-        else if (opcode == "sample")
-        {
-          juce::String path;
-          p = readPathInto(&path, p, end);
-          if (!path.isEmpty())
-          {
-            if (buildingRegion)
-            {
-              buildingRegion->sample = sound_->addSample(path, defaultPath);
-            }
-            else
-            {
-              error("Adding sample outside a group or region");
-            }
-          }
-          else
-          {
-            error("Empty sample path");
-          }
-        }
-        else
-        {
-          const char *valueStart = p;
-          while (p < end)
-          {
-            c = *p;
-            if ((c == ' ') || (c == '\t') || (c == '\n') || (c == '\r'))
-            {
-              break;
-            }
-            p++;
-          }
-          juce::String value(valueStart, p - valueStart);
-          if (buildingRegion == nullptr)
-          {
-            error("Setting a parameter outside a region or group");
-          }
-          else if (opcode == "lokey")
-          {
-            buildingRegion->lokey = keyValue(value);
-          }
-          else if (opcode == "hikey")
-          {
-            buildingRegion->hikey = keyValue(value);
-          }
-          else if (opcode == "key")
-          {
-            buildingRegion->hikey = buildingRegion->lokey = buildingRegion->pitch_keycenter = keyValue(value);
-          }
-          else if (opcode == "lovel")
-          {
-            buildingRegion->lovel = value.getIntValue();
-          }
-          else if (opcode == "hivel")
-          {
-            buildingRegion->hivel = value.getIntValue();
-          }
-          else if (opcode == "trigger")
-          {
-            buildingRegion->trigger = static_cast<sfzero::Region::Trigger>(triggerValue(value));
-          }
-          else if (opcode == "group")
-          {
-            buildingRegion->group = static_cast<int>(value.getLargeIntValue());
-          }
-          else if (opcode == "off_by")
-          {
-            buildingRegion->off_by = value.getLargeIntValue();
-          }
-          else if (opcode == "offset")
-          {
-            buildingRegion->offset = value.getLargeIntValue();
-          }
-          else if (opcode == "end")
-          {
-            juce::int64 end2 = value.getLargeIntValue();
-            if (end2 < 0)
-            {
-              buildingRegion->negative_end = true;
-            }
-            else
-            {
-              buildingRegion->end = end2;
-            }
-          }
-          else if (opcode == "loop_mode")
-          {
-            bool modeIsSupported = value == "no_loop" || value == "one_shot" || value == "loop_continuous";
-            if (modeIsSupported)
-            {
-              buildingRegion->loop_mode = static_cast<sfzero::Region::LoopMode>(loopModeValue(value));
-            }
-            else
-            {
-              juce::String fauxOpcode = juce::String(opcode.getStart(), opcode.length()) + "=" + value;
-              sound_->addUnsupportedOpcode(fauxOpcode);
-            }
-          }
-          else if (opcode == "loop_start")
-          {
-            buildingRegion->loop_start = value.getLargeIntValue();
-          }
-          else if (opcode == "loop_end")
-          {
-            buildingRegion->loop_end = value.getLargeIntValue();
-          }
-          else if (opcode == "transpose")
-          {
-            buildingRegion->transpose = value.getIntValue();
-          }
-          else if (opcode == "tune")
-          {
-            buildingRegion->tune = value.getIntValue();
-          }
-          else if (opcode == "pitch_keycenter")
-          {
-            buildingRegion->pitch_keycenter = keyValue(value);
-          }
-          else if (opcode == "pitch_keytrack")
-          {
-            buildingRegion->pitch_keytrack = value.getIntValue();
-          }
-          else if (opcode == "bend_up")
-          {
-            buildingRegion->bend_up = value.getIntValue();
-          }
-          else if (opcode == "bend_down")
-          {
-            buildingRegion->bend_down = value.getIntValue();
-          }
-          else if (opcode == "volume")
-          {
-            buildingRegion->volume = value.getFloatValue();
-          }
-          else if (opcode == "pan")
-          {
-            buildingRegion->pan = value.getFloatValue();
-          }
-          else if (opcode == "amp_veltrack")
-          {
-            buildingRegion->amp_veltrack = value.getFloatValue();
-          }
-          else if (opcode == "ampeg_delay")
-          {
-            buildingRegion->ampeg.delay = value.getFloatValue();
-          }
-          else if (opcode == "ampeg_start")
-          {
-            buildingRegion->ampeg.start = value.getFloatValue();
-          }
-          else if (opcode == "ampeg_attack")
-          {
-            buildingRegion->ampeg.attack = value.getFloatValue();
-          }
-          else if (opcode == "ampeg_hold")
-          {
-            buildingRegion->ampeg.hold = value.getFloatValue();
-          }
-          else if (opcode == "ampeg_decay")
-          {
-            buildingRegion->ampeg.decay = value.getFloatValue();
-          }
-          else if (opcode == "ampeg_sustain")
-          {
-            buildingRegion->ampeg.sustain = value.getFloatValue();
-          }
-          else if (opcode == "ampeg_release")
-          {
-            buildingRegion->ampeg.release = value.getFloatValue();
-          }
-          else if (opcode == "ampeg_vel2delay")
-          {
-            buildingRegion->ampeg_veltrack.delay = value.getFloatValue();
-          }
-          else if (opcode == "ampeg_vel2attack")
-          {
-            buildingRegion->ampeg_veltrack.attack = value.getFloatValue();
-          }
-          else if (opcode == "ampeg_vel2hold")
-          {
-            buildingRegion->ampeg_veltrack.hold = value.getFloatValue();
-          }
-          else if (opcode == "ampeg_vel2decay")
-          {
-            buildingRegion->ampeg_veltrack.decay = value.getFloatValue();
-          }
-          else if (opcode == "ampeg_vel2sustain")
-          {
-            buildingRegion->ampeg_veltrack.sustain = value.getFloatValue();
-          }
-          else if (opcode == "ampeg_vel2release")
-          {
-            buildingRegion->ampeg_veltrack.release = value.getFloatValue();
-          }
-          else if (opcode == "default_path")
-          {
-            error("\"default_path\" outside of <control> tag");
-          }
-          else
-          {
-            sound_->addUnsupportedOpcode(juce::String(opcode.getStart(), opcode.length()));
-          }
-        }
-      }
-
-    // Skip to next element.
-    nextElement:
-      c = 0;
-      while (p < end)
-      {
-        c = *p;
-        if ((c != ' ') && (c != '\t'))
-        {
-          break;
-        }
-        p += 1;
-      }
-      if ((c == '\r') || (c == '\n'))
-      {
-        p = handleLineEnd(p);
-        break;
-      }
-    }
-  }
-
-fatalError:
-  if (buildingRegion && (buildingRegion == &curRegion))
-  {
-    finishRegion(buildingRegion);
-  }
+bool startsComment(const char *p, const char *end, char second)
+{
+  return end - p >= 2 && *p == '/' && p[1] == second;
 }
 
-const char *sfzero::Reader::handleLineEnd(const char *p)
+const char *readValueEnd(const char *p, const char *end)
 {
-  // Check for DOS-style line ending.
-  char lineEndChar = *p++;
-
-  if ((lineEndChar == '\r') && (*p == '\n'))
-  {
-    p += 1;
-  }
-  line_ += 1;
+  while (p < end && !isHorizontalSpace(*p) && !isLineEnd(*p) && *p != '<' &&
+         !startsComment(p, end, '/') && !startsComment(p, end, '*'))
+    ++p;
   return p;
 }
 
-const char *sfzero::Reader::readPathInto(juce::String *pathOut, const char *pIn, const char *endIn)
+juce::String readText(const char *begin, const char *end)
 {
-  // Paths are kind of funny to parse because they can contain whitespace.
-  const char *p = pIn;
-  const char *end = endIn;
-  const char *pathStart = p;
-  const char *potentialEnd = nullptr;
+  return juce::String(juce::CharPointer_UTF8(begin), juce::CharPointer_UTF8(end));
+}
+} // namespace
+
+void sfzero::Reader::read(const char *text, unsigned int length)
+{
+  if (length == 0)
+    return;
+
+  const char *p = text;
+  const char *end = text + length;
+  if (length >= 3 && static_cast<unsigned char>(p[0]) == 0xef &&
+      static_cast<unsigned char>(p[1]) == 0xbb && static_cast<unsigned char>(p[2]) == 0xbf)
+    p += 3;
+
+  enum class Section { mapping, control, unsupported };
+  Section section = Section::mapping;
+  Region curGlobal, curMaster, curGroup, curRegion;
+  const Region *masterDefaults = &curGlobal;
+  const Region *regionDefaults = &curGlobal;
+  Region *buildingRegion = nullptr;
+  juce::String defaultPath;
+  line_ = 1;
 
   while (p < end)
   {
-    char c = *p;
-    if (c == ' ')
+    if (isHorizontalSpace(*p))
     {
-      // Is this space part of the path?  Or the start of the next opcode?  We
-      // don't know yet.
-      potentialEnd = p;
-      p += 1;
-      // Skip any more spaces.
-      while (p < end && *p == ' ')
+      ++p;
+      continue;
+    }
+    if (isLineEnd(*p))
+    {
+      p = handleLineEnd(p, end);
+      continue;
+    }
+    if (startsComment(p, end, '*'))
+    {
+      p += 2;
+      while (p < end && !(end - p >= 2 && *p == '*' && p[1] == '/'))
+        p = isLineEnd(*p) ? handleLineEnd(p, end) : p + 1;
+      if (p == end)
       {
-        p += 1;
+        error("Unterminated block comment");
+        break;
+      }
+      p += 2;
+      continue;
+    }
+    if (*p == '/')
+    {
+      while (p < end && !isLineEnd(*p))
+        ++p;
+      continue;
+    }
+
+    if (*p == '<')
+    {
+      const char *tagStart = ++p;
+      while (p < end && *p != '>' && !isLineEnd(*p))
+        ++p;
+      if (p == end || *p != '>')
+      {
+        error("Unterminated tag");
+        break;
+      }
+      const StringSlice tag(tagStart, p++);
+      if (buildingRegion == &curRegion)
+        finishRegion(&curRegion);
+      buildingRegion = nullptr;
+      section = Section::mapping;
+
+      if (tag == "region")
+      {
+        curRegion = *regionDefaults;
+        buildingRegion = &curRegion;
+      }
+      else if (tag == "group")
+      {
+        curGroup = *masterDefaults;
+        regionDefaults = buildingRegion = &curGroup;
+      }
+      else if (tag == "master")
+      {
+        curMaster = curGlobal;
+        masterDefaults = regionDefaults = buildingRegion = &curMaster;
+      }
+      else if (tag == "global")
+      {
+        curGlobal.clear();
+        masterDefaults = regionDefaults = buildingRegion = &curGlobal;
+      }
+      else if (tag == "control")
+      {
+        section = Section::control;
+      }
+      else
+      {
+        section = Section::unsupported;
+        sound_->addUnsupportedOpcode("<" + readText(tag.getStart(), tag.getEnd()) + ">");
+      }
+      continue;
+    }
+
+    if (section == Section::unsupported)
+    {
+      ++p;
+      continue;
+    }
+    const char *parameterStart = p;
+    while (p < end && *p != '=' && *p != '<' && !isHorizontalSpace(*p) && !isLineEnd(*p))
+      ++p;
+    const char *parameterEnd = p;
+    while (p < end && isHorizontalSpace(*p))
+      ++p;
+    if (p == end || *p != '=')
+    {
+      error("Malformed parameter");
+      continue;
+    }
+    ++p;
+    while (p < end && isHorizontalSpace(*p))
+      ++p;
+    if (parameterStart == parameterEnd || p == end || isLineEnd(*p) || *p == '<')
+    {
+      error("Malformed parameter");
+      continue;
+    }
+
+    const StringSlice opcode(parameterStart, parameterEnd);
+    if (section == Section::control)
+    {
+      if (opcode == "default_path")
+      {
+        p = readPathInto(&defaultPath, p, end);
+      }
+      else
+      {
+        p = readValueEnd(p, end);
+        juce::String fauxOpcode = juce::String(opcode.getStart(), opcode.length()) + " (in <control>)";
+        sound_->addUnsupportedOpcode(fauxOpcode);
       }
     }
-    else if ((c == '\n') || (c == '\r') || (c == '\t'))
+    else if (opcode == "sample")
     {
-      break;
+      juce::String path;
+      p = readPathInto(&path, p, end);
+      if (!path.isEmpty())
+      {
+        if (buildingRegion)
+        {
+          buildingRegion->sample = sound_->addSample(path, defaultPath);
+        }
+        else
+        {
+          error("Adding sample outside a group or region");
+        }
+      }
+      else
+      {
+        error("Empty sample path");
+      }
     }
-    else if (c == '=')
+    else
     {
-      // We've been looking at an opcode; we need to rewind to
-      // potentialEnd.
-      p = potentialEnd;
-      break;
+      const char *valueStart = p;
+      p = readValueEnd(p, end);
+      if (p == valueStart)
+      {
+        error("Empty parameter value");
+        continue;
+      }
+      juce::String value(valueStart, p - valueStart);
+      if (buildingRegion == nullptr)
+      {
+        error("Setting a parameter outside a region or group");
+      }
+      else if (opcode == "lokey")
+      {
+        buildingRegion->lokey = keyValue(value);
+      }
+      else if (opcode == "hikey")
+      {
+        buildingRegion->hikey = keyValue(value);
+      }
+      else if (opcode == "key")
+      {
+        buildingRegion->hikey = buildingRegion->lokey = buildingRegion->pitch_keycenter = keyValue(value);
+      }
+      else if (opcode == "lovel")
+      {
+        buildingRegion->lovel = value.getIntValue();
+      }
+      else if (opcode == "hivel")
+      {
+        buildingRegion->hivel = value.getIntValue();
+      }
+      else if (opcode == "trigger")
+      {
+        buildingRegion->trigger = static_cast<sfzero::Region::Trigger>(triggerValue(value));
+      }
+      else if (opcode == "group")
+      {
+        buildingRegion->group = static_cast<int>(value.getLargeIntValue());
+      }
+      else if (opcode == "off_by")
+      {
+        buildingRegion->off_by = value.getLargeIntValue();
+      }
+      else if (opcode == "offset")
+      {
+        buildingRegion->offset = value.getLargeIntValue();
+      }
+      else if (opcode == "end")
+      {
+        juce::int64 end2 = value.getLargeIntValue();
+        if (end2 < 0)
+        {
+          buildingRegion->negative_end = true;
+        }
+        else
+        {
+          buildingRegion->end = end2;
+        }
+      }
+      else if (opcode == "loop_mode")
+      {
+        bool modeIsSupported = value == "no_loop" || value == "one_shot" || value == "loop_continuous";
+        if (modeIsSupported)
+        {
+          buildingRegion->loop_mode = static_cast<sfzero::Region::LoopMode>(loopModeValue(value));
+        }
+        else
+        {
+          juce::String fauxOpcode = juce::String(opcode.getStart(), opcode.length()) + "=" + value;
+          sound_->addUnsupportedOpcode(fauxOpcode);
+        }
+      }
+      else if (opcode == "loop_start")
+      {
+        buildingRegion->loop_start = value.getLargeIntValue();
+      }
+      else if (opcode == "loop_end")
+      {
+        buildingRegion->loop_end = value.getLargeIntValue();
+      }
+      else if (opcode == "transpose")
+      {
+        buildingRegion->transpose = value.getIntValue();
+      }
+      else if (opcode == "tune")
+      {
+        buildingRegion->tune = value.getIntValue();
+      }
+      else if (opcode == "pitch_keycenter")
+      {
+        buildingRegion->pitch_keycenter = keyValue(value);
+      }
+      else if (opcode == "pitch_keytrack")
+      {
+        buildingRegion->pitch_keytrack = value.getIntValue();
+      }
+      else if (opcode == "bend_up")
+      {
+        buildingRegion->bend_up = value.getIntValue();
+      }
+      else if (opcode == "bend_down")
+      {
+        buildingRegion->bend_down = value.getIntValue();
+      }
+      else if (opcode == "volume")
+      {
+        buildingRegion->volume = value.getFloatValue();
+      }
+      else if (opcode == "pan")
+      {
+        buildingRegion->pan = value.getFloatValue();
+      }
+      else if (opcode == "amp_veltrack")
+      {
+        buildingRegion->amp_veltrack = value.getFloatValue();
+      }
+      else if (opcode == "ampeg_delay")
+      {
+        buildingRegion->ampeg.delay = value.getFloatValue();
+      }
+      else if (opcode == "ampeg_start")
+      {
+        buildingRegion->ampeg.start = value.getFloatValue();
+      }
+      else if (opcode == "ampeg_attack")
+      {
+        buildingRegion->ampeg.attack = value.getFloatValue();
+      }
+      else if (opcode == "ampeg_hold")
+      {
+        buildingRegion->ampeg.hold = value.getFloatValue();
+      }
+      else if (opcode == "ampeg_decay")
+      {
+        buildingRegion->ampeg.decay = value.getFloatValue();
+      }
+      else if (opcode == "ampeg_sustain")
+      {
+        buildingRegion->ampeg.sustain = value.getFloatValue();
+      }
+      else if (opcode == "ampeg_release")
+      {
+        buildingRegion->ampeg.release = value.getFloatValue();
+      }
+      else if (opcode == "ampeg_vel2delay")
+      {
+        buildingRegion->ampeg_veltrack.delay = value.getFloatValue();
+      }
+      else if (opcode == "ampeg_vel2attack")
+      {
+        buildingRegion->ampeg_veltrack.attack = value.getFloatValue();
+      }
+      else if (opcode == "ampeg_vel2hold")
+      {
+        buildingRegion->ampeg_veltrack.hold = value.getFloatValue();
+      }
+      else if (opcode == "ampeg_vel2decay")
+      {
+        buildingRegion->ampeg_veltrack.decay = value.getFloatValue();
+      }
+      else if (opcode == "ampeg_vel2sustain")
+      {
+        buildingRegion->ampeg_veltrack.sustain = value.getFloatValue();
+      }
+      else if (opcode == "ampeg_vel2release")
+      {
+        buildingRegion->ampeg_veltrack.release = value.getFloatValue();
+      }
+      else if (opcode == "default_path")
+      {
+        error("\"default_path\" outside of <control> tag");
+      }
+      else
+      {
+        sound_->addUnsupportedOpcode(juce::String(opcode.getStart(), opcode.length()));
+      }
     }
-    p += 1;
   }
-  if (p > pathStart)
+
+  if (buildingRegion == &curRegion)
+    finishRegion(&curRegion);
+}
+
+const char *sfzero::Reader::handleLineEnd(const char *p, const char *end)
+{
+  const char lineEndChar = *p++;
+  if (lineEndChar == '\r' && p < end && *p == '\n')
+    ++p;
+  ++line_;
+  return p;
+}
+
+const char *sfzero::Reader::readPathInto(juce::String *pathOut, const char *p, const char *end)
+{
+  if (p < end && *p == '"')
   {
-    // Can't do this:
-    //      juce::String path(CharPointer_UTF8(pathStart), CharPointer_UTF8(p));
-    // It won't compile for some unfathomable reason.
-    juce::CharPointer_UTF8 end2(p);
-    juce::String path(juce::CharPointer_UTF8(pathStart), end2);
-    *pathOut = path;
+    const char *start = ++p;
+    while (p < end && *p != '"' && !isLineEnd(*p))
+      ++p;
+    if (p == end || *p != '"')
+    {
+      error("Unterminated sample path");
+      return p;
+    }
+    *pathOut = readText(start, p);
+    return p + 1;
   }
-  else
+
+  // A space can belong to a path or introduce the next opcode.
+  const char *start = p;
+  while (p < end && !isLineEnd(*p) && *p != '<')
   {
-    *pathOut = "";
+    if (p != start && (startsComment(p, end, '/') || startsComment(p, end, '*')))
+      break;
+    if (isHorizontalSpace(*p))
+    {
+      const char *separator = p++;
+      while (p < end && isHorizontalSpace(*p))
+        ++p;
+      const char *opcodeEnd = p;
+      while (opcodeEnd < end && ((*opcodeEnd >= 'a' && *opcodeEnd <= 'z') ||
+                                  (*opcodeEnd >= 'A' && *opcodeEnd <= 'Z') ||
+                                  (*opcodeEnd >= '0' && *opcodeEnd <= '9') || *opcodeEnd == '_'))
+        ++opcodeEnd;
+      const char *equals = opcodeEnd;
+      while (equals < end && isHorizontalSpace(*equals))
+        ++equals;
+      if (opcodeEnd > p && equals < end && *equals == '=')
+      {
+        p = separator;
+        break;
+      }
+      continue;
+    }
+    ++p;
   }
+  *pathOut = readText(start, p).trimEnd();
   return p;
 }
 

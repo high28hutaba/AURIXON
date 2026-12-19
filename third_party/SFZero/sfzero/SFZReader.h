@@ -25,7 +25,7 @@ public:
   void read(const char *text, unsigned int length);
 
 private:
-  const char *handleLineEnd(const char *p);
+  const char *handleLineEnd(const char *p, const char *end);
   const char *readPathInto(juce::String *pathOut, const char *p, const char *end);
   int keyValue(const juce::String &str);
   int triggerValue(const juce::String &str);
@@ -45,9 +45,8 @@ public:
   StringSlice(const char *startIn, const char *endIn) : start_(startIn), end_(endIn) {}
   virtual ~StringSlice() {}
 
-  unsigned int length() { return static_cast<int>(end_ - start_); }
-  bool operator==(const char *other) { return (strncmp(start_, other, length()) == 0); }
-  bool operator!=(const char *other) { return (strncmp(start_, other, length()) != 0); }
+  unsigned int length() const { return static_cast<unsigned int>(end_ - start_); }
+  bool operator==(const char *other) const { return strncmp(start_, other, length()) == 0 && other[length()] == '\0'; }
   const char *getStart() const { return start_; }
   const char *getEnd() const { return end_; }
 private:
