@@ -331,6 +331,7 @@ void SampleSection::reset() {
   SynthSection::reset();
   preset_selector_->setText(sample_viewer_->getName());
   sample_viewer_->repaintAudio();
+  updateRootTooltip();
 }
 
 void SampleSection::loadFile(const File& file) {
@@ -375,18 +376,22 @@ void SampleSection::updateRootTooltip() {
   const float root = sample_ ? sample_->getRootNote() : -1.0f;
   auto_root_->setTooltip(root < 0.0f ? "Auto Root: detect pitch and tune the sample to the played key" :
       "Auto Root: " + MidiMessage::getMidiNoteName(roundToInt(root), true, true, 4));
-  formant_->setEnabled(root >= 0.0f);
-  formant_->setTooltip(root >= 0.0f ? "Keep Formant" : "Keep Formant needs a detected root note");
+  // A sample saved without a root note can be analysed when Keep Formant is turned on.
+  formant_->setEnabled(sample_ != nullptr);
+  formant_->setTooltip("Keep Formant: preserve the formants of pitched samples");
+  if (sample_ && formant_->getToggleState() && root < 0.0f)
+    formant_->setTooltip("Keep Formant: no stable pitch detected in this sample");
 }
 
 void SampleSection::buttonClicked(Button* clicked_button) {
-  if ((clicked_button == auto_root_.get() || clicked_button == formant_.get()) &&
-      clicked_button->getToggleState() && sample_ && sample_->getRootNote() < 0.0f) {
-    const float root = sample_->detectRootNote();
-    if (root < 0.0f)
+  if (clicked_button == auto_root_.get() || clicked_button == formant_.get()) {
+    if (clicked_button->getToggleState() && sample_ && sample_->getRootNote() < 0.0f)
+      sample_->detectRootNote();
+    updateRootTooltip();
+    if (clicked_button == auto_root_.get() && clicked_button->getToggleState() &&
+        sample_ && sample_->getRootNote() < 0.0f) {
       clicked_button->setTooltip("Enabled. No stable pitch detected in this sample");
-    else
-      updateRootTooltip();
+    }
   }
   if (clicked_button == destination_selector_.get()) {
     PopupItems options;
@@ -497,7 +502,6 @@ void SampleSection::mouseDown(const MouseEvent& event) {
         if (auto* gui = findParentComponentOfClass<SynthGuiInterface>())
           gui->getSynth()->valueChangedInternal(control_prefix_ + "position", position_->getValue());
         reset();
-        updateRootTooltip();
       }
       catch (const json::exception&) {}
     }

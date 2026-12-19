@@ -11,8 +11,8 @@
 1 24 "setup.manifest"
 
 1 VERSIONINFO
-FILEVERSION 3,1,0,0
-PRODUCTVERSION 3,1,0,0
+FILEVERSION 3,2,0,0
+PRODUCTVERSION 3,2,0,0
 FILEOS 0x40004L
 FILETYPE 0x1L
 BEGIN
@@ -22,12 +22,12 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "HIGH28"
       VALUE "FileDescription", "AURIXON アンインストーラー"
-      VALUE "FileVersion", "3.1.0.0"
+      VALUE "FileVersion", "3.2.0.0"
       VALUE "InternalName", "AURIXONUninstall"
       VALUE "LegalCopyright", "Copyright (C) HIGH28"
       VALUE "OriginalFilename", "AURIXON Uninstall.exe"
       VALUE "ProductName", "AURIXON"
-      VALUE "ProductVersion", "3.1.0.0"
+      VALUE "ProductVersion", "3.2.0.0"
     END
   END
   BLOCK "VarFileInfo"

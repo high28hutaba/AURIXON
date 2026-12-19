@@ -2,7 +2,7 @@ name: Build AURIXON for macOS and Linux
 
 on:
   push:
-    branches: [build/aurixon-3.1.0-desktop]
+    branches: ['build/aurixon-*-desktop']
   workflow_dispatch:
 
 permissions:
