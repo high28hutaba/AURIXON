@@ -961,7 +961,6 @@ void SelectionList::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate)
   Rectangle<int> view_bounds(getLocalBounds());
   OpenGlComponent::setViewPort(this, view_bounds, open_gl);
 
-  rows_.lock();
   float image_width = vital::utils::nextPowerOfTwo(getWidth());
   float image_height = vital::utils::nextPowerOfTwo(row_height);
   float width_ratio = image_width / getWidth();
