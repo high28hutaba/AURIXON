@@ -40,7 +40,10 @@ namespace vital {
 
         for (int i = 0; i < samples; ++i) {
           const auto sample = input[i];
-          const auto strength = utils::clamp(amount[i], 0.0f, 1.0f);
+          const auto strength = utils::clamp(amount[i], 0.0f, 3.0f);
+          const auto blend = poly_float::min(strength, 1.0f);
+          const auto boost = strength - blend;
+          const bool boosting = boost[0] > 0.0f || boost[1] > 0.0f;
           if (strength[0] == 0.0f && strength[1] == 0.0f) {
             output[i] = sample;
             if (running_) {
@@ -64,7 +67,7 @@ namespace vital {
             decimation_ = 0;
             if (++frames_ == kHop) {
               if (silent_frames_ < kFftSize)
-                analyse(midi_mask, low, high, fine);
+                analyse(midi_mask, low, high, fine, boosting);
               else {
                 phase_valid_ = false;
                 for (auto& partial : partials_)
@@ -75,6 +78,7 @@ namespace vital {
           }
 
           poly_float correction(0.0f);
+          poly_float tuned_sum(0.0f);
           for (auto& partial : partials_) {
             if (!partial.active)
               continue;
@@ -87,13 +91,17 @@ namespace vital {
             const auto change = partial.i2 * (target.real() - source.real()) -
                                 partial.q2 * (target.imag() - source.imag());
             partial.level += (partial.goal - partial.level) * fade_;
-            correction += change * (2.0f * partial.level);
+            const float gain = 2.0f * partial.level;
+            correction += change * gain;
+            if (boosting)
+              tuned_sum += (partial.i2 * target.real() - partial.q2 * target.imag()) * gain;
             partial.source_phase *= partial.source_step;
             partial.target_phase *= partial.target_step;
             if (partial.goal == 0.0f && partial.level < 0.002f)
               partial.active = false;
           }
-          output[i] = sample + correction * strength;
+          // Above unity, add more of the tuned signal without subtracting the source again.
+          output[i] = sample + correction * blend + tuned_sum * boost;
         }
       }
 
@@ -122,7 +130,7 @@ namespace vital {
         bool assigned = false;
       };
 
-      void analyse(int mask, float low, float high, float fine) {
+      void analyse(int mask, float low, float high, float fine, bool include_in_tune) {
         for (int i = 0; i < kFftSize; ++i) {
           const int index = (write_ + i) & (kFftSize - 1);
           spectrum_left_[i] = left_[index] * window_[i];
@@ -186,7 +194,8 @@ namespace vital {
             break;
           const float frequency = peak.frequency;
           const float target = colorTargetFrequency(frequency, mask, fine);
-          if (target >= 0.46f * rate_ || std::abs(target - frequency) < frequency * 0.0006f)
+          const bool in_tune = std::abs(target - frequency) < frequency * 0.0006f;
+          if (target >= 0.46f * rate_ || (in_tune && !include_in_tune))
             continue;
           Partial* best = nullptr;
           Partial* available = nullptr;
@@ -209,9 +218,15 @@ namespace vital {
           const float bandwidth = juce::jlimit(3.0f, 180.0f, frequency * 0.019f);
           best->coefficient = -std::expm1(-kTurn * bandwidth / rate_);
           best->source_step = std::polar(1.0f, kTurn * frequency / rate_);
-          best->target_step = std::polar(1.0f, kTurn * target / rate_);
           best->source_phase /= std::abs(best->source_phase);
-          best->target_phase /= std::abs(best->target_phase);
+          if (in_tune) {
+            best->target_step = best->source_step;
+            best->target_phase = best->source_phase;
+          }
+          else {
+            best->target_step = std::polar(1.0f, kTurn * target / rate_);
+            best->target_phase /= std::abs(best->target_phase);
+          }
           best->frequency = frequency;
           best->goal = 1.0f;
           best->assigned = true;

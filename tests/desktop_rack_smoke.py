@@ -68,7 +68,8 @@ def check_rack(plugin, mapping):
 def check_color_notes(plugin, folder):
     path = folder / "detuned.wav"
     t = np.arange(RATE) / RATE
-    samples = 5100 * (np.sin(2 * np.pi * 278 * t) + np.sin(2 * np.pi * 446 * t))
+    samples = 5100 * (np.sin(2 * np.pi * 278 * t) + np.sin(2 * np.pi * 446 * t)
+                      + 0.5 * np.sin(2 * np.pi * 392 * t))
     with wave.open(str(path), "wb") as output:
         output.setparams((1, 2, RATE, RATE, "NONE", "not compressed"))
         output.writeframes(samples.astype("<i2").tobytes())
@@ -98,11 +99,18 @@ def check_color_notes(plugin, folder):
     assert limited(446) > dry(446) * 0.8 and limited(466.16) < limited(446) * 0.2
     blended = render_color(colorfx_mix=0.5)
     assert blended(278) > dry(278) * 0.3 and blended(293.66) > tuned(293.66) * 0.3
+    strong = render_color(colorfx_mix=3)
+    assert 2.5 < strong(293.66) / tuned(293.66) < 3.5
+    assert strong(278) < tuned(293.66) * 0.55
+    assert 2.4 < strong(392) / tuned(392) < 3.6
+    strong_limited = render_color(colorfx_mix=3, colorfx_high=365)
+    assert abs(strong_limited(446) / limited(446) - 1) < 0.1
+    assert abs(strong_limited(392) / limited(392) - 1) < 0.1
     fine = render_color(colorfx_fine=50)
     assert fine(269.29) > dry(278) * 0.4
     custom = render_color(colorfx_scale=17, colorfx_keys=1)
     assert custom(261.63) > dry(278) * 0.5
-    print("Color moved two pitches independently and respected Amount, frequency limits, Fine, and custom keys.")
+    print("Color retuning, 300% gain on tuned frequencies, range limits, Fine, and custom keys passed.")
 
 
 def check_scan(plugin, mapping):

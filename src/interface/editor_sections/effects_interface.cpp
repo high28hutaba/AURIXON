@@ -142,7 +142,7 @@ class RackToneGraph : public OpenGlLineRenderer {
       const float low = std::min(first_limit, second_limit);
       const float high = std::max(first_limit, second_limit);
       const float fine = value(5);
-      const float amount = value(2);
+      const float amount = std::min(1.0f, value(2));
       drawCurve(open_gl, animate, width, height, Skin::kWidgetPrimaryDisabled, [](float) { return 0.5f; });
       drawCurve(open_gl, animate, width, height, Skin::kWidgetPrimary1, [&](float t) {
         const float frequency = 20.0f * std::pow(1000.0f, t);
@@ -194,6 +194,7 @@ class RackToneSection : public SynthSection {
           addSelector("colorfx_note", "KEY", strings::kColorNotes);
           addSelector("colorfx_scale", "SCALE", strings::kColorScales);
           addKnob("colorfx_mix", "AMOUNT");
+          sliders_.back()->setSkewFactorFromMidPoint(1.0);
           addKnob("colorfx_low", "LOW");
           sliders_.back()->setSkewFactorFromMidPoint(800.0);
           addKnob("colorfx_high", "HIGH");

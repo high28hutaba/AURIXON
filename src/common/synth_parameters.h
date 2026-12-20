@@ -62,6 +62,7 @@ namespace vital {
     std::string display_name;
     ParameterTextChoices string_lookup;
     std::string local_description;
+    mono_float modulation_range = 0.0f;
   } typedef ValueDetails;
 
   class ValueDetailsLookup {
@@ -92,7 +93,8 @@ namespace vital {
       mono_float getParameterRange(const std::string& name) const {
         auto details = details_lookup_.find(name);
         VITAL_ASSERT(details != details_lookup_.end());
-        return details->second.max - details->second.min;
+        const auto& value = details->second;
+        return value.modulation_range > 0.0f ? value.modulation_range : value.max - value.min;
       }
 
       std::map<std::string, ValueDetails> getAllDetails() const {
