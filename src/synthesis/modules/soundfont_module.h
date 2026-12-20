@@ -95,6 +95,7 @@ namespace vital {
       };
 
       static float envelope(const Layer& layer);
+      bool scansPosition(int lane) const;
       void addLayers(Note& note, const SoundFontProgram& program, bool release);
       void render(Note& note, int from, int to, int lane, poly_float* samples, float pitch);
       void publishPlayhead(const Note& note);

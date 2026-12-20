@@ -20,15 +20,21 @@
 #include "compressor_section.h"
 #include "delay_section.h"
 #include "distortion_section.h"
+#include "effect_graph_style.h"
 #include "equalizer_section.h"
 #include "fonts.h"
 #include "full_interface.h"
 #include "filter_section.h"
 #include "flanger_section.h"
+#include "open_gl_line_renderer.h"
 #include "phaser_section.h"
+#include "rack_tone.h"
 #include "reverb_section.h"
+#include "synth_button.h"
 #include "synth_gui_interface.h"
+#include "synth_slider.h"
 #include "synth_strings.h"
+#include "text_look_and_feel.h"
 
 namespace {
   // The panels look their modulation readouts up under unnumbered names, so a
@@ -64,6 +70,10 @@ namespace {
       case vital::constants::kFlanger: name = "FLANGER"; break;
       case vital::constants::kPhaser: name = "PHASER"; break;
       case vital::constants::kReverb: name = "REVERB"; break;
+      case vital::constants::kFrequencyShift: name = "FREQ SHIFT"; break;
+      case vital::constants::kColor: name = "COLOR"; break;
+      case vital::constants::kGainPan: name = "GAIN / PAN"; break;
+      case vital::constants::kWaveDrive: name = "WAVE DRIVE"; break;
       default: name = "EFFECT"; break;
     }
 
@@ -72,6 +82,183 @@ namespace {
     return name;
   }
 }
+
+class RackToneGraph : public OpenGlLineRenderer {
+  public:
+    RackToneGraph(int type, const std::vector<std::unique_ptr<SynthSlider>>& sliders,
+                  const vital::output_map& modulations) : OpenGlLineRenderer(96), type_(type) {
+      for (int i = 0; i < int(sliders.size()); ++i) {
+        sliders_[i] = sliders[i].get();
+        const auto modulation = modulations.find(sliders_[i]->getName().toStdString());
+        outputs_[i] = modulation == modulations.end() ? nullptr : modulation->second;
+      }
+      setInterceptsMouseClicks(false, false);
+    }
+
+    void render(OpenGlWrapper& open_gl, bool animate) override {
+      const float width = float(getWidth());
+      const float height = float(getHeight());
+      if (width <= 0.0f || height <= 0.0f)
+        return;
+      const float first = value(0);
+      const float second = value(1);
+      const float third = value(2);
+      setLineWidth(findValue(Skin::kWidgetLineWidth));
+      if (type_ == vital::constants::kFrequencyShift) {
+        drawCurve(open_gl, animate, width, height, Skin::kWidgetPrimaryDisabled,
+                  [](float t) { const float x = (t - 0.5f) * 22.0f; return 0.8f * std::exp(-x * x); });
+      }
+      drawCurve(open_gl, animate, width, height, Skin::kWidgetPrimary1, [&](float t) {
+        switch (type_) {
+          case vital::constants::kFrequencyShift: {
+            const float x = (t - 0.5f - first * 0.00021f) * 22.0f;
+            return second * 0.8f * std::exp(-x * x);
+          }
+          case vital::constants::kColor: {
+            const float ratio = 30.0f * std::pow(560.0f, t) / second;
+            const float bright = std::pow(10.0f, first / 40.0f);
+            const float high = 1.0f - third + third * bright;
+            const float low = 1.0f - third + third / bright;
+            const float power = (low * low + ratio * ratio * high * high) / (1.0f + ratio * ratio);
+            return 0.5f + (10.0f / 20.0f) * std::log10(power);
+          }
+          case vital::constants::kGainPan: {
+            const auto gains = vital::futils::panAmplitude(vital::poly_float(second));
+            const float gain = gains[t < 0.5f ? 0 : 1];
+            const float db = first + 20.0f * std::log10(std::max(0.001f, gain));
+            return juce::jmap(juce::jlimit(-48.0f, 18.0f, db), -48.0f, 18.0f, 0.06f, 0.92f);
+          }
+          default: {
+            const float in = t * 2.0f - 1.0f;
+            const float driven = in * std::pow(10.0f, second / 20.0f);
+            const float wet = vital::waveDriveShape(int(first), vital::poly_float(driven))[0];
+            return 0.5f + 0.4f * (in + (wet - in) * third);
+          }
+        }
+      });
+    }
+
+  private:
+    float value(int index) const {
+      const auto* slider = sliders_[index];
+      if (!slider)
+        return 0.0f;
+      const auto* output = outputs_[index];
+      const double value = output && output->owner && output->owner->enabled() ?
+                           output->trigger_value[0] : slider->getValue();
+      return float(juce::jlimit(slider->getMinimum(), slider->getMaximum(), value));
+    }
+
+    template <typename Curve>
+    void drawCurve(OpenGlWrapper& open_gl, bool animate, float width, float height, int color, Curve curve) {
+      setColor(findColour(color, true));
+      for (int i = 0; i < numPoints(); ++i) {
+        const float t = float(i) / float(numPoints() - 1);
+        setXAt(i, t * width);
+        setYAt(i, (1.0f - juce::jlimit(0.04f, 0.96f, curve(t))) * height);
+      }
+      OpenGlLineRenderer::render(open_gl, animate);
+    }
+
+    const int type_;
+    std::array<SynthSlider*, 3> sliders_ {};
+    std::array<const vital::Output*, 3> outputs_ {};
+};
+
+class RackToneSection : public SynthSection {
+  public:
+    RackToneSection(String name, int type, int instance, const vital::output_map& modulations) :
+        SynthSection(name), type_(type),
+        on_(strings::kEffectOrder[type] + "_on") {
+      switch (type) {
+        case vital::constants::kFrequencyShift:
+          addKnob("shiftfx_shift", "SHIFT", true);
+          addKnob("shiftfx_mix", "MIX");
+          setSkinOverride(Skin::kPhaser);
+          break;
+        case vital::constants::kColor:
+          addKnob("colorfx_tilt", "TILT", true);
+          addKnob("colorfx_pivot", "PIVOT");
+          addKnob("colorfx_mix", "MIX");
+          setSkinOverride(Skin::kEqualizer);
+          break;
+        case vital::constants::kGainPan:
+          addKnob("gainfx_gain", "GAIN", true);
+          addKnob("gainfx_pan", "PAN", true);
+          setSkinOverride(Skin::kCompressor);
+          break;
+        default: {
+          auto selector = std::make_unique<TextSelector>("drivefx_shape");
+          selector->setLookAndFeel(TextLookAndFeel::instance());
+          selector->setLongStringLookup(strings::kWaveDriveNames);
+          addSlider(selector.get());
+          labels_.push_back("SHAPE");
+          sliders_.push_back(std::move(selector));
+          addKnob("drivefx_drive", "DRIVE");
+          addKnob("drivefx_mix", "MIX");
+          setSkinOverride(Skin::kDistortion);
+          break;
+        }
+      }
+      addButton(&on_);
+      setActivator(&on_);
+      graph_ = std::make_unique<RackToneGraph>(type, sliders_, modulations);
+      addOpenGlComponent(graph_.get());
+      addAndMakeVisible(graph_.get());
+      setControlInstance(instance);
+    }
+
+    void resized() override {
+      auto content = getLocalBounds().withTrimmedLeft(getTitleWidth()).reduced(getPadding());
+      const auto controls_width = std::min(content.getWidth() * 3 / 5, int(sliders_.size() * getKnobSectionHeight()));
+      auto controls = content.removeFromRight(controls_width);
+      std::vector<Component*> knobs;
+      for (auto& slider : sliders_)
+        knobs.push_back(slider.get());
+      placeKnobsInArea(controls.withSizeKeepingCentre(controls.getWidth(), getKnobSectionHeight()), knobs);
+      graph_area_ = content.withTrimmedRight(getPadding());
+      graph_->setBounds(graph_area_.reduced(5));
+      SynthSection::resized();
+    }
+
+    void paintBackground(Graphics& g) override {
+      SynthSection::paintBackground(g);
+      setLabelFont(g);
+      for (int i = 0; i < int(sliders_.size()); ++i)
+        drawLabelForComponent(g, labels_[i], sliders_[i].get());
+      const auto accent = findColour(Skin::kWidgetPrimary1, true);
+      effect_graph::paintFrame(g, graph_area_, findColour(Skin::kBackground, true), accent, isActive());
+      effect_graph::paintLinearGrid(g, graph_area_, 4, 4, effect_graph::gridTone(findColour(Skin::kLightenScreen, true)));
+      const auto label_color = findColour(Skin::kBodyText, true).withMultipliedAlpha(0.62f);
+      if (type_ == vital::constants::kGainPan) {
+        effect_graph::paintCornerLabel(g, graph_area_, "L", label_color, false, true);
+        effect_graph::paintCornerLabel(g, graph_area_, "R", label_color, true, true);
+      }
+      else {
+        const char* label = type_ == vital::constants::kWaveDrive ? "TRANSFER" :
+                            type_ == vital::constants::kColor ? "RESPONSE" : "FREQUENCY OFFSET";
+        effect_graph::paintCornerLabel(g, graph_area_, label, label_color, false, false);
+      }
+    }
+
+  private:
+    void addKnob(const char* name, const char* label, bool bipolar = false) {
+      auto slider = std::make_unique<SynthSlider>(name);
+      slider->setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
+      if (bipolar)
+        slider->setBipolar();
+      addSlider(slider.get());
+      labels_.push_back(label);
+      sliders_.push_back(std::move(slider));
+    }
+
+    const int type_;
+    SynthButton on_;
+    std::vector<std::unique_ptr<SynthSlider>> sliders_;
+    std::vector<String> labels_;
+    std::unique_ptr<RackToneGraph> graph_;
+    Rectangle<int> graph_area_;
+};
 
 class EffectsContainer : public SynthSection {
   public:
@@ -106,13 +293,13 @@ EffectsInterface::EffectsInterface(const vital::output_map& mono_modulations) : 
   // Every slot gets a panel up front. The parameter table is static so the host
   // can automate any copy, and building them once keeps the audio thread out of
   // component allocation entirely.
-  panels_.reserve(vital::constants::kMaxEffectSlots);
+  panels_.resize(vital::constants::kMaxEffectSlots);
   panel_on_.assign(vital::constants::kMaxEffectSlots, false);
   for (int instance = 0; instance < vital::constants::kMaxEffectInstances; ++instance) {
     for (int type = 0; type < vital::constants::kNumEffects; ++type) {
-      int slot = instance * vital::constants::kNumEffects + type;
-      panels_.push_back(std::unique_ptr<SynthSection>(createPanel(type, instance)));
-      SynthSection* panel = panels_.back().get();
+      int slot = vital::constants::effectSlotId(type, instance) - 1;
+      panels_[slot].reset(createPanel(type, instance));
+      SynthSection* panel = panels_[slot].get();
       panel->setVisible(false);
       container_->addSubSection(panel, false);
       // addSubSection only records the section and links its parent pointer; the
@@ -176,6 +363,11 @@ SynthSection* EffectsInterface::createPanel(int type, int instance) {
       return new PhaserSection(name, modulations, instance);
     case vital::constants::kReverb:
       return new ReverbSection(name, modulations, instance);
+    case vital::constants::kFrequencyShift:
+    case vital::constants::kColor:
+    case vital::constants::kGainPan:
+    case vital::constants::kWaveDrive:
+      return new RackToneSection(name, type, instance, modulations);
     case vital::constants::kFilterFx: {
       // The filter names its controls after the suffix it is handed.
       String suffix = instance == 0 ? "fx" : "fx_" + String(instance + 1);

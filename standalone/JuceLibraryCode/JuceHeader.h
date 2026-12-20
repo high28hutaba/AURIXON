@@ -50,7 +50,7 @@ namespace ProjectInfo
 {
     const char* const  projectName    = "AURIXON";
     const char* const  companyName    = "Matt Tytel";
-    const char* const  versionString  = "3.3.0";
-    const int          versionNumber  = 0x30300;
+    const char* const  versionString  = "3.4.0";
+    const int          versionNumber  = 0x30400;
 }
 #endif

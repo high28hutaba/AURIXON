@@ -107,6 +107,7 @@ jobs:
           fi
           "${host[@]}" python tests/desktop_vst3_smoke.py build-desktop/artifacts/AURIXON.vst3
           "${host[@]}" python tests/desktop_sfz_smoke.py build-desktop/artifacts/AURIXON.vst3
+          "${host[@]}" python tests/desktop_rack_smoke.py build-desktop/artifacts/AURIXON.vst3
       - name: Validate Audio Unit
         if: ${{ !cancelled() && steps.verify_macos.outcome == 'success' }}
         run: |

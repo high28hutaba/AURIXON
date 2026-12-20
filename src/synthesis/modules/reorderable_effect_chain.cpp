@@ -25,6 +25,7 @@
 #include "filter_module.h"
 #include "phaser_module.h"
 #include "reverb_module.h"
+#include "rack_tone.h"
 #include "synth_strings.h"
 
 namespace vital {
@@ -63,6 +64,123 @@ namespace vital {
       Output input_;
   };
 
+  class RackToneModule : public SynthModule {
+    public:
+      explicit RackToneModule(int type) : SynthModule(0, 1), type_(type) { hardReset(); }
+
+      void init() override {
+        switch (type_) {
+          case constants::kFrequencyShift:
+            first_ = createMonoModControl("shiftfx_shift", true, true);
+            mix_ = createMonoModControl("shiftfx_mix", true, true);
+            break;
+          case constants::kColor:
+            first_ = createMonoModControl("colorfx_tilt", true, true);
+            second_ = createMonoModControl("colorfx_pivot");
+            mix_ = createMonoModControl("colorfx_mix", true, true);
+            break;
+          case constants::kGainPan:
+            first_ = createMonoModControl("gainfx_gain", true, true);
+            second_ = createMonoModControl("gainfx_pan", true, true);
+            break;
+          case constants::kWaveDrive:
+            mode_ = createBaseControl("drivefx_shape");
+            first_ = createMonoModControl("drivefx_drive", true, true);
+            mix_ = createMonoModControl("drivefx_mix", true, true);
+            break;
+          default: break;
+        }
+        SynthModule::init();
+      }
+
+      void hardReset() override {
+        history_.fill(poly_float(0.0f));
+        tone_state_ = dc_state_ = poly_float(0.0f);
+        phase_ = 0.0f;
+        write_ = 0;
+      }
+
+      void processWithInput(const poly_float* audio, int samples) override {
+        SynthModule::process(samples);
+        auto* out = output()->buffer;
+        if (type_ == constants::kFrequencyShift) {
+          shift(audio, out, samples);
+          return;
+        }
+        if (type_ == constants::kGainPan) {
+          for (int i = 0; i < samples; ++i)
+            out[i] = audio[i] * futils::dbToMagnitude(utils::clamp(first_->buffer[i], -60.0f, 18.0f)) *
+                     futils::panAmplitude(utils::clamp(second_->buffer[i], -1.0f, 1.0f));
+          return;
+        }
+        if (type_ == constants::kColor) {
+          const float pivot = juce::jlimit(200.0f, 6000.0f, second_->buffer[0][0]);
+          const float coefficient = -std::expm1(-2.0f * kPi * pivot / getSampleRate());
+          for (int i = 0; i < samples; ++i) {
+            const auto input = audio[i];
+            tone_state_ += (input - tone_state_) * coefficient;
+            const auto tilt = futils::dbToMagnitude(utils::clamp(first_->buffer[i], -12.0f, 12.0f) * 0.5f);
+            const auto wet = tone_state_ / tilt + (input - tone_state_) * tilt;
+            out[i] = utils::interpolate(input, wet, utils::clamp(mix_->buffer[i], 0.0f, 1.0f));
+          }
+          return;
+        }
+        const int mode = int(mode_->value());
+        const float dc_rate = -std::expm1(-2.0f * kPi * 12.0f / getSampleRate());
+        for (int i = 0; i < samples; ++i) {
+          const auto input = audio[i];
+          const auto wet = waveDriveShape(mode, input * futils::dbToMagnitude(first_->buffer[i]));
+          dc_state_ += (wet - dc_state_) * dc_rate;
+          out[i] = utils::interpolate(input, wet - dc_state_, utils::clamp(mix_->buffer[i], 0.0f, 1.0f));
+        }
+      }
+
+    private:
+      static constexpr int kDelay = 64;
+      static constexpr int kHistory = 2 * kDelay;
+
+      void shift(const poly_float* audio, poly_float* out, int samples) {
+        // Only odd offsets of the antisymmetric Hilbert FIR are nonzero.
+        static const auto coefficients = [] {
+          std::array<float, kDelay / 2> values {};
+          for (int tap = 0; tap < int(values.size()); ++tap) {
+            const int distance = 2 * tap + 1;
+            const float angle = kPi * distance / kDelay;
+            values[tap] = 2.0f * (0.42f + 0.5f * std::cos(angle) + 0.08f * std::cos(2.0f * angle)) /
+                          (kPi * distance);
+          }
+          return values;
+        }();
+        const float phase_scale = 1.0f / getSampleRate();
+        for (int i = 0; i < samples; ++i) {
+          history_[write_] = audio[i];
+          const int center = write_ + kHistory - kDelay;
+          poly_float quadrature = 0.0f;
+          for (int tap = 0; tap < int(coefficients.size()); ++tap) {
+            const int distance = 2 * tap + 1;
+            quadrature += (history_[(center - distance) & (kHistory - 1)] -
+                           history_[(center + distance) & (kHistory - 1)]) * coefficients[tap];
+          }
+          phase_ += juce::jlimit(-2000.0f, 2000.0f, first_->buffer[i][0]) * phase_scale;
+          phase_ -= std::floor(phase_);
+          const float angle = 2.0f * kPi * phase_;
+          const auto wet = history_[center & (kHistory - 1)] * std::cos(angle) - quadrature * std::sin(angle);
+          out[i] = utils::interpolate(audio[i], wet, utils::clamp(mix_->buffer[i], 0.0f, 1.0f));
+          write_ = (write_ + 1) & (kHistory - 1);
+        }
+      }
+
+      const int type_;
+      Value* mode_ = nullptr;
+      Output* first_ = nullptr;
+      Output* second_ = nullptr;
+      Output* mix_ = nullptr;
+      std::array<poly_float, kHistory> history_;
+      poly_float tone_state_, dc_state_;
+      float phase_;
+      int write_;
+  };
+
   std::string ReorderableEffectChain::effectName(int index) {
     return strings::kEffectOrder[index];
   }
@@ -78,7 +196,7 @@ namespace vital {
 
     for (int instance = 0; instance < constants::kMaxEffectInstances; ++instance) {
       for (int i = 0; i < constants::kNumEffects; ++i) {
-        int slot = instance * constants::kNumEffects + i;
+        int slot = constants::effectSlotId(i, instance) - 1;
         SynthModule* effect_module = createEffectModule(i, instance);
         VITAL_ASSERT(effect_module);
 
@@ -124,6 +242,11 @@ namespace vital {
         return new PhaserModule(beats_per_second_);
       case constants::kReverb:
         return new ReverbModule();
+      case constants::kFrequencyShift:
+      case constants::kColor:
+      case constants::kGainPan:
+      case constants::kWaveDrive:
+        return new RackToneModule(index);
       default:
         return nullptr;
     }

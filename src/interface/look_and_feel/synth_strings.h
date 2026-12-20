@@ -159,6 +159,8 @@ namespace strings {
     "Saw",
   };
 
+  const std::string kWaveDriveNames[] = { "Asymmetric", "Diode", "Rectify" };
+
   const std::string kEffectOrder[] = {
     "chorus",
     "compressor",
@@ -168,7 +170,11 @@ namespace strings {
     "filter_fx",
     "flanger",
     "phaser",
-    "reverb"
+    "reverb",
+    "shiftfx",
+    "colorfx",
+    "gainfx",
+    "drivefx"
   };
 
   const std::string kRackTypeNames[] = {

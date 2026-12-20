@@ -198,14 +198,14 @@ void LoadSave::loadControls(SynthBase* synth, const json& data) {
 }
 
 void LoadSave::migrateLegacyEffectChain(const json& data, vital::control_map& controls) {
-  int order[vital::constants::kNumEffects];
+  int order[vital::constants::kNumLegacyEffects];
   vital::utils::decodeFloatToOrder(order, data.value("effect_chain_order", 0.0f),
-                                   vital::constants::kNumEffects);
+                                   vital::constants::kNumLegacyEffects);
 
   std::vector<int> chain;
-  for (int i = 0; i < vital::constants::kNumEffects; ++i) {
+  for (int i = 0; i < vital::constants::kNumLegacyEffects; ++i) {
     int type = order[i];
-    if (type < 0 || type >= vital::constants::kNumEffects)
+    if (type < 0 || type >= vital::constants::kNumLegacyEffects)
       continue;
 
     for (int instance = 0; instance < vital::constants::kMaxEffectInstances; ++instance) {
@@ -500,14 +500,14 @@ json LoadSave::updateFromOldVersion(json state) {
 
   if (compareVersionStrings(version, "0.3.4") < 0) {
     float float_order = settings["effect_chain_order"];
-    int effect_order[vital::constants::kNumEffects];
-    vital::utils::decodeFloatToOrder(effect_order, float_order, vital::constants::kNumEffects - 1);
-    for (int i = 0; i < vital::constants::kNumEffects - 1; ++i) {
+    int effect_order[vital::constants::kNumLegacyEffects];
+    vital::utils::decodeFloatToOrder(effect_order, float_order, vital::constants::kNumLegacyEffects - 1);
+    for (int i = 0; i < vital::constants::kNumLegacyEffects - 1; ++i) {
       if (effect_order[i] >= vital::constants::kFilterFx)
         effect_order[i] += 1;
     }
-    effect_order[vital::constants::kNumEffects - 1] = vital::constants::kFilterFx;
-    settings["effect_chain_order"] = vital::utils::encodeOrderToFloat(effect_order, vital::constants::kNumEffects);
+    effect_order[vital::constants::kNumLegacyEffects - 1] = vital::constants::kFilterFx;
+    settings["effect_chain_order"] = vital::utils::encodeOrderToFloat(effect_order, vital::constants::kNumLegacyEffects);
   }
 
   if (compareVersionStrings(version, "0.3.5") < 0) {

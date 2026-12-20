@@ -900,7 +900,8 @@ void SelectionList::loadBrowserCache(int start_index, int end_index) {
     Graphics g(row_image);
 
     File selection = filtered_selections_[i];
-    String name = selection.getFileNameWithoutExtension();
+    String name = show_file_extensions_ && !selection.isDirectory() ? selection.getFileName() :
+                  selection.getFileNameWithoutExtension();
     if (hover_only_ || (!preset_rows_ && selection.isDirectory())) {
       int parents = getFolderDepth(selection);
       g.addTransform(AffineTransform::translation(Point<int>(parents * folder_draw_width, 0)));
@@ -1164,6 +1165,23 @@ void RackCardSelector::paint(Graphics& g) {
       symbol.startNewSubPath(middle.x - 18.0f, middle.y + 3.0f);
       symbol.quadraticTo(middle.x - 9.0f, middle.y - 5.0f, middle.x + 10.0f, middle.y + 5.0f);
     }
+    else if (kind == "frequency shifter") {
+      for (const auto offset : { -12.0f, 5.0f }) {
+        symbol.startNewSubPath(middle.x + offset, middle.y + 8.0f);
+        symbol.lineTo(middle.x + offset, middle.y - 8.0f);
+      }
+      symbol.startNewSubPath(middle.x - 8.0f, middle.y);
+      symbol.lineTo(middle.x + 18.0f, middle.y);
+      symbol.lineTo(middle.x + 12.0f, middle.y - 5.0f);
+      symbol.startNewSubPath(middle.x + 18.0f, middle.y);
+      symbol.lineTo(middle.x + 12.0f, middle.y + 5.0f);
+    }
+    else if (kind == "gain / pan") {
+      symbol.addRoundedRectangle(middle.x - 19.0f, middle.y - 6.0f, 10.0f, 14.0f, 2.0f);
+      symbol.addRoundedRectangle(middle.x + 9.0f, middle.y - 11.0f, 10.0f, 19.0f, 2.0f);
+      symbol.startNewSubPath(middle.x - 4.0f, middle.y);
+      symbol.lineTo(middle.x + 4.0f, middle.y);
+    }
     const bool draw_wave = symbol.isEmpty();
     for (int p = 0; draw_wave && p <= 24; ++p) {
       const float t = p / 24.0f;
@@ -1185,6 +1203,10 @@ void RackCardSelector::paint(Graphics& g) {
         y = -6.0f + 15.0f * std::exp(-first_notch * first_notch) +
                     12.0f * std::exp(-second_notch * second_notch);
       }
+      else if (kind == "color")
+        y = -9.0f * std::tanh(5.0f * (t - 0.5f));
+      else if (kind == "wave drive")
+        y = -11.0f * std::tanh(5.0f * std::abs(std::sin(6.2832f * t)));
       else if (kind.contains("distort") || kind.contains("clip"))
         y = 7.0f * std::tanh(12.0f * std::sin(6.2832f * t));
       else if (kind.contains("compress") || kind.contains("limit"))
@@ -1451,6 +1473,8 @@ PopupBrowser::PopupBrowser() : SynthSection("Popup Browser"),
   selection_list_->setAlwaysOnTop(true);
 
   addOpenGlComponent(&program_divider_);
+  addOpenGlComponent(&bank_heading_);
+  addOpenGlComponent(&program_heading_);
   program_list_ = std::make_unique<PopupList>();
   program_list_->addListener(this);
   program_list_->showSelected(true);
@@ -1546,17 +1570,28 @@ void PopupBrowser::resized() {
   const int folder_list_width = soundfont ? total_width / 4 : int(total_width * kBrowseWidthRatio);
   const int selection_list_width = total_width - folder_list_width - program_width;
   int top_height = kTopHeight * size_ratio_;
-  int list_height = browser_bounds_.getHeight() - top_height - 2;
+  const int headings_height = soundfont ? roundToInt(21.0f * size_ratio_) : 0;
+  int list_height = std::max(0, browser_bounds_.getHeight() - top_height - headings_height - 2);
   int x = browser_bounds_.getX();
   int y = browser_bounds_.getY();
 
-  folder_list_->setBounds(x, y + top_height + 1, folder_list_width - 1, list_height);
-  selection_list_->setBounds(x + folder_list_width, y + top_height + 1, selection_list_width - 3, list_height);
+  const int list_y = y + top_height + headings_height + 1;
+  folder_list_->setBounds(x, list_y, folder_list_width - 1, list_height);
+  selection_list_->setBounds(x + folder_list_width, list_y, selection_list_width - 3, list_height);
   horizontal_divider_.setBounds(x + 1, y + top_height - 1, browser_bounds_.getWidth() - 2, 1);
-  vertical_divider_.setBounds(x + folder_list_width, y + top_height, 1, list_height);
+  vertical_divider_.setBounds(x + folder_list_width, y + top_height, 1, list_height + headings_height);
   const int program_x = x + folder_list_width + selection_list_width;
-  program_list_->setBounds(program_x + 1, y + top_height + 1, std::max(0, program_width - 3), list_height);
-  program_divider_.setBounds(program_x, y + top_height, 1, list_height);
+  program_list_->setBounds(program_x + 1, list_y, std::max(0, program_width - 3), list_height);
+  program_divider_.setBounds(program_x, y + top_height, 1, list_height + headings_height);
+  if (soundfont) {
+    for (auto* heading : { &bank_heading_, &program_heading_ }) {
+      heading->setColor(empty_color);
+      heading->setTextSize(10.0f * size_ratio_);
+      heading->setJustification(Justification::centredLeft);
+    }
+    bank_heading_.setBounds(x + folder_list_width + 8, y + top_height, selection_list_width - 12, headings_height);
+    program_heading_.setBounds(program_x + 8, y + top_height, program_width - 12, headings_height);
+  }
   program_divider_.setColor(border);
 
   int padding = getPadding();
@@ -1593,6 +1628,7 @@ void PopupBrowser::visibilityChanged() {
 
 void PopupBrowser::newSelection(File selection) {
   if (selection.exists() && selection.isDirectory()) {
+    setProgramChoices(owner_, File(), {});
     Array<File> files;
     selection.findChildFiles(files, File::findFiles, true, extensions_);
     selection_list_->setSelections(files);
@@ -1607,6 +1643,7 @@ void PopupBrowser::newSelection(File selection) {
 }
 
 void PopupBrowser::allSelected() {
+  setProgramChoices(owner_, File(), {});
   Array<File> files;
   Array<File> folders = folder_list_->getSelections();
   folders.addArray(folder_list_->getAdditionalFolders());
@@ -1625,6 +1662,7 @@ void PopupBrowser::allSelected() {
 }
 
 void PopupBrowser::favoritesSelected() {
+  setProgramChoices(owner_, File(), {});
   Array<File> files;
   Array<File> folders = folder_list_->getSelections();
   folders.addArray(folder_list_->getAdditionalFolders());
@@ -1678,6 +1716,7 @@ void PopupBrowser::closingAreaClicked(PopupClosingArea* closing_area, const Mous
 }
 
 void PopupBrowser::checkNoContent() {
+  selection_list_->setShowFileExtensions(library_category_ == "Soundfonts");
   if (search_box_)
     search_box_->setVisible(true);
   const bool soundfont = library_category_ == "Soundfonts";
@@ -1689,6 +1728,8 @@ void PopupBrowser::checkNoContent() {
   random_file_button_->getGlComponent()->setVisible(can_randomize);
   program_list_->setVisible(soundfont);
   program_divider_.setVisible(soundfont);
+  bank_heading_.setVisible(soundfont);
+  program_heading_.setVisible(soundfont);
   download_button_->setVisible(true);
 }
 
@@ -1787,13 +1828,17 @@ void PopupBrowser::loadPresets(std::vector<File> directories, const String& exte
   resized();
 }
 
-void PopupBrowser::setProgramChoices(SynthSection* owner, const PopupItems& items) {
+void PopupBrowser::setProgramChoices(SynthSection* owner, const File& file, const PopupItems& items) {
   if (owner != owner_ || library_category_ != "Soundfonts" || !isVisible())
+    return;
+  if (items.size() == 0)
+    program_file_ = file;
+  else if (file != program_file_)
     return;
   programs_ = items;
   program_list_->setSelections(programs_);
   program_list_->scrollToSelection();
-  const auto selected = owner->getCurrentFile();
+  const auto& selected = program_file_;
   auto files = selection_list_->getSelections();
   if (programs_.size() > 0 && selected.existsAsFile() && !files.contains(selected)) {
     files.add(selected);

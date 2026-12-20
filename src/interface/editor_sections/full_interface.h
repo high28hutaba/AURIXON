@@ -158,7 +158,8 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
     void popupBrowser(SynthSection* owner, Rectangle<int> bounds, std::vector<File> directories,
                       String extensions, std::string passthrough_name, std::string additional_folders_name);
     void popupBrowserUpdate(SynthSection* owner);
-    void updateSoundFontPrograms(SynthSection* owner, const std::vector<vital::SoundFontProgram>& programs,
+    void updateSoundFontPrograms(SynthSection* owner, const File& file,
+                                 const std::vector<vital::SoundFontProgram>& programs,
                                  int selected);
     void popupPresetMenu(Component* source, Point<int> position, bool legacy);
     void popupSelector(Component* source, Point<int> position, const PopupItems& options,

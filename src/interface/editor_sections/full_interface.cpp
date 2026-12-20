@@ -1245,12 +1245,12 @@ void FullInterface::popupBrowserUpdate(SynthSection* owner) {
     popup_browser_->setOwner(owner);
 }
 
-void FullInterface::updateSoundFontPrograms(SynthSection* owner,
+void FullInterface::updateSoundFontPrograms(SynthSection* owner, const File& file,
                                              const std::vector<vital::SoundFontProgram>& programs, int selected) {
   PopupItems items;
   for (int i = 0; i < int(programs.size()); ++i)
     items.addItem(i, programs[i].name.toStdString(), i == selected);
-  popup_browser_->setProgramChoices(owner, items);
+  popup_browser_->setProgramChoices(owner, file, items);
 }
 
 void FullInterface::popupPresetMenu(Component* source, Point<int> position, bool legacy) {

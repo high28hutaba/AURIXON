@@ -100,6 +100,34 @@ namespace vital {
       ValueDetails::kLinear, false, "%", "Distortion Filter Resonance", nullptr },
     { "distortion_filter_blend", 0x000000, 0.0, 2.0, 0.0, 0.0, 1.0,
       ValueDetails::kLinear, false, "", "Distortion Filter Blend", nullptr },
+    { "shiftfx_on", 0x030400, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Frequency Shifter Switch", strings::kOffOnNames },
+    { "shiftfx_shift", 0x030400, -2000.0, 2000.0, 0.0, 0.0, 1.0,
+      ValueDetails::kLinear, false, " Hz", "Frequency Shift", nullptr },
+    { "shiftfx_mix", 0x030400, 0.0, 1.0, 1.0, 0.0, 100.0,
+      ValueDetails::kLinear, false, "%", "Frequency Shift Mix", nullptr },
+    { "colorfx_on", 0x030400, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Color Switch", strings::kOffOnNames },
+    { "colorfx_tilt", 0x030400, -12.0, 12.0, 3.0, 0.0, 1.0,
+      ValueDetails::kLinear, false, " dB", "Color Tilt", nullptr },
+    { "colorfx_pivot", 0x030400, 200.0, 6000.0, 1000.0, 0.0, 1.0,
+      ValueDetails::kLinear, false, " Hz", "Color Pivot", nullptr },
+    { "colorfx_mix", 0x030400, 0.0, 1.0, 1.0, 0.0, 100.0,
+      ValueDetails::kLinear, false, "%", "Color Mix", nullptr },
+    { "gainfx_on", 0x030400, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Gain / Pan Switch", strings::kOffOnNames },
+    { "gainfx_gain", 0x030400, -60.0, 18.0, 0.0, 0.0, 1.0,
+      ValueDetails::kLinear, false, " dB", "Rack Gain", nullptr },
+    { "gainfx_pan", 0x030400, -1.0, 1.0, 0.0, 0.0, 100.0,
+      ValueDetails::kLinear, false, "%", "Rack Pan", nullptr },
+    { "drivefx_on", 0x030400, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Wave Drive Switch", strings::kOffOnNames },
+    { "drivefx_shape", 0x030400, 0.0, 2.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Wave Drive Shape", strings::kWaveDriveNames },
+    { "drivefx_drive", 0x030400, 0.0, 30.0, 6.0, 0.0, 1.0,
+      ValueDetails::kLinear, false, " dB", "Wave Drive Amount", nullptr },
+    { "drivefx_mix", 0x030400, 0.0, 1.0, 1.0, 0.0, 100.0,
+      ValueDetails::kLinear, false, "%", "Wave Drive Mix", nullptr },
     { "legato", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
       ValueDetails::kIndexed, false, "", "Legato", strings::kOffOnNames },
     { "macro_control_1", 0x000000, 0.0, 1.0, 0.0, 0.0, 1.0,
@@ -349,7 +377,7 @@ namespace vital {
       ValueDetails::kLinear, false, " dB", "EQ High Gain", nullptr },
     { "eq_high_resonance", 0x000000, 0.0, 1.0, 0.3163, 0.0, 100.0,
       ValueDetails::kQuadratic, false, "", "EQ High Resonance", nullptr },
-    { "effect_chain_order", 0x000000, 0.0, vital::utils::factorial(vital::kNumEffects) - 1, 0.0, 0.0, 1.0,
+    { "effect_chain_order", 0x000000, 0.0, vital::utils::factorial(vital::kNumLegacyEffects) - 1, 0.0, 0.0, 1.0,
       ValueDetails::kIndexed, false, "", "Effect Chain Order", nullptr },
     { "voice_priority", 0x000000, 0.0, VoiceHandler::kNumVoicePriorities - 1, VoiceHandler::kRoundRobin, 0.0, 1.0,
       ValueDetails::kIndexed, false, "", "Voice Priority", strings::kVoicePriorityNames },
@@ -817,7 +845,7 @@ namespace vital {
     // sets stay independent without a second parameter table to maintain.
     static const char* kEffectPrefixes[] = {
       "chorus", "compressor", "delay", "distortion", "eq",
-      "filter_fx", "flanger", "phaser", "reverb"
+      "filter_fx", "flanger", "phaser", "reverb", "shiftfx", "colorfx", "gainfx", "drivefx"
     };
 
     std::vector<std::string> base_names;

@@ -46,7 +46,7 @@ namespace vital {
       virtual void correctToTime(double seconds) override;
 
       SynthModule* getEffect(constants::Effect effect, int instance = 0) {
-        return effects_[instance * constants::kNumEffects + effect];
+        return effects_[constants::effectSlotId(effect, instance) - 1];
       }
       const StereoMemory* getEqualizerMemory(int instance = 0) {
         return equalizer_memory_[instance];

@@ -59,6 +59,10 @@ namespace {
       case vital::constants::kFlanger: return "Flanger";
       case vital::constants::kPhaser: return "Phaser";
       case vital::constants::kReverb: return "Reverb";
+      case vital::constants::kFrequencyShift: return "Frequency Shifter";
+      case vital::constants::kColor: return "Color";
+      case vital::constants::kGainPan: return "Gain / Pan";
+      case vital::constants::kWaveDrive: return "Wave Drive";
       default: return "";
     }
   }
@@ -87,10 +91,10 @@ namespace {
   const std::vector<EffectCategory>& effectCategories() {
     using namespace vital::constants;
     static const std::vector<EffectCategory> categories = {
-      { "DYNAMICS", { kCompressor } },
-      { "DISTORTION", { kDistortion } },
-      { "EQUALIZATION", { kEq, kFilterFx } },
-      { "MODULATION", { kChorus, kFlanger, kPhaser } },
+      { "DYNAMICS", { kCompressor, kGainPan } },
+      { "DISTORTION", { kDistortion, kWaveDrive } },
+      { "EQUALIZATION", { kEq, kFilterFx, kColor } },
+      { "MODULATION", { kChorus, kFlanger, kPhaser, kFrequencyShift } },
       { "TIME", { kDelay, kReverb } },
     };
     return categories;

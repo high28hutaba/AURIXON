@@ -210,6 +210,7 @@ class SelectionList : public SynthSection, ScrollBar::Listener {
       listeners_.push_back(listener);
     }
 
+    void setShowFileExtensions(bool show) { show_file_extensions_ = show; }
     void setPassthroughFolderName(const std::string& name) { passthrough_name_ = name; }
     std::string getPassthroughFolderName() const { return passthrough_name_; }
 
@@ -267,6 +268,7 @@ class SelectionList : public SynthSection, ScrollBar::Listener {
     PlainShapeComponent remove_additional_x_;
     float view_position_;
     std::string passthrough_name_;
+    bool show_file_extensions_ = false;
     std::function<void(const File&)> hover_callback_;
     bool hover_only_ = false;
     bool preset_rows_ = false;
@@ -446,11 +448,12 @@ class PopupBrowser : public SynthSection,
     void loadPresets(std::vector<File> directories, const String& extensions,
                      const std::string& passthrough_name, const std::string& additional_folders_name);
 
-    void setProgramChoices(SynthSection* owner, const PopupItems& items);
+    void setProgramChoices(SynthSection* owner, const File& file, const PopupItems& items);
     void newSelection(PopupList* list, int id, int index) override;
 
     void setOwner(SynthSection* owner) {
       owner_ = owner;
+      program_file_ = File();
       if (owner_)
         selection_list_->setSelected(owner_->getCurrentFile());
       checkStoreButton();
@@ -466,6 +469,9 @@ class PopupBrowser : public SynthSection,
     OpenGlQuad program_divider_ { Shaders::kColorFragment };
     std::unique_ptr<PopupList> program_list_;
     PopupItems programs_;
+    File program_file_;
+    PlainTextComponent bank_heading_ { "SoundFont Files", "SOUNDFONT FILES" };
+    PlainTextComponent program_heading_ { "Bank Programs", "PROGRAMS" };
 
     std::unique_ptr<SelectionList> folder_list_;
     std::unique_ptr<SelectionList> selection_list_;

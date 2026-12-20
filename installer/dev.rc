@@ -11,8 +11,8 @@
 107 RCDATA "assets\\bg.jpg"
 
 1 VERSIONINFO
-FILEVERSION 3,3,0,0
-PRODUCTVERSION 3,3,0,0
+FILEVERSION 3,4,0,0
+PRODUCTVERSION 3,4,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -20,9 +20,9 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "HIGH28"
       VALUE "FileDescription", "AURIXON test build"
-      VALUE "FileVersion", "3.3.0.0"
+      VALUE "FileVersion", "3.4.0.0"
       VALUE "ProductName", "AURIXON"
-      VALUE "ProductVersion", "3.3.0.0"
+      VALUE "ProductVersion", "3.4.0.0"
     END
   END
   BLOCK "VarFileInfo"

@@ -37,6 +37,7 @@
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "crypt32.lib")
 #pragma comment(lib, "winmm.lib")
+#pragma comment(lib, "version.lib")
 
 #define IDI_APP       101
 #define IDB_SPLASH    102
@@ -51,7 +52,7 @@
 static const wchar_t* kCertThumb = L"17FEE742AE144E700E25E166C5A09E024164E05D";
 
 static const wchar_t* kProduct   = L"AURIXON";
-static const wchar_t* kVersion   = L"3.3.0";
+static const wchar_t* kVersion   = L"3.4.0";
 static const wchar_t* kPublisher = L"HIGH28";
 static const wchar_t* kKeyName   = L"AURIXON";
 
@@ -619,6 +620,7 @@ struct Strings {
   const wchar_t* un_keeps2;
   const wchar_t* reset_note;
   const wchar_t* reset_failed;
+  const wchar_t* legacy_vst3_in_use;
 };
 
 static const Strings kStrings[2] = {
@@ -649,7 +651,7 @@ static const Strings kStrings[2] = {
     L"ファイルを削除しています…", L"レジストリを削除しています…",
     L"アンインストーラーを片付けています…",
 
-    L"インストールが完了しました", L"AURIXON 3.3.0 がこのコンピューターに登録されました。",
+    L"インストールが完了しました", L"AURIXON 3.4.0 がこのコンピューターに登録されました。",
     L"アンインストールが完了しました", L"AURIXON のファイルとショートカットを削除しました。",
     L"セットアップを閉じたあと AURIXON を起動する", L"閉じる",
 
@@ -666,6 +668,7 @@ static const Strings kStrings[2] = {
     L"プリセットとユーザーデータは残ります。",
     L"AURIXON のデータを退避して初期化します。Vital のデータは保持します。",
     L"AURIXON のユーザーデータを初期化できませんでした。",
+    L"旧版の AURIXON VST3 が使用中です。DAW を閉じてから再試行してください。",
   },
   {
     L"SETUP", L"JA",
@@ -694,7 +697,7 @@ static const Strings kStrings[2] = {
     L"Removing files…", L"Removing registry entries…",
     L"Removing the uninstaller…",
 
-    L"Installation complete", L"AURIXON 3.3.0 is now registered on this computer.",
+    L"Installation complete", L"AURIXON 3.4.0 is now registered on this computer.",
     L"Uninstall complete", L"The AURIXON files and shortcuts have been removed.",
     L"Launch AURIXON after closing setup", L"Close",
 
@@ -711,6 +714,7 @@ static const Strings kStrings[2] = {
     L"Presets and user data will be kept.",
     L"AURIXON user data will be backed up and reset. Vital data is kept.",
     L"AURIXON user data could not be reset.",
+    L"An older AURIXON VST3 is in use. Close your DAW and run setup again.",
   },
 };
 
@@ -721,8 +725,8 @@ static const Strings& T() { return kStrings[g_lang]; }
 static const wchar_t* kWindowTitleJA = L"AURIXON アンインストール";
 static const wchar_t* kWindowTitleEN = L"AURIXON Uninstall";
 #else
-static const wchar_t* kWindowTitleJA = L"AURIXON 3.3.0 セットアップ";
-static const wchar_t* kWindowTitleEN = L"AURIXON 3.3.0 Setup";
+static const wchar_t* kWindowTitleJA = L"AURIXON 3.4.0 セットアップ";
+static const wchar_t* kWindowTitleEN = L"AURIXON 3.4.0 Setup";
 #endif
 
 // --------------------------------------------------------------------------
@@ -1433,6 +1437,36 @@ static bool WriteMemory(const std::wstring& path, const unsigned char* data, uns
   return ok;
 }
 
+static bool RetireLegacyVst3() {
+  const auto path = Join(Vst3Root(), L"AURIXON.vst3");
+  const auto attributes = GetFileAttributesW(path.c_str());
+  if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+    return true;
+
+  const DWORD size = GetFileVersionInfoSizeW(path.c_str(), nullptr);
+  std::vector<unsigned char> version(size);
+  if (size == 0 || !GetFileVersionInfoW(path.c_str(), 0, size, version.data()))
+    return true;
+  void* value = nullptr;
+  UINT length = 0;
+  if (!VerQueryValueW(version.data(), L"\\", &value, &length) || length < sizeof(VS_FIXEDFILEINFO))
+    return true;
+  const auto* info = static_cast<const VS_FIXEDFILEINFO*>(value);
+  if (info->dwSignature != 0xfeef04bd || HIWORD(info->dwProductVersionMS) >= 3)
+    return true;
+  struct Translation { WORD language; WORD codepage; };
+  if (!VerQueryValueW(version.data(), L"\\VarFileInfo\\Translation", &value, &length) || length < sizeof(Translation))
+    return true;
+  const auto id = *static_cast<const Translation*>(value);
+  const auto product = Fmt(L"\\StringFileInfo\\%04x%04x\\ProductName", id.language, id.codepage);
+  if (!VerQueryValueW(version.data(), product.c_str(), &value, &length) || length == 0 ||
+      _wcsicmp(static_cast<const wchar_t*>(value), kProduct) != 0)
+    return true;
+
+  const auto backup = path + L".legacy-" + std::to_wstring(GetTickCount64()) + L".old";
+  return MoveFileW(path.c_str(), backup.c_str()) != FALSE;
+}
+
 static bool InstallFactory(std::vector<unsigned char>& blob) {
   const auto root = DataDir();
   if (root.empty()) return false;
@@ -1558,6 +1592,7 @@ static bool DoInstall() {
   g.status = T().st_presets;
   Pump(50);
   if (!ok) return FinishInstall(false, T().st_partial);
+  if (!RetireLegacyVst3()) return FinishInstall(false, T().legacy_vst3_in_use);
   if (!g.upgrade && (!CanResetUserData(g_dest, user_data) || !ResetUserData(user_data)))
     return FinishInstall(false, T().reset_failed);
   g.factory_installed = InstallFactory(blob);

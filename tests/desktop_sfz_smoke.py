@@ -45,7 +45,7 @@ def encode_juce_state(data):
     return f"{len(data)}.{''.join(chars)}"
 
 
-def load_sfz(plugin, path):
+def load_sfz(plugin, path, **overrides):
     raw_state = bytes(plugin.raw_state)
     xml = ElementTree.fromstring(raw_state[8:-1])
     component = xml.find("IComponent")
@@ -61,6 +61,7 @@ def load_sfz(plugin, path):
         soundfont_level=0.8, soundfont_auto_level=0, soundfont_program=0, soundfont_fixed_key=-1,
         voice_transpose=0, env_1_attack=0.01, env_1_sustain=1,
     )
+    settings.update(overrides)
     component.text = encode_juce_state(json.dumps(state).encode() + b"\0" + suffix)
     body = ElementTree.tostring(xml, encoding="utf-8")
     plugin.raw_state = b"VC2!" + struct.pack("<I", len(body)) + body + b"\0"

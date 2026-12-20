@@ -82,17 +82,22 @@ namespace vital {
     }
   }
 
+  bool SoundFontModule::scansPosition(int lane) const {
+    return position_assigned_->buffer[0][lane] != 0.0f || position_->buffer[0][lane] > 0.0f;
+  }
+
   void SoundFontModule::render(Note& note, int from, int to, int lane, poly_float* samples, float pitch) {
     if (from >= to)
       return;
     const double dt = 1.0 / getSampleRate();
     const bool keep_formants = fixed_key_->value() >= 0 && formant_->value() != 0.0f;
     const float target = juce::jlimit(0.0f, 1.0f, position_->buffer[0][lane]);
-    const bool scanning = position_assigned_->buffer[0][0] != 0.0f || target != 0.0f;
+    const bool scanning_position = scansPosition(lane);
 
     for (int index = 0; index < note.count;) {
       auto& layer = note.layers[index];
       const auto& region = *layer.region;
+      const bool scanning = scanning_position && !region.release_trigger;
       const double first_sample = region.start;
       const double last_sample = region.end - 1;
       const float semitones = juce::jlimit(-120.0f, 120.0f,
@@ -143,7 +148,7 @@ namespace vital {
       };
       for (int i = from; i < to && !finished(); ++i) {
         if (layer.time >= region.delay) {
-          const float gain = envelope(layer);
+          const float gain = scanning && layer.release_time < 0.0f ? 1.0f : envelope(layer);
           float left = 0.0f, right = 0.0f;
           if (granular) {
             const float x = layer.grain_phase;
@@ -280,8 +285,9 @@ namespace vital {
         else if (event->trigger_value[lane] == kVoiceOff) {
           for (int i = 0; i < note.count; ++i) {
             auto& layer = note.layers[i];
-            if (!layer.region->one_shot && layer.release_time < 0.0f) {
-              layer.release_level = envelope(layer);
+            const bool scanning = scansPosition(lane) && !layer.region->release_trigger;
+            if ((scanning || !layer.region->one_shot) && layer.release_time < 0.0f) {
+              layer.release_level = scanning ? 1.0f : envelope(layer);
               layer.release_time = 0.0f;
             }
           }

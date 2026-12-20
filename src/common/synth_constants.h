@@ -214,15 +214,21 @@ namespace vital {
       kFlanger,
       kPhaser,
       kReverb,
+      kFrequencyShift,
+      kColor,
+      kGainPan,
+      kWaveDrive,
       kNumEffects
     };
 
     // The rack keeps a fixed pool of instances per effect type. Host automation
     // needs the parameter list to be static, so the pool is allocated up front
-    // and the chain is a list of slots picked out of it. Eight per type gives
-    // seventy-two chain slots, which is more than the ear can tell apart.
+    // and the chain is a list of stable slot IDs.
     constexpr int kMaxEffectInstances = 8;
-    constexpr int kFilter3Destination = kNumSourceDestinations + kNumEffects;
+    constexpr int kNumLegacyEffects = kFrequencyShift;
+    constexpr int kMaxLegacyEffectSlots = kNumLegacyEffects * kMaxEffectInstances;
+    constexpr int kNumAddedEffects = kNumEffects - kNumLegacyEffects;
+    constexpr int kFilter3Destination = kNumSourceDestinations + kNumLegacyEffects;
     constexpr int kFilter4Destination = kFilter3Destination + 1;
     constexpr int kNumVoiceDestinations = kFilter4Destination + 1;
 
@@ -261,9 +267,21 @@ namespace vital {
     constexpr int kMaxEffectSlots = kNumEffects * kMaxEffectInstances;
 
     // A slot id is 1-based so zero can mean "empty slot" in a stored chain.
-    inline int effectSlotId(int type, int instance) { return instance * kNumEffects + type + 1; }
-    inline int effectSlotType(int slot_id) { return (slot_id - 1) % kNumEffects; }
-    inline int effectSlotInstance(int slot_id) { return (slot_id - 1) / kNumEffects; }
+    inline int effectSlotId(int type, int instance) {
+      if (type < kNumLegacyEffects)
+        return instance * kNumLegacyEffects + type + 1;
+      return kMaxLegacyEffectSlots + instance * kNumAddedEffects + type - kNumLegacyEffects + 1;
+    }
+    inline int effectSlotType(int slot_id) {
+      if (slot_id <= kMaxLegacyEffectSlots)
+        return (slot_id - 1) % kNumLegacyEffects;
+      return kNumLegacyEffects + (slot_id - kMaxLegacyEffectSlots - 1) % kNumAddedEffects;
+    }
+    inline int effectSlotInstance(int slot_id) {
+      if (slot_id <= kMaxLegacyEffectSlots)
+        return (slot_id - 1) / kNumLegacyEffects;
+      return (slot_id - kMaxLegacyEffectSlots - 1) / kNumAddedEffects;
+    }
     inline std::string effectSlotControlName(int index) {
       return "effect_slot_" + std::to_string(index);
     }
