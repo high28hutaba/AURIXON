@@ -51,7 +51,7 @@ namespace ProjectInfo
 {
     const char* const  projectName    = "AURIXON";
     const char* const  companyName    = "Vial Audio";
-    const char* const  versionString  = "3.4.0";
-    const int          versionNumber  = 0x30400;
+    const char* const  versionString  = "3.5.0";
+    const int          versionNumber  = 0x30500;
 }
 #endif

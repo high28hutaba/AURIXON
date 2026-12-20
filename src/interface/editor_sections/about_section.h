@@ -104,6 +104,7 @@ class AboutSection : public Overlay, private Timer {
     std::unique_ptr<AppLogo> logo_;
     std::unique_ptr<PlainTextComponent> version_text_;
     std::unique_ptr<PlainTextComponent> size_title_;
+    std::unique_ptr<PlainTextComponent> credit_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AboutSection)
 };

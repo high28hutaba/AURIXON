@@ -47,6 +47,8 @@ namespace vital {
     std::shared_ptr<const void> sample_storage;
     std::vector<SoundFontProgram> programs;
 
+    juce::StringArray programNames() const;
+    static juce::StringArray readProgramNames(const juce::File& file, juce::String& error);
     static std::shared_ptr<const SoundFontBank> load(const juce::File& file, juce::String& error);
   };
 

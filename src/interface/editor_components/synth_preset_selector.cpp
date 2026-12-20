@@ -332,30 +332,74 @@ void SynthPresetSelector::exportPreset() {
   parent->externalPresetLoaded(synth->getActiveFile());
 }
 
+namespace {
+  Result importBankArchive(const File& bank, const File& root) {
+    ZipFile archive(bank);
+    String wrapper;
+    bool same_wrapper = true;
+    bool contains_files = false;
+    for (int i = 0; i < archive.getNumEntries(); ++i) {
+      const auto* entry = archive.getEntry(i);
+      const auto path = entry->filename.replaceCharacter('\\', '/');
+      const auto segments = StringArray::fromTokens(path, "/", "");
+      if (entry->isSymbolicLink || path.isEmpty() || path.startsWithChar('/') || path.containsChar(':') ||
+          segments.contains("..") || segments.contains("."))
+        return Result::fail("Invalid path in preset bank.");
+
+      if (path.endsWithChar('/'))
+        continue;
+      const auto slash = path.indexOfChar('/');
+      const auto first = path.upToFirstOccurrenceOf("/", false, false);
+      if (!contains_files)
+        wrapper = first;
+      same_wrapper = same_wrapper && slash > 0 && first == wrapper;
+      contains_files = true;
+    }
+    if (!contains_files)
+      return Result::fail("The preset bank is empty.");
+
+    // A single category such as Presets is already a flat bank.
+    const StringArray categories { LoadSave::kPresetFolderName, LoadSave::kSampleFolderName,
+                                  LoadSave::kWavetableFolderName, LoadSave::kLfoFolderName,
+                                  LoadSave::kSkinFolderName, "Soundfonts", "Wavetable" };
+    same_wrapper = same_wrapper && !categories.contains(wrapper, true);
+
+    InterProcessLock import_lock("AURIXON preset bank import");
+    const InterProcessLock::ScopedLockType lock(import_lock);
+    if (!lock.isLocked())
+      return Result::fail("Couldn't lock the preset library.");
+    const auto staging = root.getChildFile(".aurixon-import-" + Uuid().toString());
+    if (staging.createDirectory().failed())
+      return Result::fail("Couldn't create the bank import directory.");
+
+    const auto target = root.getNonexistentChildFile(bank.getFileNameWithoutExtension(), "", true);
+    auto imported = archive.uncompressTo(staging, false);
+    if (imported.wasOk()) {
+      const auto content = same_wrapper ? staging.getChildFile(wrapper) : staging;
+      if (!content.moveFileTo(target))
+        imported = Result::fail("Couldn't place the bank in the preset library.");
+    }
+    staging.deleteRecursively();
+    return imported;
+  }
+}
+
 void SynthPresetSelector::importBank() {
   FileChooser import_box("Import Bank", File(), vital::kBankExtensionsList);
-  if (import_box.browseForFileToOpen()) {
-    File result = import_box.getResult();
-    FileInputStream input_stream(result);
-    if (input_stream.openedOk()) {
-      File data_directory = LoadSave::getDataDirectory();
-      data_directory.createDirectory();
-      if (!LoadSave::hasDataDirectory())
-        LoadSave::saveDataDirectory(data_directory);
+  if (!import_box.browseForFileToOpen())
+    return;
 
-      ZipFile import_zip(input_stream);
-      Result unzip_result = import_zip.uncompressTo(data_directory);
-      if (unzip_result == Result::ok())
-        LoadSave::markPackInstalled(result.getFileNameWithoutExtension().toStdString());
-      else
-        LoadSave::writeErrorLog("Unzipping bank failed!");
-
-      for (Listener* listener : listeners_)
-        listener->bankImported();
-    }
-    else
-      LoadSave::writeErrorLog("Opening file stream to bank failed!");
+  const auto bank = import_box.getResult();
+  const auto imported = importBankArchive(bank, LoadSave::getDataDirectory());
+  if (imported.failed()) {
+    AlertWindow::showMessageBoxAsync(AlertWindow::WarningIcon, "Could not import preset bank",
+                                     imported.getErrorMessage());
+    return;
   }
+
+  LoadSave::markPackInstalled(bank.getFileNameWithoutExtension().toStdString());
+  for (Listener* listener : listeners_)
+    listener->bankImported();
 }
 
 void SynthPresetSelector::exportBank() {

@@ -215,7 +215,9 @@ class PlainTextComponent : public OpenGlImageComponent {
     void paintToImage(Graphics& g) override {
       g.setColour(Colours::white);
 
-      if (font_type_ == kTitle)
+      if (typeface_name_.isNotEmpty())
+        g.setFont(Font(typeface_name_, text_size_, Font::plain).withPointHeight(text_size_));
+      else if (font_type_ == kTitle)
         g.setFont(Fonts::instance()->proportional_title().withPointHeight(text_size_));
       else if (font_type_ == kLight)
         g.setFont(Fonts::instance()->proportional_light().withPointHeight(text_size_));
@@ -244,6 +246,11 @@ class PlainTextComponent : public OpenGlImageComponent {
       font_type_ = font_type;
     }
 
+    void setTypefaceName(const String& name) {
+      typeface_name_ = name;
+      redrawImage(true);
+    }
+
     void setJustification(Justification justification) {
       justification_ = justification;
     }
@@ -259,6 +266,7 @@ class PlainTextComponent : public OpenGlImageComponent {
 
   private:
     String text_;
+    String typeface_name_;
     float text_size_;
     FontType font_type_;
     Justification justification_;

@@ -1246,10 +1246,10 @@ void FullInterface::popupBrowserUpdate(SynthSection* owner) {
 }
 
 void FullInterface::updateSoundFontPrograms(SynthSection* owner, const File& file,
-                                             const std::vector<vital::SoundFontProgram>& programs, int selected) {
+                                             const StringArray& programs, int selected) {
   PopupItems items;
   for (int i = 0; i < int(programs.size()); ++i)
-    items.addItem(i, programs[i].name.toStdString(), i == selected);
+    items.addItem(i, programs[i].toStdString(), i == selected);
   popup_browser_->setProgramChoices(owner, file, items);
 }
 

@@ -7,24 +7,13 @@
 #include "SFZReader.h"
 #include "SFZRegion.h"
 #include "SFZSound.h"
+#include <algorithm>
+#include <cstring>
+#include <string>
 
 sfzero::Reader::Reader(sfzero::Sound *soundIn) : sound_(soundIn), line_(1) {}
 
 sfzero::Reader::~Reader() {}
-
-void sfzero::Reader::read(const juce::File &file)
-{
-  juce::MemoryBlock contents;
-  bool ok = file.loadFileAsData(contents);
-
-  if (!ok)
-  {
-    sound_->addError("Couldn't read \"" + file.getFullPathName() + "\"");
-    return;
-  }
-
-  read(static_cast<const char *>(contents.getData()), static_cast<int>(contents.getSize()));
-}
 
 namespace
 {
@@ -48,7 +37,116 @@ juce::String readText(const char *begin, const char *end)
 {
   return juce::String(juce::CharPointer_UTF8(begin), juce::CharPointer_UTF8(end));
 }
+// Included fragments share the main mapping's parser state and sample path.
+bool expandIncludes(const juce::File& file, const juce::File& root, juce::Array<juce::File>& stack,
+                    std::string& output, juce::String& failure)
+{
+  constexpr size_t maxText = 32 * 1024 * 1024;
+  if (stack.size() >= 32 || stack.contains(file))
+  {
+    failure = "Recursive or too deeply nested SFZ include: " + file.getFileName();
+    return false;
+  }
+  juce::MemoryBlock contents;
+  if (!file.existsAsFile() || file.getSize() > (juce::int64) maxText || !file.loadFileAsData(contents))
+  {
+    failure = "Couldn't read SFZ file: " + file.getFileName();
+    return false;
+  }
+  stack.add(file);
+
+  if (contents.getSize() != 0)
+  {
+    const auto* current = static_cast<const char*>(contents.getData());
+    const auto* end = current + contents.getSize();
+    if (end - current >= 3 && (unsigned char) current[0] == 0xef &&
+        (unsigned char) current[1] == 0xbb && (unsigned char) current[2] == 0xbf)
+      current += 3;
+
+    bool blockComment = false;
+    for (int line = 1; current < end; ++line)
+    {
+      const char* lineStart = current;
+      while (current < end && !isLineEnd(*current))
+        ++current;
+      const char* lineEnd = current;
+      if (current < end && *current++ == '\r' && current < end && *current == '\n')
+        ++current;
+
+      const char* first = lineStart;
+      while (first < lineEnd && isHorizontalSpace(*first))
+        ++first;
+      constexpr char include[] = "#include";
+      constexpr auto includeLength = sizeof(include) - 1;
+      if (!blockComment && lineEnd - first > includeLength &&
+          std::memcmp(first, include, includeLength) == 0 && isHorizontalSpace(first[includeLength]))
+      {
+        first += includeLength;
+        while (first < lineEnd && isHorizontalSpace(*first))
+          ++first;
+        const char* close = first < lineEnd && *first == '"' ? std::find(first + 1, lineEnd, '"') : lineEnd;
+        if (close == lineEnd || close == first + 1)
+        {
+          failure = "Invalid SFZ #include in " + file.getFileName() + " (line " + juce::String(line) + ").";
+          return false;
+        }
+        const auto name = readText(first + 1, close).replaceCharacter('\\', '/');
+        auto included = root.getChildFile(name);
+        if (!included.existsAsFile() && file.getParentDirectory() != root)
+          included = file.getSiblingFile(name);
+        if (!expandIncludes(included, root, stack, output, failure))
+          return false;
+      }
+      else
+      {
+        if (size_t(lineEnd - lineStart) + 1 > maxText - output.size())
+        {
+          failure = "Expanded SFZ mapping exceeds the supported text size.";
+          return false;
+        }
+        output.append(lineStart, lineEnd);
+        output += '\n';
+        bool quoted = false;
+        for (auto* p = lineStart; p + 1 < lineEnd; ++p)
+        {
+          if (blockComment)
+          {
+            if (*p == '*' && p[1] == '/')
+            {
+              blockComment = false;
+              ++p;
+            }
+          }
+          else if (*p == '"')
+            quoted = !quoted;
+          else if (!quoted && startsComment(p, lineEnd, '/'))
+            break;
+          else if (!quoted && startsComment(p, lineEnd, '*'))
+          {
+            blockComment = true;
+            ++p;
+          }
+        }
+      }
+    }
+  }
+  stack.remove(stack.size() - 1);
+  return true;
+}
 } // namespace
+
+void sfzero::Reader::read(const juce::File &file)
+{
+  juce::Array<juce::File> stack;
+  juce::String failure;
+  std::string expanded;
+  if (!expandIncludes(file, file.getParentDirectory(), stack, expanded, failure))
+  {
+    sound_->addError(failure);
+    return;
+  }
+  read(expanded.data(), static_cast<unsigned int>(expanded.size()));
+}
 
 void sfzero::Reader::read(const char *text, unsigned int length)
 {

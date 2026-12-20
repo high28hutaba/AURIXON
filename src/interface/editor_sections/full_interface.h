@@ -55,8 +55,6 @@ class SynthSlider;
 class WavetableEditSection;
 class VoiceSection;
 
-namespace vital { struct SoundFontProgram; }
-
 class FullInterface : public SynthSection, public AuthenticationSection::Listener, public HeaderSection::Listener,
                       public DownloadSection::Listener,
                       public EffectsInterface::Listener, public ModulationMatrix::Listener,
@@ -159,7 +157,7 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
                       String extensions, std::string passthrough_name, std::string additional_folders_name);
     void popupBrowserUpdate(SynthSection* owner);
     void updateSoundFontPrograms(SynthSection* owner, const File& file,
-                                 const std::vector<vital::SoundFontProgram>& programs,
+                                 const StringArray& programs,
                                  int selected);
     void popupPresetMenu(Component* source, Point<int> position, bool legacy);
     void popupSelector(Component* source, Point<int> position, const PopupItems& options,

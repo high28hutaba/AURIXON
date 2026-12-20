@@ -50,7 +50,7 @@ void sfzero::SF2Sound::loadRegions()
 
   // Sort the presets.
   PresetComparator comparator;
-  presets_.sort(comparator);
+  presets_.sort(comparator, true);
 
   if (!presets_.isEmpty())
     useSubsound(0);

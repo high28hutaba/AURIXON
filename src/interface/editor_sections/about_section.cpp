@@ -53,6 +53,16 @@ AboutSection::AboutSection(const String& name) : Overlay(name), body_(Shaders::k
   size_title_->setJustification(Justification::centred);
   addOpenGlComponent(size_title_.get());
 
+  credit_ = std::make_unique<PlainTextComponent>("credit", String::fromUTF8("Thankyou. Ale\xe6\xb0\x8f"));
+#if JUCE_WINDOWS
+  credit_->setTypefaceName("Yu Gothic UI");
+#elif JUCE_MAC
+  credit_->setTypefaceName("Hiragino Sans");
+#else
+  credit_->setTypefaceName("Noto Sans CJK JP");
+#endif
+  addOpenGlComponent(credit_.get());
+
   size_button_extra_small_ = std::make_unique<OpenGlToggleButton>(String(100 * kMultExtraSmall) + "%");
   size_button_extra_small_->setUiButton(false);
   addAndMakeVisible(size_button_extra_small_.get());
@@ -157,6 +167,12 @@ void AboutSection::resized() {
   }
 
   version_text_->setTextSize(12.0f * size_ratio_);
+
+  const int credit_height = roundToInt(18.0f * size_ratio_);
+  credit_->setBounds(info_rect.getX() + padding_x, info_rect.getBottom() - padding_y - credit_height,
+                     info_rect.getWidth() - 2 * padding_x, credit_height);
+  credit_->setTextSize(12.0f * size_ratio_);
+  credit_->setColor(body_text.withMultipliedAlpha(0.78f));
 
   Overlay::resized();
 }

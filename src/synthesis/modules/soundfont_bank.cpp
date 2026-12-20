@@ -1,5 +1,8 @@
 #include "soundfont_module.h"
+#include <tuple>
 
+#include "../../../third_party/SFZero/sfzero/RIFF.h"
+#include "../../../third_party/SFZero/sfzero/SF2.h"
 #include "../../../third_party/SFZero/sfzero/SF2Sound.h"
 #include "../../../third_party/SFZero/sfzero/SFZSample.h"
 
@@ -28,6 +31,72 @@ namespace vital {
       std::nth_element(levels.begin(), middle, levels.end());
       return juce::jlimit(0.125f, 8.0f, std::min(0.125f / *middle, 0.9f / peak));
     }
+  }
+
+  juce::StringArray SoundFontBank::programNames() const {
+    juce::StringArray names;
+    for (const auto& program : programs)
+      names.add(program.name);
+    return names;
+  }
+
+  juce::StringArray SoundFontBank::readProgramNames(const juce::File& file, juce::String& error) {
+    if (file.existsAsFile() && file.hasFileExtension("sfz"))
+      return { file.getFileNameWithoutExtension() };
+
+    juce::StringArray names;
+    error = "No SoundFont programs were found.";
+    auto stream = file.createInputStream();
+    if (!stream || !file.hasFileExtension("sf2") || stream->getTotalLength() < 12)
+      return names;
+
+    sfzero::RIFFChunk riff;
+    riff.readFrom(stream.get());
+    if (riff.type != sfzero::RIFFChunk::RIFF || !FourCCEquals(riff.id, "sfbk") ||
+        riff.end() > stream->getTotalLength())
+      return names;
+
+    while (stream->getPosition() + 8 <= riff.end()) {
+      sfzero::RIFFChunk list;
+      list.readFrom(stream.get());
+      if (list.start > list.end() || list.end() > riff.end())
+        break;
+      if (list.type != sfzero::RIFFChunk::LIST || !FourCCEquals(list.id, "pdta")) {
+        list.seekAfter(stream.get());
+        continue;
+      }
+      while (stream->getPosition() + 8 <= list.end()) {
+        sfzero::RIFFChunk chunk;
+        chunk.readFrom(stream.get());
+        if (chunk.start > chunk.end() || chunk.end() > list.end())
+          break;
+        if (!FourCCEquals(chunk.id, "phdr")) {
+          chunk.seekAfter(stream.get());
+          continue;
+        }
+        constexpr int size = sfzero::SF2::phdr::sizeInFile;
+        const auto count = chunk.size / size;
+        if (chunk.size % size || count < 2 || count > 65536)
+          return names;
+        std::vector<sfzero::SF2::phdr> entries(count - 1);
+        for (auto& entry : entries)
+          entry.readFrom(stream.get());
+        std::stable_sort(entries.begin(), entries.end(), [](const auto& left, const auto& right) {
+          return std::tie(left.bank, left.preset) < std::tie(right.bank, right.preset);
+        });
+        for (const auto& entry : entries) {
+          juce::String name;
+          if (entry.bank != 0)
+            name << int(entry.bank) << "/";
+          name << int(entry.preset) << ": " << juce::String::fromUTF8(entry.presetName, 20);
+          names.add(name);
+        }
+        error.clear();
+        return names;
+      }
+      break;
+    }
+    return names;
   }
 
   std::shared_ptr<const SoundFontBank> SoundFontBank::load(const juce::File& file, juce::String& error) {

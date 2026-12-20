@@ -1269,7 +1269,7 @@ void LoadSave::writeErrorLog(String error_log) {
   if (!data_dir.exists() || !data_dir.isDirectory())
     return; 
 
-  File file = getDataDirectory().getChildFile("errors.txt");
+  File file = getConfigFile().getSiblingFile("errors.txt");
   file.appendText(error_log + "\n");
 }
 

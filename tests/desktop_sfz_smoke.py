@@ -90,6 +90,12 @@ def check_conversion(plugin):
         folder.mkdir()
         tone(folder / "Shared Tone.wav", 440)
         tone(folder / "Override=Tone.wav", 660)
+        fragments = root / ".ext"
+        fragments.mkdir()
+        (fragments / "notes.ext").write_text(
+            '#include ".ext/another layer.ext"\n<region> key=69\n', encoding="utf-8-sig",
+        )
+        (fragments / "another layer.ext").write_text("<region> key=71\n", encoding="utf-8")
         map_file = root / "Converted.sfz"
         lines = [
             "/** Export metadata, not instrument settings",
@@ -105,11 +111,13 @@ def check_conversion(plugin):
             "<region>",
             "<global> sample=Shared Tone.wav key = 67",
             "<region>",
+            '/* #include "ignored.ext" */',
+            '#include ".ext/notes.ext"',
         ]
         map_file.write_bytes("\r\n".join(lines).encode("utf-8-sig"))
         load_sfz(plugin, map_file)
         peaks = {}
-        for note, expected in ((60, 440), (62, 660), (64, 440), (67, 440)):
+        for note, expected in ((60, 440), (62, 660), (64, 440), (67, 440), (69, 440), (71, 440)):
             audio = play(plugin, note)
             peaks[note] = np.max(np.abs(audio))
             assert peaks[note] > 0.001, f"The converted mapping did not produce audio for MIDI note {note}"

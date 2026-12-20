@@ -52,7 +52,7 @@
 static const wchar_t* kCertThumb = L"17FEE742AE144E700E25E166C5A09E024164E05D";
 
 static const wchar_t* kProduct   = L"AURIXON";
-static const wchar_t* kVersion   = L"3.4.0";
+static const wchar_t* kVersion   = L"3.5.0";
 static const wchar_t* kPublisher = L"HIGH28";
 static const wchar_t* kKeyName   = L"AURIXON";
 
@@ -135,16 +135,12 @@ static const std::wstring& DevRoot() {
 }
 static std::wstring Vst3Root()     { return Join(DevRoot(), L"VST3"); }
 static std::wstring DocumentsDir() { return Join(DevRoot(), L"Documents"); }
-static std::wstring RoamingDir()   { return Join(DevRoot(), L"AppData"); }
-static std::wstring LocalDir()     { return Join(DevRoot(), L"LocalData"); }
 static std::wstring DesktopDir()   { return Join(DevRoot(), L"Desktop"); }
 static std::wstring StartMenuDir() { return Join(DevRoot(), L"StartMenu"); }
 static HKEY         RegRoot()      { return HKEY_CURRENT_USER; }
 #else
 static std::wstring Vst3Root()     { return Join(CommonFiles(), L"VST3"); }
 static std::wstring DocumentsDir() { return ShellFolder(FOLDERID_Documents); }
-static std::wstring RoamingDir()   { return ShellFolder(FOLDERID_RoamingAppData); }
-static std::wstring LocalDir()     { return ShellFolder(FOLDERID_LocalAppData); }
 static std::wstring DesktopDir()   { return ShellFolder(FOLDERID_PublicDesktop); }
 static std::wstring StartMenuDir() { return Join(ShellFolder(FOLDERID_CommonPrograms), kKeyName); }
 static HKEY         RegRoot()      { return HKEY_LOCAL_MACHINE; }
@@ -193,83 +189,6 @@ static bool DirEmpty(const std::wstring& dir) {
   return empty && result == ERROR_NO_MORE_FILES;
 }
 
-#ifndef AURIXON_UNINSTALLER
-static std::wstring ResolvedFolder(const std::wstring& path) {
-  HANDLE handle = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE |
-                              FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-  if (handle == INVALID_HANDLE_VALUE) return L"";
-  wchar_t buffer[MAX_PATH * 4];
-  DWORD length = GetFinalPathNameByHandleW(handle, buffer, ARRAYSIZE(buffer), FILE_NAME_NORMALIZED);
-  CloseHandle(handle);
-  return (length != 0 && length < ARRAYSIZE(buffer)) ? std::wstring(buffer, length) : L"";
-}
-
-static bool SameOrBelow(const std::wstring& path, const std::wstring& root) {
-  return !root.empty() && path.size() >= root.size() &&
-         !_wcsnicmp(path.c_str(), root.c_str(), root.size()) &&
-         (path.size() == root.size() || path[root.size()] == L'\\');
-}
-
-static std::vector<std::wstring> UserDataFolders(const std::wstring& documents, const std::wstring& roaming,
-                                                 const std::wstring& local) {
-  if (documents.empty() || roaming.empty() || local.empty()) return {};
-  return { Join(documents, kKeyName), Join(roaming, kKeyName), Join(local, kKeyName) };
-}
-
-static bool CanResetUserData(const std::wstring& destination, const std::vector<std::wstring>& roots) {
-  const std::wstring install_path = ResolvedFolder(destination);
-  if (install_path.empty() || roots.empty()) return false;
-  for (const auto& root : roots) {
-    if (SameOrBelow(install_path, ResolvedFolder(root))) return false;
-  }
-  return true;
-}
-
-static bool ResetUserData(const std::vector<std::wstring>& roots) {
-  // Renaming an AURIXON junction moves the junction itself and leaves its target in place.
-  SYSTEMTIME time{};
-  GetLocalTime(&time);
-  const auto suffix = Fmt(L" Backup %04d%02d%02d-%02d%02d%02d-%03d-%lu", time.wYear, time.wMonth,
-                          time.wDay, time.wHour, time.wMinute, time.wSecond, time.wMilliseconds,
-                          GetCurrentProcessId());
-  wchar_t temp[MAX_PATH]{};
-  const DWORD length = GetTempPathW(ARRAYSIZE(temp), temp);
-  if (length == 0 || length >= ARRAYSIZE(temp)) return false;
-  const std::wstring backup_root = Join(temp, L"AURIXON" + suffix);
-  if (!CreateDirectoryW(backup_root.c_str(), nullptr)) return false;
-  std::vector<std::pair<std::wstring, std::wstring>> moved;
-  auto rollback = [&moved, &backup_root] {
-    for (auto it = moved.rbegin(); it != moved.rend(); ++it)
-      MoveFileW(it->second.c_str(), it->first.c_str());
-    RemoveDirectoryW(backup_root.c_str());
-    return false;
-  };
-
-  for (const auto& root : roots) {
-    const DWORD attrs = GetFileAttributesW(root.c_str());
-    if (attrs == INVALID_FILE_ATTRIBUTES) {
-      const DWORD error = GetLastError();
-      if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) return rollback();
-      continue;
-    }
-    if (!(attrs & FILE_ATTRIBUTE_DIRECTORY)) return rollback();
-    if (!(attrs & FILE_ATTRIBUTE_REPARSE_POINT) && DirEmpty(root)) continue;
-    const auto backup = Join(backup_root, std::to_wstring(moved.size()));
-    if (!MoveFileW(root.c_str(), backup.c_str())) return rollback();
-    moved.emplace_back(root, backup);
-  }
-
-  if (moved.empty()) RemoveDirectoryW(backup_root.c_str());
-  const std::wstring& data = roots.front();
-  EnsureDir(data.substr(0, data.find_last_of(L'\\')));
-  if (CreateDirectoryW(data.c_str(), nullptr)) return true;
-  const DWORD attrs = GetFileAttributesW(data.c_str());
-  if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) &&
-      !(attrs & FILE_ATTRIBUTE_REPARSE_POINT) && DirEmpty(data))
-    return true;
-  return rollback();
-}
-#endif
 
 static void KillByName(const wchar_t* name) {
   HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -618,8 +537,7 @@ struct Strings {
   const wchar_t* label_presets;
   const wchar_t* launch;
   const wchar_t* un_keeps2;
-  const wchar_t* reset_note;
-  const wchar_t* reset_failed;
+  const wchar_t* keeps_user_data;
   const wchar_t* legacy_vst3_in_use;
 };
 
@@ -651,7 +569,7 @@ static const Strings kStrings[2] = {
     L"ファイルを削除しています…", L"レジストリを削除しています…",
     L"アンインストーラーを片付けています…",
 
-    L"インストールが完了しました", L"AURIXON 3.4.0 がこのコンピューターに登録されました。",
+    L"インストールが完了しました", L"AURIXON 3.5.0 がこのコンピューターに登録されました。",
     L"アンインストールが完了しました", L"AURIXON のファイルとショートカットを削除しました。",
     L"セットアップを閉じたあと AURIXON を起動する", L"閉じる",
 
@@ -666,8 +584,7 @@ static const Strings kStrings[2] = {
     L"VST3 プラグイン / スタンドアロン", L"発行元 HIGH28 ・ 署名済みビルド",
     L"製品 ：", L"場所 ：", L"プリセット ：", L"起動",
     L"プリセットとユーザーデータは残ります。",
-    L"AURIXON のデータを退避して初期化します。Vital のデータは保持します。",
-    L"AURIXON のユーザーデータを初期化できませんでした。",
+    L"既存のプリセット、設定、ユーザー素材は保持されます。",
     L"旧版の AURIXON VST3 が使用中です。DAW を閉じてから再試行してください。",
   },
   {
@@ -697,7 +614,7 @@ static const Strings kStrings[2] = {
     L"Removing files…", L"Removing registry entries…",
     L"Removing the uninstaller…",
 
-    L"Installation complete", L"AURIXON 3.4.0 is now registered on this computer.",
+    L"Installation complete", L"AURIXON 3.5.0 is now registered on this computer.",
     L"Uninstall complete", L"The AURIXON files and shortcuts have been removed.",
     L"Launch AURIXON after closing setup", L"Close",
 
@@ -712,8 +629,7 @@ static const Strings kStrings[2] = {
     L"VST3 plug-in / standalone build", L"Published by HIGH28 ・ signed build",
     L"Product :", L"Folder :", L"Presets :", L"Launch",
     L"Presets and user data will be kept.",
-    L"AURIXON user data will be backed up and reset. Vital data is kept.",
-    L"AURIXON user data could not be reset.",
+    L"Existing presets, settings, and user content will be kept.",
     L"An older AURIXON VST3 is in use. Close your DAW and run setup again.",
   },
 };
@@ -725,8 +641,8 @@ static const Strings& T() { return kStrings[g_lang]; }
 static const wchar_t* kWindowTitleJA = L"AURIXON アンインストール";
 static const wchar_t* kWindowTitleEN = L"AURIXON Uninstall";
 #else
-static const wchar_t* kWindowTitleJA = L"AURIXON 3.4.0 セットアップ";
-static const wchar_t* kWindowTitleEN = L"AURIXON 3.4.0 Setup";
+static const wchar_t* kWindowTitleJA = L"AURIXON 3.5.0 セットアップ";
+static const wchar_t* kWindowTitleEN = L"AURIXON 3.5.0 Setup";
 #endif
 
 // --------------------------------------------------------------------------
@@ -991,7 +907,6 @@ static struct Ui {
   bool optDesktop = true;
   bool optStartMenu = true;
   bool runAfter = true;
-  bool upgrade = false;
   bool install_ok = true;
   bool factory_installed = true;
   bool busy = false;
@@ -1193,10 +1108,7 @@ static void PageWelcome(HDC dc) {
 
   Label(dc, T().label_presets, y3);
   Text(dc, DataDir(), kFieldX + 2, y3 + 3, kFieldW - 4, 20, 10, 500, RGB(0xD8, 0xD8, 0xD8));
-  TextOutline(dc, g.upgrade
-                   ? (g_lang == LANG_JA ? L"更新時は現在のプリセットと設定を保持します。"
-                                        : L"Your presets and settings will be kept during this update.")
-                   : T().reset_note, kPanelX + 12, 432, kPanelW - 24, 20, 9, 500,
+  TextOutline(dc, T().keeps_user_data, kPanelX + 12, 432, kPanelW - 24, 20, 9, 500,
               C_LABEL, DT_CENTER | DT_SINGLELINE);
 
   bool st = g.optStandalone;
@@ -1437,6 +1349,19 @@ static bool WriteMemory(const std::wstring& path, const unsigned char* data, uns
   return ok;
 }
 
+static void RemoveEmptyLegacyFolders(const std::wstring& root) {
+  const auto root_attributes = GetFileAttributesW(root.c_str());
+  if (root_attributes == INVALID_FILE_ATTRIBUTES || (root_attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+    return;
+  for (const auto* name : { L"LFOs", L"Presets", L"Samples", L"Skins", L"Wavetables" }) {
+    const auto path = Join(root, name);
+    const auto attributes = GetFileAttributesW(path.c_str());
+    if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) &&
+        !(attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+      RemoveDirectoryW(path.c_str()); // Windows only removes an empty directory here.
+  }
+}
+
 static bool RetireLegacyVst3() {
   const auto path = Join(Vst3Root(), L"AURIXON.vst3");
   const auto attributes = GetFileAttributesW(path.c_str());
@@ -1554,9 +1479,6 @@ static bool DoInstall() {
   Pump(120);
 
   EnsureDir(g_dest);
-  const auto user_data = UserDataFolders(DocumentsDir(), RoamingDir(), LocalDir());
-  if (!g.upgrade && !CanResetUserData(g_dest, user_data))
-    return FinishInstall(false, T().reset_failed);
   KillByName(L"AURIXON.exe");
 
   bool ok = true;
@@ -1593,10 +1515,12 @@ static bool DoInstall() {
   Pump(50);
   if (!ok) return FinishInstall(false, T().st_partial);
   if (!RetireLegacyVst3()) return FinishInstall(false, T().legacy_vst3_in_use);
-  if (!g.upgrade && (!CanResetUserData(g_dest, user_data) || !ResetUserData(user_data)))
-    return FinishInstall(false, T().reset_failed);
-  g.factory_installed = InstallFactory(blob);
-  EnsureDir(Join(DataDir(), L"User\\Soundfonts"));
+  const auto data_root = DataDir();
+  const auto factory = GetFileAttributesW(Join(data_root, L"Factory").c_str());
+  g.factory_installed = (factory != INVALID_FILE_ATTRIBUTES && (factory & FILE_ATTRIBUTE_DIRECTORY)) ||
+                        InstallFactory(blob);
+  EnsureDir(Join(data_root, L"User\\Soundfonts"));
+  RemoveEmptyLegacyFolders(data_root);
 
   g.progress = 0.84f;
   g.status = T().st_shortcuts;
@@ -2035,9 +1959,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
   InitCommonControlsEx(&icc);
   g_field_brush = CreateSolidBrush(C_FIELD);
 
-  bool uninstall = false, silent = false, upgrade = false;
+  bool uninstall = false, silent = false;
   for (int i = 1; i < __argc; ++i) {
-    if (!_wcsicmp(__wargv[i], L"/upgrade")) upgrade = true;
     if (!_wcsicmp(__wargv[i], L"/uninstall") || !_wcsicmp(__wargv[i], L"/u")) uninstall = true;
     if (!_wcsicmp(__wargv[i], L"/S") || !_wcsicmp(__wargv[i], L"/silent") ||
         !_wcsicmp(__wargv[i], L"/quiet")) silent = true;
@@ -2048,7 +1971,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
 
   g_lang = (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_JAPANESE) ? LANG_JA : LANG_EN;
   g.mode = uninstall ? MODE_UNINSTALL : MODE_INSTALL;
-  g.upgrade = !uninstall && upgrade;
   g_dest = DefaultDir();
 
   if (!uninstall) {

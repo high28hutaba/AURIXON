@@ -251,7 +251,7 @@ void SoundFontSection::paintBackground(Graphics& g) {
 void SoundFontSection::setAllValues(vital::control_map& controls) {
   SynthSection::setAllValues(controls);
   ++load_request_;
-  preview_bank_.reset();
+  preview_file_ = File();
   transpose_snap_.setValue(int(controls.at(prefix_ + "transpose_quantize")->value()));
   selected_program_ = int(controls.at(prefix_ + "program")->value());
   destination_ = int(controls.at(prefix_ + "destination")->value());
@@ -318,15 +318,16 @@ void SoundFontSection::browse() {
   auto* full = findParentComponentOfClass<FullInterface>();
   if (!gui || !full)
     return;
-  preview_bank_ = gui->getSynth()->getSoundFont(index_);
+  const auto bank = gui->getSynth()->getSoundFont(index_);
+  preview_file_ = bank ? bank->file : File();
   const auto directory = SynthBase::getSoundFontDirectory();
   directory.createDirectory();
   showPopupBrowser(this, {name_.getRight(), name_.getY(), roundToInt(690 * size_ratio_),
                           roundToInt(400 * size_ratio_)},
                    {}, "*.sf2;*.sfz", "Soundfonts", "additional_soundfont_folders");
-  if (preview_bank_) {
-    full->updateSoundFontPrograms(this, preview_bank_->file, {}, -1);
-    full->updateSoundFontPrograms(this, preview_bank_->file, preview_bank_->programs, selected_program_);
+  if (bank) {
+    full->updateSoundFontPrograms(this, bank->file, {}, -1);
+    full->updateSoundFontPrograms(this, bank->file, bank->programNames(), selected_program_);
   }
 }
 
@@ -342,14 +343,16 @@ void SoundFontSection::loadFile(const File& file) {
   auto* full = findParentComponentOfClass<FullInterface>();
   if (full)
     full->updateSoundFontPrograms(this, file, {}, -1);
-  if (preview_bank_ && preview_bank_->file == file) {
-    ++load_request_;
-    if (full)
-      full->updateSoundFontPrograms(this, file, preview_bank_->programs,
-                                    getCurrentFile() == file ? selected_program_ : -1);
-    return;
+  preview_file_ = file;
+  if (auto* gui = findParentComponentOfClass<SynthGuiInterface>()) {
+    const auto bank = gui->getSynth()->getSoundFont(index_);
+    if (bank && bank->file == file) {
+      ++load_request_;
+      if (full)
+        full->updateSoundFontPrograms(this, file, bank->programNames(), selected_program_);
+      return;
+    }
   }
-  preview_bank_.reset();
   queueLoad(file, 0, false);
 }
 
@@ -366,8 +369,10 @@ void SoundFontSection::browseExternalFile() {
 }
 
 void SoundFontSection::selectBrowserProgram(int program) {
-  if (preview_bank_ && isPositiveAndBelow(program, int(preview_bank_->programs.size())))
-    applyBank(preview_bank_, program);
+  if (preview_file_ == getCurrentFile())
+    selectProgram(program);
+  else if (isSoundFontFile(preview_file_))
+    queueLoad(preview_file_, program, true);
 }
 
 void SoundFontSection::quantizeUpdated() {
@@ -389,7 +394,11 @@ void SoundFontSection::queueLoad(const File& file, int program, bool commit) {
     loaded.request = request;
     loaded.commit = commit;
     loaded.program = program;
-    loaded.bank = vital::SoundFontBank::load(file, loaded.error);
+    loaded.file = file;
+    if (commit)
+      loaded.bank = vital::SoundFontBank::load(file, loaded.error);
+    else
+      loaded.programs = vital::SoundFontBank::readProgramNames(file, loaded.error);
     {
       const ScopedLock lock(result_lock_);
       result_ = std::move(loaded);
@@ -406,17 +415,14 @@ void SoundFontSection::handleAsyncUpdate() {
   }
   if (loaded.request != load_request_)
     return;
-  if (!loaded.bank) {
+  if (loaded.commit ? !loaded.bank : loaded.programs.isEmpty()) {
     AlertWindow::showMessageBoxAsync(AlertWindow::WarningIcon, "Could not load SoundFont", loaded.error);
     refresh();
   }
   else if (loaded.commit)
     applyBank(std::move(loaded.bank), loaded.program);
-  else {
-    preview_bank_ = std::move(loaded.bank);
-    if (auto* full = findParentComponentOfClass<FullInterface>())
-      full->updateSoundFontPrograms(this, preview_bank_->file, preview_bank_->programs, -1);
-  }
+  else if (auto* full = findParentComponentOfClass<FullInterface>())
+    full->updateSoundFontPrograms(this, loaded.file, loaded.programs, -1);
 }
 
 void SoundFontSection::applyBank(std::shared_ptr<const vital::SoundFontBank> bank, int program) {

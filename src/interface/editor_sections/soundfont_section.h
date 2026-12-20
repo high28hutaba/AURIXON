@@ -43,6 +43,8 @@ class SoundFontSection : public SynthSection, public FileDragAndDropTarget,
 
     struct LoadResult {
       std::shared_ptr<const vital::SoundFontBank> bank;
+      File file;
+      StringArray programs;
       String error;
       unsigned request = 0;
       int program = 0;
@@ -62,7 +64,7 @@ class SoundFontSection : public SynthSection, public FileDragAndDropTarget,
     SynthSlider transpose_, tune_, level_, pan_, trim_, position_;
     std::unique_ptr<SoundFontWaveform> waveform_;
     TransposeQuantizeButton transpose_snap_;
-    std::shared_ptr<const vital::SoundFontBank> preview_bank_;
+    File preview_file_;
     std::unique_ptr<FileChooser> picker_;
     int selected_program_ = 0;
     int fixed_key_ = -1;
