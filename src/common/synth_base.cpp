@@ -428,6 +428,49 @@ bool SynthBase::loadFromJson(const json& data) {
   }
 }
 
+bool SynthBase::applyRandomizerPreset(const json& state) {
+  if (!loadFromJson(state))
+    return false;
+
+  clearActiveFile();
+  if (auto* gui = getGuiInterface()) {
+    gui->updateFullGui();
+    gui->notifyFresh();
+  }
+  return true;
+}
+
+bool SynthBase::checkRandomizerPreset(const json& state) {
+  constexpr int kRate = 48000;
+  constexpr int kBlock = 128;
+  constexpr int kLength = kRate * 3 / 4;
+  if (engine_->getSampleRate() != kRate)
+    engine_->setSampleRate(kRate);
+  engine_->setBpm(120.0);
+  if (!loadFromJson(state))
+    return false;
+
+  processModulationChanges();
+  engine_->updateAllModulationSwitches();
+  engine_->noteOn(60, 0.75f, 0, 0);
+  double energy = 0.0;
+  for (int start = 0; start < kLength; start += kBlock) {
+    engine_->correctToTime(double(start) / kRate);
+    const int length = std::min(kBlock, kLength - start);
+    engine_->process(length);
+    const auto* buffer = engine_->output()->buffer;
+    for (int i = 0; i < length; ++i) {
+      for (int channel = 0; channel < 2; ++channel) {
+        const float sample = buffer[i][channel];
+        if (!std::isfinite(sample) || std::abs(sample) >= 0.99f)
+          return false;
+        energy += double(sample) * sample;
+      }
+    }
+  }
+  return energy / (2.0 * kLength) > 2.5e-6;
+}
+
 bool SynthBase::loadFromFile(File preset, std::string& error) {
   if (!preset.exists())
     return false;

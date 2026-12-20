@@ -22,11 +22,225 @@
 #include "fonts.h"
 #include "load_save.h"
 #include "full_interface.h"
+#include "preset_randomizer.h"
 #include "save_section.h"
 #include "synth_gui_interface.h"
 #include "tuning.h"
 
 namespace {
+  class RandomizerPanel : public Component {
+    public:
+      RandomizerPanel(std::function<json()> capture, std::function<void(const json&)> apply,
+                      std::function<void()> save, Colour background, Colour text, Colour accent)
+          : capture_(std::move(capture)), apply_(std::move(apply)), background_(background),
+            text_(text), accent_(accent) {
+        addAndMakeVisible(title_);
+        title_.setText("Preset Randomizer", dontSendNotification);
+        title_.setFont(Font(20.0f));
+        title_.setColour(Label::textColourId, text_);
+        for (int i = 0; i < preset_randomizer::kNumStyles; ++i)
+          style_.addItem(preset_randomizer::kStyleNames[i], i + 1);
+        style_.setSelectedId(preset_randomizer::kLead + 1, dontSendNotification);
+        style_.onChange = [this] { updateControls(); };
+        style_.setTooltip("Sound style used by Roll");
+        addAndMakeVisible(style_);
+        drum_.addItemList({ "Kick", "Snare", "Hi-Hat", "Tom" }, 1);
+        drum_.setSelectedId(1, dontSendNotification);
+        drum_.setTooltip("Percussion instrument");
+        addChildComponent(drum_);
+        scale_.addItemList({ "Triad", "Major", "Minor", "Pentatonic" }, 1);
+        scale_.setSelectedId(1, dontSendNotification);
+        scale_.setTooltip("Pitch intervals used by Sequence");
+        addChildComponent(scale_);
+
+        static constexpr const char* kLabels[] = { "Bright", "Motion", "Dirt", "Space", "Complexity", "Variation" };
+        static constexpr float kDefaults[] = { 0.5f, 0.5f, 0.3f, 0.3f, 0.5f, 0.25f };
+        for (size_t i = 0; i < sliders_.size(); ++i) {
+          Label& label = labels_[i];
+          label.setText(kLabels[i], dontSendNotification);
+          label.setColour(Label::textColourId, text_);
+          addAndMakeVisible(label);
+          Slider& slider = sliders_[i];
+          slider.setRange(0.0, 1.0, 0.01);
+          slider.setValue(kDefaults[i]);
+          slider.setSliderStyle(Slider::LinearHorizontal);
+          slider.setTextBoxStyle(Slider::TextBoxRight, false, 48, 24);
+          slider.setColour(Slider::trackColourId, accent_);
+          slider.setColour(Slider::thumbColourId, accent_);
+          slider.setColour(Slider::textBoxTextColourId, text_);
+          slider.setColour(Slider::textBoxOutlineColourId, Colours::transparentBlack);
+          slider.setTooltip(i == 5 ? "Amount of change when you select Vary" : "Controls the character of new rolls");
+          addAndMakeVisible(slider);
+        }
+        for (size_t i = 0; i < locks_.size(); ++i) {
+          locks_[i].setButtonText(preset_randomizer::kSectionNames[i]);
+          locks_[i].setColour(ToggleButton::textColourId, text_);
+          locks_[i].setColour(ToggleButton::tickColourId, accent_);
+          locks_[i].setTooltip("Keep this section's settings when generating a preset");
+          locks_[i].onClick = [this] { updateControls(); };
+          addAndMakeVisible(locks_[i]);
+        }
+        for (TextButton* button : { &previous_, &next_, &keep_, &vary_, &roll_ }) {
+          button->setColour(TextButton::buttonColourId, background_.contrasting(0.13f));
+          button->setColour(TextButton::textColourOffId, text_);
+          addAndMakeVisible(*button);
+        }
+        roll_.setColour(TextButton::buttonColourId, accent_);
+        roll_.setColour(TextButton::textColourOffId, accent_.contrasting());
+        previous_.onClick = [this] { recall(-1); };
+        next_.onClick = [this] { recall(1); };
+        keep_.onClick = std::move(save);
+        roll_.onClick = [this] { run(false); };
+        vary_.onClick = [this] { run(true); };
+        status_.setColour(Label::textColourId, text_.withMultipliedAlpha(0.72f));
+        status_.setJustificationType(Justification::centredLeft);
+        addAndMakeVisible(status_);
+        setSize(510, 348);
+        updateControls();
+      }
+
+      ~RandomizerPanel() override {
+        cancelled_->store(true);
+        worker_.removeAllJobs(true, -1);
+      }
+
+      void paint(Graphics& graphics) override {
+        graphics.setColour(background_);
+        graphics.fillRoundedRectangle(getLocalBounds().toFloat(), 10.0f);
+      }
+
+      void resized() override {
+        auto bounds = getLocalBounds().reduced(18, 14);
+        title_.setBounds(bounds.removeFromTop(32));
+        auto styles = bounds.removeFromTop(28);
+        style_.setBounds(styles.removeFromLeft(223));
+        styles.removeFromLeft(8);
+        drum_.setBounds(styles);
+        scale_.setBounds(styles);
+        bounds.removeFromTop(12);
+        for (size_t i = 0; i < sliders_.size(); ++i) {
+          auto row = bounds.removeFromTop(24);
+          labels_[i].setBounds(row.removeFromLeft(100));
+          sliders_[i].setBounds(row);
+        }
+        bounds.removeFromTop(6);
+        auto lock_row = bounds.removeFromTop(27);
+        const int lock_width = lock_row.getWidth() / int(locks_.size());
+        for (auto& lock : locks_)
+          lock.setBounds(lock_row.removeFromLeft(lock_width));
+        status_.setBounds(bounds.removeFromTop(32));
+        auto actions = bounds.removeFromTop(33);
+        previous_.setBounds(actions.removeFromLeft(57));
+        actions.removeFromLeft(5);
+        next_.setBounds(actions.removeFromLeft(57));
+        keep_.setBounds(actions.removeFromRight(86));
+        actions.removeFromRight(5);
+        vary_.setBounds(actions.removeFromRight(107));
+        actions.removeFromRight(5);
+        roll_.setBounds(actions.removeFromRight(113));
+      }
+
+    private:
+      void updateControls() {
+        const int style = style_.getSelectedId() - 1;
+        drum_.setVisible(style == preset_randomizer::kPercussion);
+        scale_.setVisible(style == preset_randomizer::kSequence);
+        const bool editable = !busy_ && std::any_of(locks_.begin(), locks_.end(),
+            [](const ToggleButton& lock) { return !lock.getToggleState(); });
+        roll_.setEnabled(editable);
+        vary_.setEnabled(editable);
+        previous_.setEnabled(!busy_ && history_position_ > 0);
+        next_.setEnabled(!busy_ && history_position_ + 1 < int(history_.size()));
+        keep_.setEnabled(!busy_ && history_position_ > 0);
+      }
+
+      void recall(int delta) {
+        history_position_ += delta;
+        apply_(history_[history_position_]);
+        status_.setText("History " + String(history_position_ + 1) + " of " + String(history_.size()), dontSendNotification);
+        updateControls();
+      }
+
+      void run(bool vary) {
+        preset_randomizer::Options options;
+        options.style = style_.getSelectedId() - 1;
+        options.drum = drum_.getSelectedId() - 1;
+        options.scale = scale_.getSelectedId() - 1;
+        options.bright = sliders_[0].getValue();
+        options.motion = sliders_[1].getValue();
+        options.dirt = sliders_[2].getValue();
+        options.space = sliders_[3].getValue();
+        options.complexity = sliders_[4].getValue();
+        options.variation = sliders_[5].getValue();
+        for (size_t i = 0; i < locks_.size(); ++i)
+          options.locked[i] = locks_[i].getToggleState();
+        auto current = capture_();
+        if (current.is_null())
+          return;
+        if (history_.empty())
+          history_.push_back(current);
+
+        busy_ = true;
+        status_.setText("Generating and checking audio...", dontSendNotification);
+        updateControls();
+        const uint32_t seed = uint32_t(Random::getSystemRandom().nextInt());
+        const SafePointer<RandomizerPanel> panel(this);
+        worker_.addJob([this, panel, current = std::move(current), options, vary, seed] {
+          json chosen;
+          try {
+            if (!screen_)
+              screen_ = std::make_unique<HeadlessSynth>(false);
+            for (uint32_t attempt = 0; attempt < 5 && !cancelled_->load(); ++attempt) {
+              json candidate = preset_randomizer::generate(current, options, vary, seed + attempt);
+              if (screen_->checkRandomizerPreset(candidate)) {
+                chosen = std::move(candidate);
+                break;
+              }
+            }
+          }
+          catch (const json::exception&) { }
+          if (!cancelled_->load()) {
+            MessageManager::callAsync([panel, chosen = std::move(chosen)]() mutable {
+              if (auto* target = panel.getComponent())
+                target->finish(std::move(chosen));
+            });
+          }
+        });
+      }
+
+      void finish(json state) {
+        busy_ = false;
+        if (state.is_null()) {
+          status_.setText("No playable result. Try different settings or unlock a section.", dontSendNotification);
+        } else {
+          history_.resize(history_position_ + 1);
+          history_.push_back(std::move(state));
+          if (history_.size() > 8)
+            history_.erase(history_.begin());
+          history_position_ = int(history_.size()) - 1;
+          apply_(history_.back());
+          status_.setText("Checked and loaded", dontSendNotification);
+        }
+        updateControls();
+      }
+
+      std::function<json()> capture_;
+      std::function<void(const json&)> apply_;
+      Colour background_, text_, accent_;
+      Label title_, status_;
+      ComboBox style_, drum_, scale_;
+      std::array<Label, 6> labels_;
+      std::array<Slider, 6> sliders_;
+      std::array<ToggleButton, preset_randomizer::kNumSections> locks_;
+      TextButton previous_ { "Back" }, next_ { "Next" }, keep_ { "Save..." }, vary_ { "Vary" }, roll_ { "Roll" };
+      std::vector<json> history_;
+      int history_position_ = 0;
+      bool busy_ = false;
+      std::unique_ptr<HeadlessSynth> screen_;
+      std::shared_ptr<std::atomic<bool>> cancelled_ = std::make_shared<std::atomic<bool>>(false);
+      ThreadPool worker_ { 1 };
+  };
+
   void menuCallback(int result, SynthPresetSelector* preset_selector) {
     if (preset_selector == nullptr)
       return;
@@ -34,6 +248,8 @@ namespace {
       preset_selector->initPreset();
     else if (result == SynthPresetSelector::kSetInitPreset)
       preset_selector->setInitPreset();
+    else if (result == SynthPresetSelector::kRandomizePreset)
+      preset_selector->randomizePreset();
     else if (result == SynthPresetSelector::kImportPreset)
       preset_selector->importPreset();
     else if (result == SynthPresetSelector::kExportPreset)
@@ -96,6 +312,8 @@ SynthPresetSelector::SynthPresetSelector() : SynthSection("preset_selector"), ba
 }
 
 SynthPresetSelector::~SynthPresetSelector() {
+  if (randomizer_)
+    randomizer_->dismiss();
   skin_designer_.deleteAndZero();
 }
 
@@ -208,6 +426,7 @@ void SynthPresetSelector::showPopupMenu(Component* anchor) {
   options.addItem(-1, "");
   options.addItem(kInitPreset, "Initialize Preset");
   options.addItem(kSetInitPreset, "Set as Init Preset");
+  options.addItem(kRandomizePreset, "Preset Randomizer");
   options.addItem(-1, "");
   options.addItem(kLoadTuning, "Load Tuning File");
   if (!hasDefaultTuning())
@@ -283,6 +502,40 @@ void SynthPresetSelector::savePreset() {
     save_section_->setIsPreset(true);
     save_section_->setVisible(true);
   }
+}
+
+void SynthPresetSelector::randomizePreset() {
+  if (randomizer_)
+    return;
+
+  const Component::SafePointer<SynthPresetSelector> owner(this);
+  auto capture = [owner]() -> json {
+    if (auto* selector = owner.getComponent()) {
+      if (auto* gui = selector->findParentComponentOfClass<SynthGuiInterface>())
+        return gui->getSynth()->captureRandomizerPreset();
+    }
+    return nullptr;
+  };
+  auto apply = [owner](const json& state) {
+    if (auto* selector = owner.getComponent()) {
+      if (auto* gui = selector->findParentComponentOfClass<SynthGuiInterface>()) {
+        if (selector->browser_)
+          selector->browser_->clearExternalPreset();
+        gui->getSynth()->applyRandomizerPreset(state);
+        selector->resetText();
+      }
+    }
+  };
+  auto save = [owner] {
+    if (auto* selector = owner.getComponent()) {
+      if (selector->randomizer_)
+        selector->randomizer_->dismiss();
+      selector->savePreset();
+    }
+  };
+  auto panel = std::make_unique<RandomizerPanel>(std::move(capture), std::move(apply), std::move(save),
+      findColour(Skin::kBody, true), findColour(Skin::kBodyText, true), findColour(Skin::kWidgetPrimary1, true));
+  randomizer_ = &CallOutBox::launchAsynchronously(std::move(panel), menu_button_->getScreenBounds(), nullptr);
 }
 
 void SynthPresetSelector::setInitPreset() {

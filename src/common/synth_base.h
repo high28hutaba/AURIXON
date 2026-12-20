@@ -94,6 +94,9 @@ class SynthBase : public MidiManager::Listener {
     void renderAudioToFile(File file, float seconds, float bpm, std::vector<int> notes, bool render_images);
     void renderAudioForResynthesis(float* data, int samples, int note);
     bool saveToFile(File preset);
+    json captureRandomizerPreset() { return saveToJson(); }
+    bool applyRandomizerPreset(const json& state);
+    bool checkRandomizerPreset(const json& state);
     bool saveToActiveFile();
     void clearActiveFile() { active_file_ = File(); }
     File getActiveFile() { return active_file_; }

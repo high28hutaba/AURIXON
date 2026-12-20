@@ -55,6 +55,7 @@ class SynthPresetSelector : public SynthSection,
       kAboutAurixon,
       kLogOut,
       kLogIn,
+      kRandomizePreset,
       kNumMenuItems
     };
 
@@ -97,6 +98,7 @@ class SynthPresetSelector : public SynthSection,
     void makeBankExporterVisibile();
 
     void initPreset();
+    void randomizePreset();
     void setInitPreset();
     void savePreset();
     void importPreset();
@@ -125,6 +127,7 @@ class SynthPresetSelector : public SynthSection,
 
     std::unique_ptr<Skin> full_skin_;
     Component::SafePointer<Component> skin_designer_;
+    Component::SafePointer<CallOutBox> randomizer_;
 
     std::unique_ptr<PresetSelector> selector_;
     std::unique_ptr<OpenGlShapeButton> menu_button_;
