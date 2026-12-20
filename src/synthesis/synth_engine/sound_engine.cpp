@@ -701,6 +701,8 @@ namespace vital {
     VITAL_ASSERT(num_samples <= output()->buffer_size);
 
     FloatVectorOperations::disableDenormalisedNumberSupport();
+    const bool visualize = isVisualizationActive();
+    voice_handler_->setVisualizationActive(visualize);
     voice_handler_->setLegato(legato_->value());
     note_processor_->process(voice_handler_, num_samples, getSampleRate());
     ProcessorRouter::process(num_samples);
@@ -713,12 +715,14 @@ namespace vital {
       }
     }
 
-    for (auto& status_source : data_->status_outputs)
-      status_source.second->update();
+    if (visualize) {
+      for (auto& status_source : data_->status_outputs)
+        status_source.second->update();
 
-    KeyboardNoteState keyboard_notes = note_processor_->getKeyboardNotes();
-    voice_handler_->collectGatedNotes(keyboard_notes);
-    publishKeyboardNotes(keyboard_notes);
+      KeyboardNoteState keyboard_notes = note_processor_->getKeyboardNotes();
+      voice_handler_->collectGatedNotes(keyboard_notes);
+      publishKeyboardNotes(keyboard_notes);
+    }
   }
 
   void SoundEngine::publishKeyboardNotes(const KeyboardNoteState& state) {

@@ -88,6 +88,8 @@ namespace vital {
       Sample* getSample(int index = 0);
       SoundFontModule* getSoundFont(int index);
       WaveformPlayheads getWaveformPlayheads(int index, bool soundfont) const;
+      bool isVisualizationActive() const { return visualization_active_.load(std::memory_order_relaxed); }
+      void setVisualizationActive(bool active) { visualization_active_.store(active, std::memory_order_relaxed); }
       LineGenerator* getLfoSource(int index);
       int getArpStep();
       int getArpNote();
@@ -114,6 +116,7 @@ namespace vital {
       ReorderableEffectChain* effect_chain_;
       ArpChordProcessor* note_processor_;
       KeyboardNoteState last_keyboard_notes_;
+      std::atomic<bool> visualization_active_ { true };
       std::array<std::array<std::atomic<std::uint32_t>, KeyboardNoteState::kNumWords>,
                  KeyboardNoteState::kNumLayers> keyboard_note_words_;
       std::atomic<unsigned int> keyboard_scale_pitch_classes_ { 0 };

@@ -59,6 +59,7 @@ namespace vital {
       Sample* getSample(int index = 0) { return producers_->getSample(index); }
       SoundFontModule* getSoundFont(int index) { return producers_->getSoundFont(index); }
       WaveformPlayheads getWaveformPlayheads(int index, bool soundfont) const;
+      void setVisualizationActive(bool active) { visualization_active_ = active; }
       LineGenerator* getLfoSource(int index) { return &lfo_sources_[index]; }
       Output* getDirectOutput() { return getAccumulatedOutput(direct_output_->output()); }
 
@@ -81,6 +82,7 @@ namespace vital {
       };
       std::array<WaveformPlayheads, kNumSamplers + kNumSoundFonts> block_playheads_ {};
       std::array<PublishedPlayheads, kNumSamplers + kNumSoundFonts> waveform_playheads_ {};
+      bool visualization_active_ = true;
 
       void createNoteArticulation();
       void createProducers();

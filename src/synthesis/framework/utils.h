@@ -18,6 +18,7 @@
 
 #include "common.h"
 
+#include <atomic>
 #include <cmath>
 #include <complex>
 #include <cstdlib>
@@ -46,11 +47,13 @@ namespace vital {
 
     class RandomGenerator {
       public:
-        static int next_seed_;
+        static std::atomic<unsigned int> next_seed_;
           
-        RandomGenerator(mono_float min, mono_float max) : engine_(next_seed_++), distribution_(min, max) { }
+        RandomGenerator(mono_float min, mono_float max) :
+            engine_(next_seed_.fetch_add(1, std::memory_order_relaxed)), distribution_(min, max) { }
         RandomGenerator(const RandomGenerator& other) :
-            engine_(next_seed_++), distribution_(other.distribution_.min(), other.distribution_.max()) { }
+            engine_(next_seed_.fetch_add(1, std::memory_order_relaxed)),
+            distribution_(other.distribution_.min(), other.distribution_.max()) { }
 
         force_inline mono_float next() {
           return distribution_(engine_);

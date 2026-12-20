@@ -47,6 +47,7 @@ namespace vital {
 
       Wavetable* getWavetable() { return wavetable_.get(); }
       force_inline SynthOscillator* oscillator() { return oscillator_; }
+      bool isOn() const { return on_->value() != 0.0f; }
       SynthOscillator::DistortionType getDistortionType() {
         int val = distortion_type_->value();
         return static_cast<SynthOscillator::DistortionType>(val);

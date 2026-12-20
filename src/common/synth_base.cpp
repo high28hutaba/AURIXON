@@ -749,6 +749,10 @@ void SynthBase::processAudio(AudioSampleBuffer* buffer, int channels, int sample
   writeAudio(buffer, channels, samples, offset);
 }
 
+void SynthBase::setAudioVisualizationActive(bool active) {
+  engine_->setVisualizationActive(active);
+}
+
 void SynthBase::processAudioWithInput(AudioSampleBuffer* buffer, const vital::poly_float* input_buffer,
                                       int channels, int samples, int offset) {
   if (expired_)
@@ -769,7 +773,7 @@ void SynthBase::writeAudio(AudioSampleBuffer* buffer, int channels, int samples,
     }
   }
 
-  if (capture_audio_.load(std::memory_order_relaxed))
+  if (engine_->isVisualizationActive())
     updateMemoryOutput(samples, engine_->output(0)->buffer);
   mixPresetPreview(buffer, channels, samples, offset);
 }

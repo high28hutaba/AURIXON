@@ -69,6 +69,7 @@ namespace vital {
 
       void setBank(std::shared_ptr<const SoundFontBank> bank);
       std::shared_ptr<const SoundFontBank> getBank() const;
+      bool isOn() const { return on_->value() != 0.0f; }
 
     private:
       static constexpr int kMaxLayers = 64;

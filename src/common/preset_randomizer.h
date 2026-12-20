@@ -168,7 +168,7 @@ namespace preset_randomizer {
     if (!locked[kMatrix]) {
       if (!vary) {
         const std::string destination = locked[kOscillators] ? "filter_1_cutoff" : "osc_1_wave_frame";
-        settings["modulations"] = options.motion > 0.05f ?
+        settings["modulations"] = options.motion > 0.05f && (!locked[kOscillators] || !locked[kFilters]) ?
             json::array({ { { "source", "lfo_1" }, { "destination", destination } } }) : json::array();
         set("modulation_1_bipolar", 0.0f);
         set("modulation_1_bypass", 0.0f);

@@ -43,6 +43,7 @@ namespace vital {
       virtual Processor* clone() const override { return new SampleModule(*this); }
 
       Sample* getSample() { return sampler_->getSample(); }
+      bool isOn() const { return on_->value() != 0.0f; }
       force_inline Output* getPhaseOutput() const { return sampler_->getPhaseOutput(); }
 
     protected:

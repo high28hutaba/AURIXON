@@ -100,7 +100,7 @@ namespace {
       }
 
       ~RandomizerPanel() override {
-        cancelled_->store(true);
+        cancelled_.store(true);
         worker_.removeAllJobs(true, -1);
       }
 
@@ -190,7 +190,7 @@ namespace {
           try {
             if (!screen_)
               screen_ = std::make_unique<HeadlessSynth>(false);
-            for (uint32_t attempt = 0; attempt < 5 && !cancelled_->load(); ++attempt) {
+            for (uint32_t attempt = 0; attempt < 5 && !cancelled_.load(); ++attempt) {
               json candidate = preset_randomizer::generate(current, options, vary, seed + attempt);
               if (screen_->checkRandomizerPreset(candidate)) {
                 chosen = std::move(candidate);
@@ -199,7 +199,7 @@ namespace {
             }
           }
           catch (const json::exception&) { }
-          if (!cancelled_->load()) {
+          if (!cancelled_.load()) {
             MessageManager::callAsync([panel, chosen = std::move(chosen)]() mutable {
               if (auto* target = panel.getComponent())
                 target->finish(std::move(chosen));
@@ -237,7 +237,7 @@ namespace {
       int history_position_ = 0;
       bool busy_ = false;
       std::unique_ptr<HeadlessSynth> screen_;
-      std::shared_ptr<std::atomic<bool>> cancelled_ = std::make_shared<std::atomic<bool>>(false);
+      std::atomic<bool> cancelled_ { false };
       ThreadPool worker_ { 1 };
   };
 

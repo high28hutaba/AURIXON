@@ -155,11 +155,17 @@ namespace vital {
       }
     };
 
-    for (int i = 0; i < kNumOscillators; ++i)
-      route(oscillators_[i]->output(OscillatorModule::kLevelled)->buffer, oscillator_destinations_[i]->value());
-    for (int i = 0; i < kNumSamplers; ++i)
-      route(samplers_[i]->output(SampleModule::kLevelled)->buffer, sample_destinations_[i]->value());
-    for (int index = 0; index < kNumSoundFonts; ++index)
-      route(soundfonts_[index]->output(SoundFontModule::kLevelled)->buffer, soundfont_destinations_[index]->value());
+    for (int i = 0; i < kNumOscillators; ++i) {
+      if (oscillators_[i]->isOn())
+        route(oscillators_[i]->output(OscillatorModule::kLevelled)->buffer, oscillator_destinations_[i]->value());
+    }
+    for (int i = 0; i < kNumSamplers; ++i) {
+      if (samplers_[i]->isOn())
+        route(samplers_[i]->output(SampleModule::kLevelled)->buffer, sample_destinations_[i]->value());
+    }
+    for (int index = 0; index < kNumSoundFonts; ++index) {
+      if (soundfonts_[index]->isOn())
+        route(soundfonts_[index]->output(SoundFontModule::kLevelled)->buffer, soundfont_destinations_[index]->value());
+    }
   }
 } // namespace vital

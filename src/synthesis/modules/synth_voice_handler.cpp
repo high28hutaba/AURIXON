@@ -324,22 +324,29 @@ namespace vital {
     if (reset_mask.anyMask())
       resetFeedbacks(reset_mask);
 
-    for (auto& playheads : block_playheads_)
-      playheads.count = 0;
+    if (visualization_active_) {
+      for (auto& playheads : block_playheads_)
+        playheads.count = 0;
+    }
     VoiceHandler::process(num_samples);
-    publishWaveformPlayheads();
+    if (visualization_active_)
+      publishWaveformPlayheads();
     int num_voices = getNumActiveVoices();
     num_voices_.buffer[0] = num_voices;
     note_retriggered_.clearTrigger();
 
     if (num_voices == 0) {
-      for (auto& status_source : data_->status_outputs)
-        status_source.second->clear();
+      if (visualization_active_) {
+        for (auto& status_source : data_->status_outputs)
+          status_source.second->clear();
+      }
     }
     else {
       last_active_voice_mask_ = getCurrentVoiceMask();
-      for (auto& status_source : data_->status_outputs)
-        status_source.second->update(last_active_voice_mask_);
+      if (visualization_active_) {
+        for (auto& status_source : data_->status_outputs)
+          status_source.second->update(last_active_voice_mask_);
+      }
 
       for (ModulationConnectionProcessor* processor : enabled_modulation_processors_) {
         poly_float* buffer = processor->output()->buffer;
@@ -358,6 +365,9 @@ namespace vital {
   }
 
   void SynthVoiceHandler::captureVoiceOutputs(poly_mask active_mask) {
+    if (!visualization_active_)
+      return;
+
     const auto add = [&](int slot, float phase) {
       auto& playheads = block_playheads_[slot];
       if (phase >= 0.0f && phase <= 1.0f && playheads.count < kMaxPolyphony)
