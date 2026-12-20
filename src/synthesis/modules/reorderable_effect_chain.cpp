@@ -183,6 +183,8 @@ namespace vital {
       Output* second_ = nullptr;
       Output* mix_ = nullptr;
       std::array<poly_float, kHistory> history_;
+      float phase_ = 0.0f;
+      int write_ = 0;
       poly_float dc_state_;
       std::unique_ptr<ColorRetuner> color_;
       Output *color_note_ = nullptr, *color_scale_ = nullptr;

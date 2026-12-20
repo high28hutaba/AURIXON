@@ -2,6 +2,8 @@
 
 #include "fourier_transform.h"
 #include "rack_tone.h"
+#include <algorithm>
+#include <complex>
 
 namespace vital {
 
@@ -21,6 +23,7 @@ namespace vital {
         previous_power_.fill(0.0f);
         partials_.fill(Partial {});
         write_ = frames_ = decimation_ = 0;
+        silent_frames_ = kFftSize;
         accumulated_ = poly_float(0.0f);
         phase_valid_ = running_ = false;
         rate_ = 0.0f;
@@ -54,11 +57,19 @@ namespace vital {
           if (++decimation_ == stride_) {
             left_[write_] = accumulated_[0] / stride_;
             right_[write_] = accumulated_[1] / stride_;
+            const float peak = std::max(std::abs(left_[write_]), std::abs(right_[write_]));
+            silent_frames_ = peak > 0.00001f ? 0 : std::min(kFftSize, silent_frames_ + 1);
             write_ = (write_ + 1) & (kFftSize - 1);
             accumulated_ = poly_float(0.0f);
             decimation_ = 0;
             if (++frames_ == kHop) {
-              analyse(midi_mask, low, high, fine);
+              if (silent_frames_ < kFftSize)
+                analyse(midi_mask, low, high, fine);
+              else {
+                phase_valid_ = false;
+                for (auto& partial : partials_)
+                  partial.goal = 0.0f;
+              }
               frames_ = 0;
             }
           }
@@ -213,6 +224,7 @@ namespace vital {
       std::array<float, kBins> previous_phase_ {}, previous_power_ {};
       std::array<Partial, kMaxPartials> partials_ {};
       int write_ = 0, frames_ = 0, decimation_ = 0, stride_ = 1;
+      int silent_frames_ = kFftSize;
       bool phase_valid_ = false, running_ = false;
       float rate_ = 0.0f, fade_ = 0.0f;
       poly_float accumulated_ { 0.0f };

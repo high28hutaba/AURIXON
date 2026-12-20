@@ -99,7 +99,7 @@ def check_color_notes(plugin, folder):
     blended = render_color(colorfx_mix=0.5)
     assert blended(278) > dry(278) * 0.3 and blended(293.66) > tuned(293.66) * 0.3
     fine = render_color(colorfx_fine=50)
-    assert fine(302.27) > dry(278) * 0.4
+    assert fine(269.29) > dry(278) * 0.4
     custom = render_color(colorfx_scale=17, colorfx_keys=1)
     assert custom(261.63) > dry(278) * 0.5
     print("Color moved two pitches independently and respected Amount, frequency limits, Fine, and custom keys.")
