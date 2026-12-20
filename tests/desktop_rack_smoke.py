@@ -55,15 +55,34 @@ def check_rack(plugin, mapping):
     pan = rack(75, gainfx_on=1, gainfx_pan=-1)
     assert rms(pan[1]) < 0.02 * rms(pan[0]), "Pan did not attenuate the right channel"
 
-    color = rack(74, colorfx_on=1, colorfx_tilt=12, colorfx_pivot=200, colorfx_mix=1)
+    color = rack(74, colorfx_on=1, colorfx_mode=1, colorfx_tilt=12, colorfx_pivot=200, colorfx_mix=1)
     assert rms(color) > 1.4 * rms(dry), "Color did not boost frequencies above its pivot"
     modes = [rack(76, drivefx_on=1, drivefx_shape=mode, drivefx_drive=22, drivefx_mix=1)
-             for mode in range(3)]
+             for mode in range(7)]
     for a, b in zip(modes, modes[1:]):
         assert rms(a - b) > 0.02, "Wave Drive modes produced equivalent output"
     legacy = rack(13, distortion_2_on=1, distortion_2_type=1, distortion_2_drive=24,
                   distortion_2_mix=1)
     assert rms(legacy - dry) > 0.02, "Legacy Distortion copy was not resolved by its original ID"
+
+
+def check_color_notes(plugin, mapping):
+    def color(slot, **parameters):
+        load_sfz(
+            plugin, mapping, effect_slot_0=slot, soundfont_destination=3,
+            effect_chain_mix=1, effect_chain_bypass=0,
+            colorfx_on=1, colorfx_mode=0, colorfx_octave=4, colorfx_boost=12,
+            colorfx_q=25, colorfx_mix=1, **parameters,
+        )
+        return rms(steady(render(plugin)))
+
+    dry = color(0, colorfx_note=9)
+    a = color(74, colorfx_note=9)
+    g_sharp = color(74, colorfx_note=8)
+    c_major = color(74, colorfx_note=0, colorfx_scale=1)
+    c_minor = color(74, colorfx_note=0, colorfx_scale=2)
+    assert a > 2.8 * dry and a > 1.6 * g_sharp, (dry, a, g_sharp)
+    assert c_major > 1.6 * c_minor, (c_major, c_minor)
 
 
 def check_scan(plugin, mapping):
@@ -95,6 +114,10 @@ def main():
             encoding="ascii",
         )
         check_rack(plugin, flat)
+        tone(root / "a440.wav", 440)
+        tuned = root / "a440.sfz"
+        tuned.write_text("<region> key=60 sample=a440.wav\n", encoding="ascii")
+        check_color_notes(plugin, tuned)
         check_scan(plugin, fading)
     print("The rack effects, legacy slot mapping, and SoundFont hold/release passed.")
 

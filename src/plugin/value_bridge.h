@@ -34,6 +34,7 @@ class ValueBridge : public AudioProcessorParameter {
         AudioProcessorParameter(), name_(name), value_(value), listener_(nullptr),
         source_changed_(false) {
       details_ = vital::Parameters::getDetails(name);
+      is_wave_drive_shape_ = name_.startsWith("drivefx_") && name_.endsWith("_shape");
       span_ = details_.max - details_.min;
       if (details_.value_scale == vital::ValueDetails::kIndexed)
         span_ = std::round(span_);
@@ -107,6 +108,11 @@ class ValueBridge : public AudioProcessorParameter {
 
     // Converts internal value to value from 0.0 to 1.0.
     float convertToPluginValue(vital::mono_float synth_value) const {
+      if (is_wave_drive_shape_) {
+        // Preserve the normalized values 0, 0.5 and 1 for the three original shapes.
+        static constexpr int slots[] = { 0, 3, 6, 1, 2, 4, 5 };
+        return slots[juce::jlimit(0, 6, int(std::round(synth_value)))] / 6.0f;
+      }
       return (synth_value - details_.min) / span_;
     }
 
@@ -114,6 +120,10 @@ class ValueBridge : public AudioProcessorParameter {
     float convertToEngineValue(vital::mono_float plugin_value) const {
       float value = plugin_value * span_ + details_.min;
 
+      if (is_wave_drive_shape_) {
+        static constexpr int shapes[] = { 0, 3, 4, 1, 5, 6, 2 };
+        return shapes[juce::jlimit(0, 6, int(std::round(value)))];
+      }
       if (details_.value_scale == vital::ValueDetails::kIndexed)
         return std::round(value);
 
@@ -176,6 +186,8 @@ class ValueBridge : public AudioProcessorParameter {
     vital::Value* value_;
     Listener* listener_;
     bool source_changed_;
+
+    bool is_wave_drive_shape_ = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ValueBridge)
 };
