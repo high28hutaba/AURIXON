@@ -196,17 +196,6 @@ void LoadSave::loadControls(SynthBase* synth, const json& data) {
   if (data.count(vital::constants::effectSlotControlName(0)) == 0)
     migrateLegacyEffectChain(data, controls);
 
-  // Existing 3.4 Color instances retain their original tilt response.
-  for (int position = 0; position < vital::constants::kMaxEffectSlots; ++position) {
-    const int slot = int(data.value(vital::constants::effectSlotControlName(position), 0.0f));
-    if (slot <= 0 || slot > vital::constants::kMaxEffectSlots ||
-        vital::constants::effectSlotType(slot) != vital::constants::kColor)
-      continue;
-    const int instance = vital::constants::effectSlotInstance(slot);
-    const auto mode = vital::controlInstanceName("colorfx_mode", instance);
-    if (!data.count(mode))
-      controls.at(mode)->set(1.0f);
-  }
 }
 
 void LoadSave::migrateLegacyEffectChain(const json& data, vital::control_map& controls) {

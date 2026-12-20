@@ -25,7 +25,11 @@ SynthPlugin::SynthPlugin() {
   int num_params = vital::Parameters::getNumParameters();
   for (int i = 0; i < num_params; ++i) {
     const vital::ValueDetails* details = vital::Parameters::getDetails(i);
-    if (details->name == "sample_speed" || details->name == "sample_2_speed" || details->name == "sample_3_speed") {
+    const String parameter_name(details->name);
+    const bool retired_color = parameter_name.startsWith("colorfx_") &&
+                               (parameter_name.endsWith("_tilt") || parameter_name.endsWith("_pivot"));
+    if (retired_color || details->name == "sample_speed" ||
+        details->name == "sample_2_speed" || details->name == "sample_3_speed") {
       // JUCE derives the host IDs from parameter indices. Reserve the retired slots
       // before adding subsequent parameters so existing projects keep their assignments.
       addParameter(new ValueBridge(details->name, nullptr));

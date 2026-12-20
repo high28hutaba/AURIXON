@@ -30,44 +30,31 @@ namespace vital {
     }
   }
 
-  struct ColorBands {
-    static constexpr int kMaximum = 36;
-    std::array<float, kMaximum> frequencies {};
-    int count = 0;
-  };
+  constexpr int kColorCustomScale = 17;
 
-  inline ColorBands colorBands(int root, int scale, int octave, float sample_rate) {
-    constexpr std::array<int, 6> masks = {
-      0x001, // Single pitch class
-      0xab5, // Major
-      0x5ad, // Natural minor
-      0x6ad, // Dorian
-      0x295, // Major pentatonic
-      0xfff, // Chromatic
-    };
-    ColorBands result;
+  inline int colorPitchClasses(int root, int scale, int custom) {
+    constexpr std::array<int, kColorCustomScale> masks {{
+      0xab5, 0x5ad, 0x9ad, 0x295, 0x4a9, 0x5ab, 0x555, 0x081, 0x001,
+      0x2b5, 0x4ad, 0xaad, 0x4e9, 0x091, 0x089, 0x6ad, 0xfff
+    }};
+    constexpr int all = 0xfff;
+    if (scale == kColorCustomScale)
+      return (custom & all) ? custom & all : all;
     const int mask = masks[juce::jlimit(0, int(masks.size()) - 1, scale)];
-    const int center = (octave + 1) * 12 + root;
-    for (int offset = -12; offset < 24; ++offset) {
-      if ((mask & (1 << ((offset + 12) % 12))) == 0)
-        continue;
-      const float frequency = 440.0f * std::exp2((center + offset - 69) / 12.0f);
-      if (frequency >= 12.0f && frequency < sample_rate * 0.45f)
-        result.frequencies[result.count++] = frequency;
-    }
-    return result;
+    root = juce::jlimit(0, 11, root);
+    return ((mask << root) | (mask >> (12 - root))) & all;
   }
 
-  struct ColorBandCoefficients {
-    float b = 0.0f;
-    float a1 = 0.0f;
-    float a2 = 0.0f;
-  };
-
-  inline ColorBandCoefficients colorBandCoefficients(float frequency, float q, float sample_rate) {
-    const auto angle = 2.0f * kPi * frequency / sample_rate;
-    const auto alpha = std::sin(angle) * (0.5f / q);
-    const auto inverse = 1.0f / (1.0f + alpha);
-    return { alpha * inverse, -2.0f * std::cos(angle) * inverse, (1.0f - alpha) * inverse };
+  inline float colorTargetFrequency(float frequency, int mask, float fine_cents) {
+    const float note = 69.0f + 12.0f * std::log2(frequency / 440.0f) - fine_cents * 0.01f;
+    int below = int(std::floor(note));
+    int above = below + 1;
+    auto selected = [mask](int key) { return (mask & (1 << ((key % 12 + 12) % 12))) != 0; };
+    while (!selected(below))
+      --below;
+    while (!selected(above))
+      ++above;
+    const int nearest = note - below <= above - note ? below : above;
+    return 440.0f * std::exp2((nearest - 69.0f + fine_cents * 0.01f) / 12.0f);
   }
 }

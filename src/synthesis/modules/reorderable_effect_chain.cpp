@@ -25,6 +25,7 @@
 #include "filter_module.h"
 #include "phaser_module.h"
 #include "reverb_module.h"
+#include "color_retuner.h"
 #include "rack_tone.h"
 #include "synth_strings.h"
 
@@ -75,15 +76,14 @@ namespace vital {
             mix_ = createMonoModControl("shiftfx_mix", true, true);
             break;
           case constants::kColor:
-            first_ = createMonoModControl("colorfx_tilt", true, true);
-            second_ = createMonoModControl("colorfx_pivot");
+            color_ = std::make_unique<ColorRetuner>();
             mix_ = createMonoModControl("colorfx_mix", true, true);
-            mode_ = createBaseControl("colorfx_mode");
             color_note_ = createMonoModControl("colorfx_note");
             color_scale_ = createMonoModControl("colorfx_scale");
-            color_octave_ = createMonoModControl("colorfx_octave");
-            color_boost_ = createMonoModControl("colorfx_boost", true, true);
-            color_q_ = createMonoModControl("colorfx_q");
+            color_keys_ = createBaseControl("colorfx_keys");
+            color_low_ = createMonoModControl("colorfx_low");
+            color_high_ = createMonoModControl("colorfx_high");
+            color_fine_ = createMonoModControl("colorfx_fine");
             break;
           case constants::kGainPan:
             first_ = createMonoModControl("gainfx_gain", true, true);
@@ -101,11 +101,11 @@ namespace vital {
 
       void hardReset() override {
         history_.fill(poly_float(0.0f));
-        tone_state_ = dc_state_ = poly_float(0.0f);
+        dc_state_ = poly_float(0.0f);
         phase_ = 0.0f;
         write_ = 0;
-        color_band_count_ = 0;
-        last_color_rate_ = 0.0f;
+        if (color_)
+          color_->reset();
       }
 
       void processWithInput(const poly_float* audio, int samples) override {
@@ -121,21 +121,15 @@ namespace vital {
                      futils::panAmplitude(utils::clamp(second_->buffer[i], -1.0f, 1.0f));
           return;
         }
-        if (type_ == constants::kColor) {
-          if (mode_->value() < 0.5f) {
-            processColorBands(audio, out, samples);
-            return;
-          }
-          last_color_rate_ = 0.0f;
-          const float pivot = juce::jlimit(200.0f, 6000.0f, second_->buffer[0][0]);
-          const float coefficient = -std::expm1(-2.0f * kPi * pivot / getSampleRate());
-          for (int i = 0; i < samples; ++i) {
-            const auto input = audio[i];
-            tone_state_ += (input - tone_state_) * coefficient;
-            const auto tilt = futils::dbToMagnitude(utils::clamp(first_->buffer[i], -12.0f, 12.0f) * 0.5f);
-            const auto wet = tone_state_ / tilt + (input - tone_state_) * tilt;
-            out[i] = utils::interpolate(input, wet, utils::clamp(mix_->buffer[i], 0.0f, 1.0f));
-          }
+        if (color_) {
+          const int note = int(std::round(color_note_->buffer[0][0]));
+          const int scale = int(std::round(color_scale_->buffer[0][0]));
+          const int keys = int(color_keys_->value());
+          const float low = juce::jlimit(20.0f, 20000.0f, color_low_->buffer[0][0]);
+          const float high = juce::jlimit(20.0f, 20000.0f, color_high_->buffer[0][0]);
+          const float fine = juce::jlimit(-50.0f, 50.0f, color_fine_->buffer[0][0]);
+          color_->process(audio, out, samples, getSampleRate(), colorPitchClasses(note, scale, keys),
+                          std::min(low, high), std::max(low, high), fine, mix_->buffer);
           return;
         }
         const int mode = int(mode_->value());
@@ -151,48 +145,6 @@ namespace vital {
     private:
       static constexpr int kDelay = 64;
       static constexpr int kHistory = 2 * kDelay;
-
-      void processColorBands(const poly_float* audio, poly_float* out, int samples) {
-        const int note = int(std::round(color_note_->buffer[0][0]));
-        const int scale = int(std::round(color_scale_->buffer[0][0]));
-        const int octave = int(std::round(color_octave_->buffer[0][0]));
-        const float q = juce::jlimit(5.0f, 32.0f, color_q_->buffer[0][0]);
-        const float rate = getSampleRate();
-        if (rate != last_color_rate_ || note != last_color_note_ || scale != last_color_scale_ ||
-            octave != last_color_octave_ || q != last_color_q_) {
-          const bool reset = rate != last_color_rate_ || note != last_color_note_ ||
-                             scale != last_color_scale_ || octave != last_color_octave_;
-          const auto notes = colorBands(note, scale, octave, rate);
-          color_band_count_ = notes.count;
-          for (int band = 0; band < notes.count; ++band) {
-            auto& filter = color_filters_[band];
-            filter.coefficients = colorBandCoefficients(notes.frequencies[band], q, rate);
-            if (reset)
-              filter.state1 = filter.state2 = poly_float(0.0f);
-          }
-          last_color_rate_ = rate;
-          last_color_note_ = note;
-          last_color_scale_ = scale;
-          last_color_octave_ = octave;
-          last_color_q_ = q;
-        }
-        for (int i = 0; i < samples; ++i) {
-          const auto input = audio[i];
-          poly_float resonance = 0.0f;
-          for (int band = 0; band < color_band_count_; ++band) {
-            auto& filter = color_filters_[band];
-            const auto& c = filter.coefficients;
-            const auto feed = input * c.b;
-            const auto bandpass = feed + filter.state1;
-            filter.state1 = filter.state2 - bandpass * c.a1;
-            filter.state2 = -feed - bandpass * c.a2;
-            resonance += bandpass;
-          }
-          const auto boost = futils::dbToMagnitude(utils::clamp(color_boost_->buffer[i], 0.0f, 24.0f)) - 1.0f;
-          const auto mix = utils::clamp(mix_->buffer[i], 0.0f, 1.0f);
-          out[i] = input + resonance * boost * mix;
-        }
-      }
 
       void shift(const poly_float* audio, poly_float* out, int samples) {
         // Only odd offsets of the antisymmetric Hilbert FIR are nonzero.
@@ -231,20 +183,11 @@ namespace vital {
       Output* second_ = nullptr;
       Output* mix_ = nullptr;
       std::array<poly_float, kHistory> history_;
-      poly_float tone_state_, dc_state_;
-
-      struct ColorFilter {
-        ColorBandCoefficients coefficients;
-        poly_float state1 { 0.0f }, state2 { 0.0f };
-      };
-      Output *color_note_ = nullptr, *color_scale_ = nullptr, *color_octave_ = nullptr;
-      Output *color_boost_ = nullptr, *color_q_ = nullptr;
-      std::array<ColorFilter, ColorBands::kMaximum> color_filters_;
-      int color_band_count_ = 0;
-      int last_color_note_ = -1, last_color_scale_ = -1, last_color_octave_ = -1;
-      float last_color_q_ = 0.0f, last_color_rate_ = 0.0f;
-      float phase_;
-      int write_;
+      poly_float dc_state_;
+      std::unique_ptr<ColorRetuner> color_;
+      Output *color_note_ = nullptr, *color_scale_ = nullptr;
+      Output *color_low_ = nullptr, *color_high_ = nullptr, *color_fine_ = nullptr;
+      Value* color_keys_ = nullptr;
   };
 
   std::string ReorderableEffectChain::effectName(int index) {

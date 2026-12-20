@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import sys
+import wave
 from tempfile import TemporaryDirectory
 
 import numpy as np
@@ -55,8 +56,6 @@ def check_rack(plugin, mapping):
     pan = rack(75, gainfx_on=1, gainfx_pan=-1)
     assert rms(pan[1]) < 0.02 * rms(pan[0]), "Pan did not attenuate the right channel"
 
-    color = rack(74, colorfx_on=1, colorfx_mode=1, colorfx_tilt=12, colorfx_pivot=200, colorfx_mix=1)
-    assert rms(color) > 1.4 * rms(dry), "Color did not boost frequencies above its pivot"
     modes = [rack(76, drivefx_on=1, drivefx_shape=mode, drivefx_drive=22, drivefx_mix=1)
              for mode in range(7)]
     for a, b in zip(modes, modes[1:]):
@@ -66,23 +65,44 @@ def check_rack(plugin, mapping):
     assert rms(legacy - dry) > 0.02, "Legacy Distortion copy was not resolved by its original ID"
 
 
-def check_color_notes(plugin, mapping):
-    def color(slot, **parameters):
-        load_sfz(
-            plugin, mapping, effect_slot_0=slot, soundfont_destination=3,
-            effect_chain_mix=1, effect_chain_bypass=0,
-            colorfx_on=1, colorfx_mode=0, colorfx_octave=4, colorfx_boost=12,
-            colorfx_q=25, colorfx_mix=1, **parameters,
-        )
-        return rms(steady(render(plugin)))
+def check_color_notes(plugin, folder):
+    path = folder / "detuned.wav"
+    t = np.arange(RATE) / RATE
+    samples = 5100 * (np.sin(2 * np.pi * 278 * t) + np.sin(2 * np.pi * 446 * t))
+    with wave.open(str(path), "wb") as output:
+        output.setparams((1, 2, RATE, RATE, "NONE", "not compressed"))
+        output.writeframes(samples.astype("<i2").tobytes())
+    mapping = folder / "detuned.sfz"
+    mapping.write_text("<region> key=60 sample=detuned.wav\n", encoding="ascii")
 
-    dry = color(0, colorfx_note=9)
-    a = color(74, colorfx_note=9)
-    g_sharp = color(74, colorfx_note=8)
-    c_major = color(74, colorfx_note=0, colorfx_scale=1)
-    c_minor = color(74, colorfx_note=0, colorfx_scale=2)
-    assert a > 2.8 * dry and a > 1.6 * g_sharp, (dry, a, g_sharp)
-    assert c_major > 1.6 * c_minor, (c_major, c_minor)
+    def render_color(**parameters):
+        settings = dict(colorfx_on=1, colorfx_note=0, colorfx_scale=1, colorfx_mix=1,
+                        colorfx_low=20, colorfx_high=20000, colorfx_fine=0)
+        settings.update(parameters)
+        load_sfz(plugin, mapping, effect_slot_0=74, soundfont_destination=3, effect_chain_mix=1,
+                 effect_chain_bypass=0, **settings)
+        audio = render(plugin, duration=1.0, release=0.87)[0, int(0.35 * RATE):int(0.8 * RATE)]
+        frequencies = np.fft.rfftfreq(audio.size, 1.0 / RATE)
+        magnitudes = spectrum(audio)
+        def peak_at(frequency):
+            return np.max(magnitudes[np.abs(frequencies - frequency) < 5.0])
+        return peak_at
+
+    dry = render_color(colorfx_mix=0)
+    tuned = render_color()
+    assert tuned(293.66) > dry(278) * 0.55, (tuned(293.66), dry(278))
+    assert tuned(466.16) > dry(446) * 0.55, (tuned(466.16), dry(446))
+    assert tuned(278) < tuned(293.66) * 0.55 and tuned(446) < tuned(466.16) * 0.55
+    limited = render_color(colorfx_high=365)
+    assert limited(293.66) > dry(278) * 0.55
+    assert limited(446) > dry(446) * 0.8 and limited(466.16) < limited(446) * 0.2
+    blended = render_color(colorfx_mix=0.5)
+    assert blended(278) > dry(278) * 0.3 and blended(293.66) > tuned(293.66) * 0.3
+    fine = render_color(colorfx_fine=50)
+    assert fine(302.27) > dry(278) * 0.4
+    custom = render_color(colorfx_scale=17, colorfx_keys=1)
+    assert custom(261.63) > dry(278) * 0.5
+    print("Color moved two pitches independently and respected Amount, frequency limits, Fine, and custom keys.")
 
 
 def check_scan(plugin, mapping):
@@ -114,10 +134,7 @@ def main():
             encoding="ascii",
         )
         check_rack(plugin, flat)
-        tone(root / "a440.wav", 440)
-        tuned = root / "a440.sfz"
-        tuned.write_text("<region> key=60 sample=a440.wav\n", encoding="ascii")
-        check_color_notes(plugin, tuned)
+        check_color_notes(plugin, root)
         check_scan(plugin, fading)
     print("The rack effects, legacy slot mapping, and SoundFont hold/release passed.")
 

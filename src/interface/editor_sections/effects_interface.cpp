@@ -35,7 +35,6 @@
 #include "synth_slider.h"
 #include "synth_strings.h"
 #include "text_look_and_feel.h"
-#include <complex>
 
 namespace {
   // The panels look their modulation readouts up under unnumbered names, so a
@@ -105,7 +104,7 @@ class RackToneGraph : public OpenGlLineRenderer {
       const float second = value(1);
       const float third = value(2);
       setLineWidth(findValue(Skin::kWidgetLineWidth));
-      if (type_ == vital::constants::kColor && first < 0.5f) {
+      if (type_ == vital::constants::kColor) {
         drawColorResponse(open_gl, animate, width, height);
         return;
       }
@@ -118,15 +117,6 @@ class RackToneGraph : public OpenGlLineRenderer {
           case vital::constants::kFrequencyShift: {
             const float x = (t - 0.5f - first * 0.00021f) * 22.0f;
             return second * 0.8f * std::exp(-x * x);
-          }
-          case vital::constants::kColor: {
-            const float mix = value(6);
-            const float ratio = 20.0f * std::pow(1000.0f, t) / value(8);
-            const float bright = std::pow(10.0f, value(7) / 40.0f);
-            const float high = 1.0f - mix + mix * bright;
-            const float low = 1.0f - mix + mix / bright;
-            const float power = (low * low + ratio * ratio * high * high) / (1.0f + ratio * ratio);
-            return 0.5f + (10.0f / 20.0f) * std::log10(power);
           }
           case vital::constants::kGainPan: {
             const auto gains = vital::futils::panAmplitude(vital::poly_float(second));
@@ -146,25 +136,20 @@ class RackToneGraph : public OpenGlLineRenderer {
 
   private:
     void drawColorResponse(OpenGlWrapper& open_gl, bool animate, float width, float height) {
-      constexpr float rate = 48000.0f;
-      const auto bands = vital::colorBands(int(value(1)), int(value(2)), int(value(3)), rate);
-      const float boost = (std::pow(10.0f, value(4) / 20.0f) - 1.0f) * value(6);
-      const float q = value(5);
-      std::array<vital::ColorBandCoefficients, vital::ColorBands::kMaximum> coefficients {};
-      for (int band = 0; band < bands.count; ++band)
-        coefficients[band] = vital::colorBandCoefficients(bands.frequencies[band], q, rate);
-
-      drawCurve(open_gl, animate, width, height, Skin::kWidgetPrimaryDisabled, [](float) { return 0.2f; });
+      const int mask = vital::colorPitchClasses(int(std::round(value(0))), int(std::round(value(1))), int(value(6)));
+      const float first_limit = value(3);
+      const float second_limit = value(4);
+      const float low = std::min(first_limit, second_limit);
+      const float high = std::max(first_limit, second_limit);
+      const float fine = value(5);
+      const float amount = value(2);
+      drawCurve(open_gl, animate, width, height, Skin::kWidgetPrimaryDisabled, [](float) { return 0.5f; });
       drawCurve(open_gl, animate, width, height, Skin::kWidgetPrimary1, [&](float t) {
         const float frequency = 20.0f * std::pow(1000.0f, t);
-        const auto z = std::polar(1.0f, -2.0f * vital::kPi * frequency / rate);
-        const auto z2 = z * z;
-        std::complex<float> response = 1.0f;
-        for (int band = 0; band < bands.count; ++band) {
-          const auto& c = coefficients[band];
-          response += (boost * c.b) * (1.0f - z2) / (1.0f + c.a1 * z + c.a2 * z2);
-        }
-        return 0.2f + (20.0f / 36.0f) * std::log10(std::max(0.001f, std::abs(response)));
+        if (frequency < low || frequency > high)
+          return 0.5f;
+        const float target = vital::colorTargetFrequency(frequency, mask, fine);
+        return 0.5f + 0.75f * amount * std::log2(target / frequency);
       });
     }
 
@@ -190,8 +175,8 @@ class RackToneGraph : public OpenGlLineRenderer {
     }
 
     const int type_;
-    std::array<SynthSlider*, 9> sliders_ {};
-    std::array<const vital::Output*, 9> outputs_ {};
+    std::array<SynthSlider*, 7> sliders_ {};
+    std::array<const vital::Output*, 7> outputs_ {};
 };
 
 class RackToneSection : public SynthSection {
@@ -206,16 +191,24 @@ class RackToneSection : public SynthSection {
           setSkinOverride(Skin::kPhaser);
           break;
         case vital::constants::kColor:
-          addSelector("colorfx_mode", "MODE", strings::kColorModes);
-          addSelector("colorfx_note", "NOTE", strings::kColorNotes);
+          addSelector("colorfx_note", "KEY", strings::kColorNotes);
           addSelector("colorfx_scale", "SCALE", strings::kColorScales);
-          addKnob("colorfx_octave", "OCTAVE");
-          addKnob("colorfx_boost", "BOOST");
-          addKnob("colorfx_q", "Q");
-          addKnob("colorfx_mix", "MIX");
-          addKnob("colorfx_tilt", "TILT", true);
-          addKnob("colorfx_pivot", "PIVOT");
-          sliders_.front()->onValueChange = [this] { resized(); repaintBackground(); };
+          addKnob("colorfx_mix", "AMOUNT");
+          addKnob("colorfx_low", "LOW");
+          sliders_.back()->setSkewFactorFromMidPoint(800.0);
+          addKnob("colorfx_high", "HIGH");
+          sliders_.back()->setSkewFactorFromMidPoint(2500.0);
+          addKnob("colorfx_fine", "FINE", true);
+          addKnob("colorfx_keys", "", false, false);
+          for (int key = 0; key < int(color_keys_.size()); ++key) {
+            auto button = std::make_unique<OpenGlToggleButton>(strings::kColorNotes[key]);
+            button->setUiButton(false);
+            button->onClick = [this, key] { toggleColorKey(key); };
+            button->setTooltip("Include " + String(strings::kColorNotes[key]) + " in the target scale");
+            addAndMakeVisible(button.get());
+            addOpenGlComponent(button->getGlComponent());
+            color_keys_[key] = std::move(button);
+          }
           setSkinOverride(Skin::kEqualizer);
           break;
         case vital::constants::kGainPan:
@@ -242,28 +235,36 @@ class RackToneSection : public SynthSection {
     void setAllValues(vital::control_map& controls) override {
       SynthSection::setAllValues(controls);
       if (type_ == vital::constants::kColor)
-        resized();
+        updateColorKeys();
+    }
+
+    void sliderValueChanged(Slider* slider) override {
+      SynthSection::sliderValueChanged(slider);
+      if (type_ == vital::constants::kColor)
+        updateColorKeys();
     }
 
     void resized() override {
       auto content = getLocalBounds().withTrimmedLeft(getTitleWidth()).reduced(getPadding());
       const bool color = type_ == vital::constants::kColor;
-      const int columns = color ? 4 : int(sliders_.size());
+      if (color) {
+        auto strip = content.removeFromBottom(juce::jmax(15, content.getHeight() / 6));
+        const int width = strip.getWidth();
+        for (int key = 0; key < int(color_keys_.size()); ++key) {
+          const int left = strip.getX() + width * key / int(color_keys_.size());
+          const int right = strip.getX() + width * (key + 1) / int(color_keys_.size());
+          color_keys_[key]->setBounds(left + 1, strip.getY(), juce::jmax(0, right - left - 2), strip.getHeight());
+        }
+        content.removeFromBottom(2);
+        updateColorKeys();
+      }
+      const int columns = color ? 3 : int(sliders_.size());
       const int controls_width = std::min(content.getWidth() * 3 / 5, int(columns * getKnobSectionHeight()));
       auto controls = content.removeFromRight(controls_width);
       if (color) {
-        const bool tilt = sliders_.front()->getValue() >= 0.5f;
-        for (int i = 1; i < int(sliders_.size()); ++i)
-          sliders_[i]->setVisible(i == 6 || (tilt ? i >= 7 : i < 6));
-        if (tilt) {
-          placeKnobsInArea(controls.withSizeKeepingCentre(controls.getWidth(), getKnobSectionHeight()),
-                           { sliders_[0].get(), sliders_[7].get(), sliders_[8].get(), sliders_[6].get() });
-        }
-        else {
-          auto top = controls.removeFromTop(controls.getHeight() / 2);
-          placeKnobsInArea(top, { sliders_[0].get(), sliders_[1].get(), sliders_[2].get(), sliders_[3].get() });
-          placeKnobsInArea(controls, { sliders_[4].get(), sliders_[5].get(), sliders_[6].get() });
-        }
+        auto top = controls.removeFromTop(controls.getHeight() / 2);
+        placeKnobsInArea(top, { sliders_[0].get(), sliders_[1].get(), sliders_[2].get() });
+        placeKnobsInArea(controls, { sliders_[3].get(), sliders_[4].get(), sliders_[5].get() });
       }
       else {
         std::vector<Component*> knobs;
@@ -293,7 +294,7 @@ class RackToneSection : public SynthSection {
       }
       else {
         const char* label = type_ == vital::constants::kWaveDrive ? "TRANSFER" :
-                            type_ == vital::constants::kColor ? "RESPONSE" : "FREQUENCY OFFSET";
+                            type_ == vital::constants::kColor ? "PITCH TARGETS" : "FREQUENCY OFFSET";
         effect_graph::paintCornerLabel(g, graph_area_, label, label_color, false, false);
       }
     }
@@ -308,18 +309,38 @@ class RackToneSection : public SynthSection {
       sliders_.push_back(std::move(selector));
     }
 
-    void addKnob(const char* name, const char* label, bool bipolar = false) {
+    void updateColorKeys() {
+      const auto mask = vital::colorPitchClasses(int(sliders_[0]->getValue()), int(sliders_[1]->getValue()),
+                                                int(sliders_[6]->getValue()));
+      sliders_[0]->setEnabled(int(sliders_[1]->getValue()) != vital::kColorCustomScale);
+      for (int key = 0; key < int(color_keys_.size()); ++key)
+        color_keys_[key]->setToggleState((mask & (1 << key)) != 0, dontSendNotification);
+    }
+
+    void toggleColorKey(int key) {
+      const auto base = vital::colorPitchClasses(int(sliders_[0]->getValue()), int(sliders_[1]->getValue()),
+                                                int(sliders_[6]->getValue()));
+      const int updated = base ^ (1 << key);
+      if (!updated)
+        return;
+      sliders_[6]->setValue(updated, sendNotificationSync);
+      sliders_[1]->setValue(vital::kColorCustomScale, sendNotificationSync);
+      updateColorKeys();
+    }
+
+    void addKnob(const char* name, const char* label, bool bipolar = false, bool visible = true) {
       auto slider = std::make_unique<SynthSlider>(name);
       slider->setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
       if (bipolar)
         slider->setBipolar();
-      addSlider(slider.get());
+      addSlider(slider.get(), visible);
       labels_.push_back(label);
       sliders_.push_back(std::move(slider));
     }
 
     const int type_;
     SynthButton on_;
+    std::array<std::unique_ptr<OpenGlToggleButton>, 12> color_keys_;
     std::vector<std::unique_ptr<SynthSlider>> sliders_;
     std::vector<String> labels_;
     std::unique_ptr<RackToneGraph> graph_;

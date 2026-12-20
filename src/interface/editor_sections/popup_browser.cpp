@@ -1204,7 +1204,7 @@ void RackCardSelector::paint(Graphics& g) {
                     12.0f * std::exp(-second_notch * second_notch);
       }
       else if (kind == "color")
-        y = -9.0f * std::tanh(5.0f * (t - 0.5f));
+        y = -9.0f * std::pow(std::abs(std::sin(3.0f * MathConstants<float>::pi * t)), 6.0f);
       else if (kind == "wave drive")
         y = -11.0f * std::tanh(5.0f * std::abs(std::sin(6.2832f * t)));
       else if (kind.contains("distort") || kind.contains("clip"))

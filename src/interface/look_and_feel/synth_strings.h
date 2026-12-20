@@ -162,9 +162,12 @@ namespace strings {
   const std::string kWaveDriveNames[] = {
     "Asymmetric", "Diode", "Rectify", "Hard Clip", "Wavefold", "Gated Fuzz", "Razor Fold"
   };
-  const std::string kColorModes[] = { "Key", "Tilt" };
   const std::string kColorNotes[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-  const std::string kColorScales[] = { "Single Note", "Major", "Minor", "Dorian", "Major Pentatonic", "Chromatic" };
+  const std::string kColorScales[] = {
+    "Major", "Minor", "Harmonic Minor", "Major Pentatonic", "Minor Pentatonic", "Phrygian",
+    "Whole Tone", "Fifths", "Octaves", "Major Hexatonic", "Minor Hexatonic", "Melodic Minor",
+    "Blues", "Major Triad", "Minor Triad", "Dorian", "Chromatic", "Custom"
+  };
 
   const std::string kEffectOrder[] = {
     "chorus",
