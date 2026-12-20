@@ -53,7 +53,7 @@ AboutSection::AboutSection(const String& name) : Overlay(name), body_(Shaders::k
   size_title_->setJustification(Justification::centred);
   addOpenGlComponent(size_title_.get());
 
-  credit_ = std::make_unique<PlainTextComponent>("credit", String::fromUTF8("Thankyou. Ale\xe6\xb0\x8f"));
+  credit_ = std::make_unique<PlainTextComponent>("credit", String::fromUTF8("Thankyou. Ale\xe6\xb0\x8f, 70r4n4"));
 #if JUCE_WINDOWS
   credit_->setTypefaceName("Yu Gothic UI");
 #elif JUCE_MAC
