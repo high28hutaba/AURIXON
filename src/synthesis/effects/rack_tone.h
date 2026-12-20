@@ -37,7 +37,7 @@ namespace vital {
   };
 
   inline ColorBands colorBands(int root, int scale, int octave, float sample_rate) {
-    constexpr int masks[] = {
+    constexpr std::array<int, 6> masks = {
       0x001, // Single pitch class
       0xab5, // Major
       0x5ad, // Natural minor
@@ -46,7 +46,7 @@ namespace vital {
       0xfff, // Chromatic
     };
     ColorBands result;
-    const int mask = masks[juce::jlimit(0, int(std::size(masks)) - 1, scale)];
+    const int mask = masks[juce::jlimit(0, int(masks.size()) - 1, scale)];
     const int center = (octave + 1) * 12 + root;
     for (int offset = -12; offset < 24; ++offset) {
       if ((mask & (1 << ((offset + 12) % 12))) == 0)
