@@ -12,10 +12,10 @@
 namespace preset_randomizer {
   enum Section { kOscillators, kFilters, kEnvelopes, kLfos, kEffects, kMatrix, kNumSections };
   enum Style { kBass, kLead, kKeys, kPad, kPercussion, kSequence, kNumStyles };
-  inline constexpr std::array<const char*, kNumStyles> kStyleNames {
+  constexpr std::array<const char*, kNumStyles> kStyleNames {
     "Bass", "Lead", "Keys", "Pad", "Percussion", "Sequence"
   };
-  inline constexpr std::array<const char*, kNumSections> kSectionNames {
+  constexpr std::array<const char*, kNumSections> kSectionNames {
     "OSC", "FILTER", "ENV", "LFO", "FX", "MATRIX"
   };
 
@@ -55,7 +55,8 @@ namespace preset_randomizer {
                          { "wave_data", Base64::toBase64(samples.data(), sizeof(samples)).toStdString() } });
     }
     json component { { "type", "Wave Source" }, { "interpolation_style", 1 }, { "keyframes", std::move(frames) } };
-    return { { "name", noise ? "Random Noise" : "Random Harmonics" }, { "full_normalize", true },
+    return { { "name", noise ? "Random Noise" : "Random Harmonics" },
+             { "version", ProjectInfo::versionString }, { "full_normalize", true },
              { "remove_all_dc", true },
              { "groups", json::array({ { { "components", json::array({ std::move(component) }) } } }) } };
   }
@@ -70,7 +71,7 @@ namespace preset_randomizer {
       if (entry == settings.end() || !entry->is_number())
         return;
       const auto& details = vital::Parameters::getDetails(key);
-      (*entry) = std::clamp(value, details.min, details.max);
+      (*entry) = juce::jlimit(details.min, details.max, value);
     };
     auto change = [&](const std::string& key, float target, float step) {
       if (vary)
