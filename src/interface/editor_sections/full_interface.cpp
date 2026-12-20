@@ -93,7 +93,7 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
   setWantsKeyboardFocus(true);
   // Nothing owns the keyboard when the editor first opens, so key events go
   // nowhere until something is clicked. Watch for that and take focus back.
-  startTimerHz(4);
+  startTimerHz(60);
 
   full_screen_section_ = nullptr;
   Skin default_skin;
@@ -321,7 +321,7 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
     update_check_section_->startCheck(false);
   hover_tooltips_ = std::make_unique<AurixonTooltips>(*this);
 
-  open_gl_context_.setContinuousRepainting(true);
+  open_gl_context_.setContinuousRepainting(false);
   open_gl_context_.setOpenGLVersionRequired(OpenGLContext::openGL3_2);
   open_gl_context_.setRenderer(this);
   open_gl_context_.setComponentPaintingEnabled(false);
@@ -343,6 +343,7 @@ FullInterface::FullInterface() : SynthSection("EMPTY"), open_gl_(open_gl_context
 }
 
 FullInterface::~FullInterface() {
+  stopTimer();
   open_gl_context_.detach();
   open_gl_context_.setRenderer(nullptr);
 }
@@ -385,7 +386,7 @@ void FullInterface::reloadSkin(const Skin& skin) {
 }
 
 void FullInterface::dataDirectoryChanged() {
-  preset_browser_->loadPresets();
+  preset_browser_->invalidateLibrary();
 }
 
 void FullInterface::noDownloadNeeded() { }
@@ -714,9 +715,6 @@ void FullInterface::createModulationSliders(const vital::output_map& mono_modula
 }
 
 void FullInterface::animate(bool animate) {
-  if (animate_ != animate)
-    open_gl_context_.setContinuousRepainting(animate);
-
   animate_ = animate;
   SynthSection::animate(animate);
 }
@@ -863,7 +861,17 @@ void FullInterface::releaseQwertyNotes() {
 }
 
 void FullInterface::timerCallback() {
-  if (!isShowing() || keyboard_state_ == nullptr)
+  if (!isShowing())
+    return;
+
+  // Animation and live modulation need regular frames, even without input.
+  if (animate_)
+    open_gl_context_.triggerRepaint();
+
+  if (++focus_poll_tick_ < 15)
+    return;
+  focus_poll_tick_ = 0;
+  if (keyboard_state_ == nullptr)
     return;
 
   // The whole tick exists to service QWERTY performance and to pull focus back
@@ -1038,7 +1046,7 @@ void FullInterface::setBankExporterVisibility(bool visible, int current_tab) {
 }
 
 void FullInterface::bankImported() {
-  preset_browser_->loadPresets();
+  preset_browser_->invalidateLibrary();
 }
 
 void FullInterface::effectsMoved() {

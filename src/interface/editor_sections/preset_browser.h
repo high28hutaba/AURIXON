@@ -340,7 +340,7 @@ class PresetBrowser : public SynthSection,
         listener->deleteRequested(preset);
     }
 
-    void loadPresets();
+    void invalidateLibrary();
     void save(File preset) override;
     void fileDeleted(File deleted_file) override;
 
@@ -377,6 +377,7 @@ class PresetBrowser : public SynthSection,
     }
 
   private:
+    void loadPresets();
     bool loadFromFile(File& preset);
     void loadPresetInfo();
     void setCommentsBounds();
@@ -397,6 +398,7 @@ class PresetBrowser : public SynthSection,
 
     std::unique_ptr<OpenGlTextEditor> comments_;
     bool legacy_;
+    bool library_dirty_ = true;
     int preset_count_shown_ = 0;
     int preset_count_total_ = 0;
     File external_preset_;

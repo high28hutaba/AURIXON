@@ -285,6 +285,7 @@ namespace vital {
           effects_[slot]->enable(on);
 
         if (on) {
+          effects_[slot]->correctToTime(transport_seconds_);
           effects_[slot]->processWithInput(wet, num_samples);
           wet = effects_[slot]->output(0)->buffer;
         }
@@ -313,7 +314,6 @@ namespace vital {
   }
 
   void ReorderableEffectChain::correctToTime(double seconds) {
-    for (int i = 0; i < constants::kMaxEffectSlots; ++i)
-      effects_[i]->correctToTime(seconds);
+    transport_seconds_ = seconds;
   }
 } // namespace vital

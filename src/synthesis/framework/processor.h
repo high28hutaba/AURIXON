@@ -35,7 +35,6 @@ namespace vital {
       buffer_size = size * max_oversample;
       owned_buffer = std::make_unique<poly_float[]>(buffer_size);
       buffer = owned_buffer.get();
-      clearBuffer();
       clearTrigger();
     }
 
@@ -114,13 +113,8 @@ namespace vital {
 
   namespace cr {
     struct Output : public ::vital::Output {
-      Output() {
-        owner = nullptr;
-        buffer_size = 1;
-        owned_buffer = std::make_unique<poly_float[]>(1);
+      Output() : ::vital::Output(1) {
         buffer = &trigger_value;
-        clearBuffer();
-        clearTrigger();
       }
     };
   } // namespace cr

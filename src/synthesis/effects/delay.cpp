@@ -44,7 +44,12 @@ namespace vital {
   
   template<class MemoryType>
   void Delay<MemoryType>::setMaxSamples(int max_samples) {
-    memory_ = std::make_unique<MemoryType>(max_samples);
+    if (memory_->getSize() != utils::nextPowerOfTwo(max_samples))
+      memory_ = std::make_unique<MemoryType>(max_samples);
+    else {
+      memory_->clearAll();
+      memory_->setOffset(0);
+    }
     period_ = utils::min(period_, max_samples - 1);
   }
   

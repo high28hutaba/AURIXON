@@ -278,7 +278,6 @@ PresetList::PresetList() : SynthSection("Preset List"),
     view_position_(0), sort_column_(kName), sort_ascending_(true), index_scan_stale_(false) {
   selected_index_cache_ = -1;
   preset_info_cache_ = std::make_shared<PresetInfoCache>();
-  preset_info_cache_->loadIndex();
   addAndMakeVisible(browse_area_);
   browse_area_.setInterceptsMouseClicks(false, false);
   highlight_.setTargetComponent(&browse_area_);
@@ -667,9 +666,11 @@ void PresetList::startIndexScan() {
   for (const Row& row : preset_rows_)
     files.push_back(row.file);
 
-  if (index_scan_.get() == nullptr)
+  if (index_scan_ == nullptr) {
+    preset_info_cache_->loadIndex();
     index_scan_ = std::make_unique<PresetIndexScan>(preset_info_cache_,
                                                    Component::SafePointer<PresetList>(this));
+  }
 
   // A scan already in flight will publish and call back; one more pass after
   // that picks up whatever this reload added. Restarting from here would join a
@@ -1083,13 +1084,6 @@ PresetBrowser::PresetBrowser(bool legacy) : SynthSection("preset_browser"), lega
   comments_->setMultiLine(true, true);
 #endif
 
-  Array<File> presets;
-  if (legacy_)
-    LoadSave::getAllLegacyPresets(presets);
-  else
-    LoadSave::getAllPresets(presets);
-  preset_list_->setPresets(presets);
-
   setWantsKeyboardFocus(true);
   setMouseClickGrabsKeyboardFocus(true);
   setSkinOverride(Skin::kPresetBrowser);
@@ -1291,6 +1285,8 @@ void PresetBrowser::visibilityChanged() {
     search_box_->setText("");
 
   if (isVisible()) {
+    if (library_dirty_)
+      loadPresets();
     preset_list_->redoCache();
     folder_list_->redoCache();
     more_author_presets_.clear();
@@ -1337,6 +1333,7 @@ Rectangle<int> PresetBrowser::getInfoRect() {
 }
 
 void PresetBrowser::loadPresets() {
+  library_dirty_ = false;
   if (search_box_)
     search_box_->setText("");
   preset_list_->reloadPresets();
@@ -1348,6 +1345,12 @@ void PresetBrowser::loadPresets() {
   for (const File& directory : directories)
     selections.add(directory);
   folder_list_->setSelections(selections);
+}
+
+void PresetBrowser::invalidateLibrary() {
+  library_dirty_ = true;
+  if (isShowing())
+    loadPresets();
 }
 
 void PresetBrowser::filterPresets() {
@@ -1372,11 +1375,11 @@ void PresetBrowser::textEditorEscapeKeyPressed(TextEditor& editor) {
 }
 
 void PresetBrowser::save(File preset) {
-  loadPresets();
+  invalidateLibrary();
 }
 
 void PresetBrowser::fileDeleted(File saved_file) {
-  loadPresets();
+  invalidateLibrary();
 }
 
 void PresetBrowser::buttonClicked(Button* clicked_button) {
@@ -1427,6 +1430,8 @@ void PresetBrowser::jumpToPreset(int indices) {
     Array<File> presets;
     parent.findChildFiles(presets, File::findFiles, false,
                           String("*.") + vital::kPresetExtension + ";*." + vital::kLegacyPresetExtension);
+    if (presets.isEmpty())
+      return;
     presets.sort(kFileSorter);
     int index = presets.indexOf(external_preset_);
     index = (index + indices + presets.size()) % presets.size();
@@ -1435,8 +1440,11 @@ void PresetBrowser::jumpToPreset(int indices) {
     loadFromFile(new_preset);
     externalPresetLoaded(new_preset);
   }
-  else
+  else {
+    if (library_dirty_)
+      loadPresets();
     preset_list_->shiftSelectedPreset(indices);
+  }
 }
 
 void PresetBrowser::loadPrevPreset() {

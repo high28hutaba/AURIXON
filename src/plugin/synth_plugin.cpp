@@ -21,6 +21,7 @@
 
 SynthPlugin::SynthPlugin() {
   last_seconds_time_ = 0.0;
+  setAudioVisualizationActive(false);
 
   int num_params = vital::Parameters::getNumParameters();
   for (int i = 0; i < num_params; ++i) {

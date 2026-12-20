@@ -19,10 +19,9 @@ namespace vital {
       void reset() {
         left_.fill(0.0f);
         right_.fill(0.0f);
-        previous_phase_.fill(0.0f);
-        previous_power_.fill(0.0f);
         partials_.fill(Partial {});
         write_ = frames_ = decimation_ = 0;
+        stereo_frames_ = 0;
         silent_frames_ = kFftSize;
         accumulated_ = poly_float(0.0f);
         phase_valid_ = running_ = false;
@@ -58,8 +57,10 @@ namespace vital {
           running_ = true;
           accumulated_ += sample;
           if (++decimation_ == stride_) {
+            stereo_frames_ -= left_[write_] != right_[write_];
             left_[write_] = accumulated_[0] / stride_;
             right_[write_] = accumulated_[1] / stride_;
+            stereo_frames_ += left_[write_] != right_[write_];
             const float peak = std::max(std::abs(left_[write_]), std::abs(right_[write_]));
             silent_frames_ = peak > 0.00001f ? 0 : std::min(kFftSize, silent_frames_ + 1);
             write_ = (write_ + 1) & (kFftSize - 1);
@@ -131,35 +132,44 @@ namespace vital {
       };
 
       void analyse(int mask, float low, float high, float fine, bool include_in_tune) {
+        const bool stereo = stereo_frames_ != 0;
         for (int i = 0; i < kFftSize; ++i) {
           const int index = (write_ + i) & (kFftSize - 1);
           spectrum_left_[i] = left_[index] * window_[i];
-          spectrum_right_[i] = right_[index] * window_[i];
+          if (stereo)
+            spectrum_right_[i] = right_[index] * window_[i];
         }
         fft_.transformRealForward(spectrum_left_.data());
-        fft_.transformRealForward(spectrum_right_.data());
+        if (stereo)
+          fft_.transformRealForward(spectrum_right_.data());
 
         const float resolution = rate_ / (stride_ * kFftSize);
         std::array<float, kBins> power;
+        std::array<int8_t, kBins> strongest;
         float largest = 0.0f;
         for (int bin = 0; bin < kBins; ++bin) {
           const int index = 2 * bin;
           const float real = spectrum_left_[index], imag = spectrum_left_[index + 1];
-          const float real_right = spectrum_right_[index], imag_right = spectrum_right_[index + 1];
-          power[bin] = real * real + imag * imag + real_right * real_right + imag_right * imag_right;
+          const float left_power = real * real + imag * imag;
+          const float real_right = stereo ? spectrum_right_[index] : real;
+          const float imag_right = stereo ? spectrum_right_[index + 1] : imag;
+          power[bin] = left_power + real_right * real_right + imag_right * imag_right;
+          strongest[bin] = left_power < 0.5f * power[bin];
           largest = std::max(largest, power[bin]);
         }
 
         std::array<Peak, kMaxPartials> peaks {};
+        const auto less_power = [](const Peak& a, const Peak& b) { return a.power < b.power; };
+        auto quietest = peaks.begin();
         const float threshold = std::max(1.0e-7f, largest * 0.00016f);
         for (int bin = 1; bin < kBins - 1; ++bin) {
           const float center_power = power[bin];
           const int index = 2 * bin;
-          const auto& spectrum = spectrum_left_[index] * spectrum_left_[index] +
-                                 spectrum_left_[index + 1] * spectrum_left_[index + 1] >= 0.5f * center_power ?
-                                 spectrum_left_ : spectrum_right_;
-          const float phase = std::atan2(spectrum[index + 1], spectrum[index]);
-          if (center_power >= threshold && center_power > power[bin - 1] && center_power >= power[bin + 1]) {
+          const auto& spectrum = stereo && strongest[bin] ? spectrum_right_ : spectrum_left_;
+          const float real = spectrum[index], imag = spectrum[index + 1];
+          if (center_power > quietest->power && center_power >= threshold &&
+              center_power > power[bin - 1] && center_power >= power[bin + 1] &&
+              (bin + 0.95f) * resolution >= low && (bin - 0.95f) * resolution <= high) {
             const float a = std::log(std::max(1.0e-12f, power[bin - 1]));
             const float b = std::log(center_power);
             const float c = std::log(std::max(1.0e-12f, power[bin + 1]));
@@ -167,19 +177,20 @@ namespace vital {
             float offset = juce::jlimit(-0.5f, 0.5f, interpolated);
             if (phase_valid_ && previous_power_[bin] >= threshold) {
               const float step = kTurn * kHop / kFftSize;
-              const float measured = std::remainder(phase - previous_phase_[bin] - step * bin, kTurn) / step;
+              const float phase = std::atan2(imag, real);
+              const float previous = std::atan2(previous_imag_[bin], previous_real_[bin]);
+              const float measured = std::remainder(phase - previous - step * bin, kTurn) / step;
               if (std::abs(measured - offset) < 0.45f)
                 offset = measured;
             }
             const float frequency = (bin + offset) * resolution;
             if (frequency >= low && frequency <= high) {
-              auto quietest = std::min_element(peaks.begin(), peaks.end(),
-                [](const Peak& a, const Peak& b) { return a.power < b.power; });
-              if (center_power > quietest->power)
-                *quietest = { frequency, center_power };
+              *quietest = { frequency, center_power };
+              quietest = std::min_element(peaks.begin(), peaks.end(), less_power);
             }
           }
-          previous_phase_[bin] = phase;
+          previous_real_[bin] = real;
+          previous_imag_[bin] = imag;
         }
         previous_power_ = power;
         phase_valid_ = true;
@@ -236,10 +247,11 @@ namespace vital {
       FourierTransform fft_ { kOrder };
       std::array<float, kFftSize> window_ {}, left_ {}, right_ {};
       std::array<float, 2 * kFftSize> spectrum_left_ {}, spectrum_right_ {};
-      std::array<float, kBins> previous_phase_ {}, previous_power_ {};
+      std::array<float, kBins> previous_real_ {}, previous_imag_ {}, previous_power_ {};
       std::array<Partial, kMaxPartials> partials_ {};
       int write_ = 0, frames_ = 0, decimation_ = 0, stride_ = 1;
       int silent_frames_ = kFftSize;
+      int stereo_frames_ = 0;
       bool phase_valid_ = false, running_ = false;
       float rate_ = 0.0f, fade_ = 0.0f;
       poly_float accumulated_ { 0.0f };

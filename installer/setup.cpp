@@ -52,7 +52,7 @@
 static const wchar_t* kCertThumb = L"17FEE742AE144E700E25E166C5A09E024164E05D";
 
 static const wchar_t* kProduct   = L"AURIXON";
-static const wchar_t* kVersion   = L"3.5.0";
+static const wchar_t* kVersion   = L"3.6.0";
 static const wchar_t* kPublisher = L"HIGH28";
 static const wchar_t* kKeyName   = L"AURIXON";
 
@@ -569,7 +569,7 @@ static const Strings kStrings[2] = {
     L"ファイルを削除しています…", L"レジストリを削除しています…",
     L"アンインストーラーを片付けています…",
 
-    L"インストールが完了しました", L"AURIXON 3.5.0 がこのコンピューターに登録されました。",
+    L"インストールが完了しました", L"AURIXON 3.6.0 がこのコンピューターに登録されました。",
     L"アンインストールが完了しました", L"AURIXON のファイルとショートカットを削除しました。",
     L"セットアップを閉じたあと AURIXON を起動する", L"閉じる",
 
@@ -614,7 +614,7 @@ static const Strings kStrings[2] = {
     L"Removing files…", L"Removing registry entries…",
     L"Removing the uninstaller…",
 
-    L"Installation complete", L"AURIXON 3.5.0 is now registered on this computer.",
+    L"Installation complete", L"AURIXON 3.6.0 is now registered on this computer.",
     L"Uninstall complete", L"The AURIXON files and shortcuts have been removed.",
     L"Launch AURIXON after closing setup", L"Close",
 
@@ -641,8 +641,8 @@ static const Strings& T() { return kStrings[g_lang]; }
 static const wchar_t* kWindowTitleJA = L"AURIXON アンインストール";
 static const wchar_t* kWindowTitleEN = L"AURIXON Uninstall";
 #else
-static const wchar_t* kWindowTitleJA = L"AURIXON 3.5.0 セットアップ";
-static const wchar_t* kWindowTitleEN = L"AURIXON 3.5.0 Setup";
+static const wchar_t* kWindowTitleJA = L"AURIXON 3.6.0 セットアップ";
+static const wchar_t* kWindowTitleEN = L"AURIXON 3.6.0 Setup";
 #endif
 
 // --------------------------------------------------------------------------

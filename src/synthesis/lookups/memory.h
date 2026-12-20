@@ -35,14 +35,14 @@ namespace vital {
         size_ = utils::nextPowerOfTwo(size);
         bitmask_ = size_ - 1;
         for (int i = 0; i < kChannels; ++i) {
-          memories_[i] = std::make_unique<mono_float[]>(2 * size_);
+          memories_[i] = std::make_unique<mono_float[]>(size_ + kExtraInterpolationValues);
           buffers_[i] = memories_[i].get();
         }
       }
 
       MemoryTemplate(const MemoryTemplate& other) {
-        for (int i = 0; i < poly_float::kSize; ++i) {
-          memories_[i] = std::make_unique<mono_float[]>(2 * other.size_);
+        for (int i = 0; i < kChannels; ++i) {
+          memories_[i] = std::make_unique<mono_float[]>(other.size_ + kExtraInterpolationValues);
           buffers_[i] = memories_[i].get();
         }
 
@@ -58,7 +58,11 @@ namespace vital {
         for (int i = 0; i < kChannels; ++i) {
           mono_float val = sample[i];
           buffers_[i][offset_] = val;
-          buffers_[i][offset_ + size_] = val;
+        }
+        // A four-sample lookup can cross the ring boundary by at most three samples.
+        if (offset_ < kExtraInterpolationValues) {
+          for (int i = 0; i < kChannels; ++i)
+            buffers_[i][offset_ + size_] = buffers_[i][offset_];
         }
 
         VITAL_ASSERT(utils::isFinite(sample));
@@ -76,14 +80,14 @@ namespace vital {
             buffer[end] = 0.0f;
 
             for (int i = 0; i < kExtraInterpolationValues; ++i)
-              buffer[size_ + i] = 0.0f;
+              buffer[size_ + i] = buffer[i];
           }
         }
       }
 
       void clearAll() {
         for (int c = 0; c < kChannels; ++c)
-          memset(buffers_[c], 0, 2 * size_ * sizeof(mono_float));
+          memset(buffers_[c], 0, (size_ + kExtraInterpolationValues) * sizeof(mono_float));
       }
 
       void readSamples(mono_float* output, int num_samples, int offset, int channel) const {

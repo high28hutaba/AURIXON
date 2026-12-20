@@ -50,6 +50,11 @@ SynthEditor::SynthEditor(SynthPlugin& synth) :
   int height = std::round(window_size * vital::kDefaultWindowHeight);
   setResizable(true, true);
   setSize(width, height);
+  synth_.setAudioVisualizationActive(true);
+}
+
+SynthEditor::~SynthEditor() {
+  synth_.setAudioVisualizationActive(false);
 }
 
 void SynthEditor::resized() {

@@ -66,6 +66,7 @@ namespace vital {
       Value* chain_slots_[constants::kMaxEffectSlots];
       Value* chain_mix_;
       Value* chain_bypass_;
+      double transport_seconds_ = 0.0;
 
       JUCE_LEAK_DETECTOR(ReorderableEffectChain)
   };

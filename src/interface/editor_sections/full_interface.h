@@ -240,6 +240,7 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
     bool setting_all_values_;
     bool unsupported_;
     bool animate_;
+    int focus_poll_tick_ = 0;
     bool enable_redo_background_;
     vital::SoundEngine* engine_;
     MidiKeyboardState* keyboard_state_;

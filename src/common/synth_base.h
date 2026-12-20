@@ -129,6 +129,7 @@ class SynthBase : public MidiManager::Listener {
     MidiKeyboardState* getKeyboardState() { return keyboard_state_.get(); }
     const vital::poly_float* getOscilloscopeMemory() { return oscilloscope_memory_; }
     const vital::StereoMemory* getAudioMemory() { return audio_memory_.get(); }
+    void setAudioVisualizationActive(bool active) { capture_audio_.store(active, std::memory_order_relaxed); }
     const vital::StereoMemory* getEqualizerMemory(int instance = 0);
     vital::ModulationConnectionBank& getModulationBank();
     void notifyOversamplingChanged();
@@ -188,6 +189,7 @@ class SynthBase : public MidiManager::Listener {
     vital::poly_float oscilloscope_memory_[2 * vital::kOscilloscopeMemoryResolution];
     vital::poly_float oscilloscope_memory_write_[2 * vital::kOscilloscopeMemoryResolution];
     std::unique_ptr<vital::StereoMemory> audio_memory_;
+    std::atomic<bool> capture_audio_ { true };
     vital::mono_float last_played_note_;
     int last_num_pressed_;
     vital::mono_float memory_reset_period_;

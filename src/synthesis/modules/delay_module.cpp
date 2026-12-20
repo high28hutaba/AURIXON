@@ -56,14 +56,18 @@ namespace vital {
   }
 
   void DelayModule::setSampleRate(int sample_rate) {
+    const int previous_rate = getSampleRate();
     SynthModule::setSampleRate(sample_rate);
     delay_->setSampleRate(sample_rate);
-    delay_->setMaxSamples(kMaxDelayTime * getSampleRate());
+    if (getSampleRate() != previous_rate)
+      delay_->setMaxSamples(kMaxDelayTime * getSampleRate());
   }
   
   void DelayModule::setOversampleAmount(int oversample) {
+    const int previous_rate = getSampleRate();
     SynthModule::setOversampleAmount(oversample);
-    delay_->setMaxSamples(kMaxDelayTime * getSampleRate());
+    if (getSampleRate() != previous_rate)
+      delay_->setMaxSamples(kMaxDelayTime * getSampleRate());
   }
   
   void DelayModule::processWithInput(const poly_float* audio_in, int num_samples) {

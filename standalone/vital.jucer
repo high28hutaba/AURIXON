@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
-<JUCERPROJECT id="GfsdNK" name="Vial" projectType="guiapp" version="3.5.0"
+<JUCERPROJECT id="GfsdNK" name="Vial" projectType="guiapp" version="3.6.0"
               bundleIdentifier="audio.vital.standalone" includeBinaryInAppConfig="1"
               companyName="Matt Tytel" companyWebsite="vial.audio" companyEmail="matthewtytel@gmail.com"
               defines="" displaySplashScreen="0" reportAppUsage="0" splashScreenColour="Dark"

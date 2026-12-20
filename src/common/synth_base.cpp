@@ -726,7 +726,8 @@ void SynthBase::writeAudio(AudioSampleBuffer* buffer, int channels, int samples,
     }
   }
 
-  updateMemoryOutput(samples, engine_->output(0)->buffer);
+  if (capture_audio_.load(std::memory_order_relaxed))
+    updateMemoryOutput(samples, engine_->output(0)->buffer);
   mixPresetPreview(buffer, channels, samples, offset);
 }
 

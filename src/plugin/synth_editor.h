@@ -25,6 +25,7 @@
 class SynthEditor : public AudioProcessorEditor, public SynthGuiInterface {
   public:
     SynthEditor(SynthPlugin&);
+    ~SynthEditor() override;
 
     void paint(Graphics&) override { }
     void resized() override;

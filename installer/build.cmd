@@ -37,8 +37,8 @@ del /q build\*.obj 2>nul
 python pack.py || exit /b 1
 
 echo [5/6] sign setup
-if not defined AURIXON_SKIP_SIGNING "%SIGNTOOL%" sign /fd sha256 /sha1 %THUMB% /q "build\AURIXON Setup 3.5.0.exe" || exit /b 1
+if not defined AURIXON_SKIP_SIGNING "%SIGNTOOL%" sign /fd sha256 /sha1 %THUMB% /q "build\AURIXON Setup 3.6.0.exe" || exit /b 1
 
 echo [6/6] deliver
-echo build\AURIXON Setup 3.5.0.exe
+echo build\AURIXON Setup 3.6.0.exe
 echo ok
