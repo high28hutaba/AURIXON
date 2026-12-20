@@ -68,7 +68,7 @@ def check_rack(plugin, mapping):
 def check_color_notes(plugin, folder):
     path = folder / "detuned.wav"
     t = np.arange(RATE) / RATE
-    samples = 5100 * (np.sin(2 * np.pi * 278 * t) + np.sin(2 * np.pi * 446 * t)
+    samples = 2000 * (np.sin(2 * np.pi * 278 * t) + np.sin(2 * np.pi * 446 * t)
                       + 0.5 * np.sin(2 * np.pi * 392 * t))
     with wave.open(str(path), "wb") as output:
         output.setparams((1, 2, RATE, RATE, "NONE", "not compressed"))
@@ -103,14 +103,18 @@ def check_color_notes(plugin, folder):
     assert 2.5 < strong(293.66) / tuned(293.66) < 3.5
     assert strong(278) < tuned(293.66) * 0.55
     assert 2.4 < strong(392) / tuned(392) < 3.6
-    strong_limited = render_color(colorfx_mix=3, colorfx_high=365)
-    assert abs(strong_limited(446) / limited(446) - 1) < 0.1
-    assert abs(strong_limited(392) / limited(392) - 1) < 0.1
+    maximum = render_color(colorfx_mix=10)
+    assert 8.5 < maximum(293.66) / tuned(293.66) < 11.5
+    assert 8.0 < maximum(392) / tuned(392) < 12.0
+    assert maximum(278) < maximum(293.66) * 0.12
+    maximum_limited = render_color(colorfx_mix=10, colorfx_high=365)
+    assert abs(maximum_limited(446) / limited(446) - 1) < 0.1
+    assert abs(maximum_limited(392) / limited(392) - 1) < 0.1
     fine = render_color(colorfx_fine=50)
     assert fine(269.29) > dry(278) * 0.4
     custom = render_color(colorfx_scale=17, colorfx_keys=1)
     assert custom(261.63) > dry(278) * 0.5
-    print("Color retuning, 300% gain on tuned frequencies, range limits, Fine, and custom keys passed.")
+    print("Color retuning, 1000% gain on tuned frequencies, range limits, Fine, and custom keys passed.")
 
 
 def check_scan(plugin, mapping):

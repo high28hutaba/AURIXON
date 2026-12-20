@@ -112,7 +112,7 @@ namespace vital {
       ValueDetails::kLinear, false, " dB", "Color Tilt", nullptr },
     { "colorfx_pivot", 0x030400, 200.0, 6000.0, 1000.0, 0.0, 1.0,
       ValueDetails::kLinear, false, " Hz", "Color Pivot", nullptr },
-    { "colorfx_mix", 0x030400, 0.0, 3.0, 0.75, 0.0, 100.0,
+    { "colorfx_mix", 0x030400, 0.0, 10.0, 0.75, 0.0, 100.0,
       ValueDetails::kLinear, false, "%", "Color Amount", nullptr, "", 1.0f },
     { "colorfx_note", 0x030500, 0.0, 11.0, 0.0, 0.0, 1.0,
       ValueDetails::kIndexed, false, "", "Color Key", strings::kColorNotes },

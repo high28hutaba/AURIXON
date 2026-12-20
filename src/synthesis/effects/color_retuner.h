@@ -40,7 +40,7 @@ namespace vital {
 
         for (int i = 0; i < samples; ++i) {
           const auto sample = input[i];
-          const auto strength = utils::clamp(amount[i], 0.0f, 3.0f);
+          const auto strength = utils::clamp(amount[i], 0.0f, 10.0f);
           const auto blend = poly_float::min(strength, 1.0f);
           const auto boost = strength - blend;
           const bool boosting = boost[0] > 0.0f || boost[1] > 0.0f;
