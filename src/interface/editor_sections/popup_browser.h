@@ -97,6 +97,7 @@ class PopupList : public SynthSection, ScrollBar::Listener {
     }
     void showSelected(bool show) { show_selected_ = show; }
     void select(int select);
+    int getNumSelections() const { return selections_.size(); }
     void scrollToSelection();
 
   private:
@@ -196,6 +197,7 @@ class SelectionList : public SynthSection, ScrollBar::Listener {
     void addSubfolderSelections(const File& selection, std::vector<File>& selections);
     void setAdditionalRootsName(const std::string& name);
     void filter(const String& filter_string);
+    void setFilterMatches(std::set<File> matches) { filter_matches_ = std::move(matches); }
     int getSelectedIndex() { return selected_index_cache_; }
     void updateSelectedIndex();
     int getScrollableRange();
@@ -254,6 +256,7 @@ class SelectionList : public SynthSection, ScrollBar::Listener {
     std::map<std::string, int> open_folders_;
     std::unique_ptr<OpenGlScrollBar> scroll_bar_;
     String filter_string_;
+    std::set<File> filter_matches_;
     File selected_;
     int selected_index_cache_;
     int hovered_;
@@ -347,12 +350,11 @@ class DualPopupSelector : public SynthSection, public PopupList::Listener {
     void setCallback(std::function<void(int)> callback) { callback_ = std::move(callback); }
 
     void showSelections(const PopupItems& selections) {
+      left_list_->setSelected(-1);
       left_list_->setSelections(selections);
-
-      for (int i = 0; i < selections.size(); ++i) {
-        if (selections.items[i].selected)
-          right_list_->setSelections(selections.items[i]);
-      }
+      const auto selected = left_list_->getSelected();
+      right_list_->setSelected(-1);
+      right_list_->setSelections(selected >= 0 ? selections.items[selected] : PopupItems());
     }
 
   private:
@@ -462,6 +464,15 @@ class PopupBrowser : public SynthSection,
     void setBrowserBounds(Rectangle<int> bounds) { browser_bounds_ = bounds; resized(); }
 
   private:
+    struct ProgramIndexRequest {
+      Array<File> files;
+      std::atomic<bool> cancelled { false };
+    };
+
+    void cancelProgramIndex();
+    void indexPrograms(Array<File> files);
+    void filterPrograms(const StringArray& tokens);
+
     OpenGlQuad body_;
     OpenGlQuad border_;
     OpenGlQuad horizontal_divider_;
@@ -491,6 +502,9 @@ class PopupBrowser : public SynthSection,
     String extensions_;
     String author_;
     std::set<std::string> more_author_presets_;
+    std::map<File, StringArray> indexed_programs_;
+    std::shared_ptr<ProgramIndexRequest> program_index_request_;
+    std::unique_ptr<ThreadPool> program_index_worker_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PopupBrowser)
 };

@@ -16,6 +16,7 @@
 
 #include "popup_browser.h"
 #include "soundfont_section.h"
+#include "soundfont_module.h"
 
 #include "skin.h"
 #include "fonts.h"
@@ -34,6 +35,11 @@ namespace {
   const std::string kAddFolderName = "Add Folder";
   const std::string kStoreUrl = "";
   constexpr int kMaxRootFiles = 8000;
+
+  bool matchesSearch(const String& name, const StringArray& tokens) {
+    return std::all_of(tokens.begin(), tokens.end(),
+                       [&name](const String& token) { return name.containsIgnoreCase(token); });
+  }
 
   bool isAcceptableRoot(const File& file) {
     std::list<File> folders;
@@ -247,6 +253,7 @@ void PopupList::select(int selection) {
 void PopupList::initOpenGlComponents(OpenGlWrapper& open_gl) {
   rows_.init(open_gl);
   rows_.setColor(Colours::white);
+  rows_.setScissor(true);
 
   highlight_.init(open_gl);
   hover_.init(open_gl);
@@ -267,7 +274,9 @@ void PopupList::redoImage() {
   const int first = getViewPosition() / row;
   const int last = std::min(first + (getHeight() + row - 1) / row + 1, selections_.size());
   const int image_height = std::max(row_height, (last - first) * row_height);
-  Image rows_image(Image::ARGB, image_width, image_height, true);
+  // Initialize the whole texture, including pixels beyond the last row.
+  Image rows_image(Image::ARGB, vital::utils::nextPowerOfTwo(image_width),
+                   vital::utils::nextPowerOfTwo(image_height), true);
   Graphics g(rows_image);
   g.setColour(text_color);
   g.setFont(getFont());
@@ -306,14 +315,13 @@ void PopupList::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) {
   if (getWidth() <= 0 || getHeight() <= 0)
     return;
   Rectangle<int> view_bounds(getLocalBounds());
-  OpenGlComponent::setViewPort(this, view_bounds, open_gl);
+  if (!OpenGlComponent::setViewPort(this, view_bounds, open_gl))
+    return;
 
   {
     const std::lock_guard<std::mutex> lock(row_cache_lock_);
-    float image_width = vital::utils::nextPowerOfTwo(getWidth());
-    float image_height = vital::utils::nextPowerOfTwo(rows_.getImageHeight());
-    float width_ratio = image_width / getWidth();
-    float height_ratio = image_height / (getPixelMultiple() * getHeight());
+    const float width_ratio = float(rows_.getImageWidth()) / (getPixelMultiple() * getWidth());
+    const float height_ratio = float(rows_.getImageHeight()) / (getPixelMultiple() * getHeight());
     float y_offset = 2.0f * (getViewPosition() - cached_first_row_ * getRowHeight()) / getHeight();
 
     rows_.setTopLeft(-1.0f, 1.0f + y_offset);
@@ -750,15 +758,8 @@ void SelectionList::filter(const String& filter_string) {
   all_selections.addArray(additional_roots_);
 
   for (const File& selection : all_selections) {
-    bool match = true;
-    if (tokens.size()) {
-      String name = selection.getFileNameWithoutExtension().toLowerCase();
-
-      for (const String& token : tokens) {
-        if (!name.contains(token))
-          match = false;
-      }
-    }
+    const bool match = tokens.isEmpty() || filter_matches_.count(selection) != 0 ||
+                       matchesSearch(selection.getFileNameWithoutExtension(), tokens);
     if (match) {
       filtered_selections_.push_back(selection);
       if (!open_folders_.empty() && open_folders_.count(selection.getFullPathName().toStdString()))
@@ -1525,7 +1526,9 @@ PopupBrowser::PopupBrowser() : SynthSection("Popup Browser"),
   setSkinOverride(Skin::kPopupBrowser);
 }
 
-PopupBrowser::~PopupBrowser() = default;
+PopupBrowser::~PopupBrowser() {
+  cancelProgramIndex();
+}
 
 void PopupBrowser::resized() {
   static constexpr float kBrowseWidthRatio = 0.5f;
@@ -1620,6 +1623,8 @@ void PopupBrowser::visibilityChanged() {
   SynthSection::visibilityChanged();
   if (search_box_)
     search_box_->setText("");
+  if (!isVisible())
+    cancelProgramIndex();
 
   File selected = folder_list_->selected();
   if (selected.exists())
@@ -1632,6 +1637,7 @@ void PopupBrowser::newSelection(File selection) {
     Array<File> files;
     selection.findChildFiles(files, File::findFiles, true, extensions_);
     selection_list_->setSelections(files);
+    filterPresets();
     selection_list_->resetScrollPosition();
   }
   else {
@@ -1658,6 +1664,7 @@ void PopupBrowser::allSelected() {
       files.addIfNotAlreadyThere(selected);
   }
   selection_list_->setSelections(files);
+  filterPresets();
   selection_list_->resetScrollPosition();
 }
 
@@ -1677,6 +1684,7 @@ void PopupBrowser::favoritesSelected() {
       favorites.add(file);
   }
   selection_list_->setSelections(favorites);
+  filterPresets();
   selection_list_->resetScrollPosition();
 }
 
@@ -1757,6 +1765,7 @@ void PopupBrowser::loadPresets(std::vector<File> directories, const String& exte
   const auto roots_name = legacy ? std::string() : own_additional_folders_;
   if (!library_category_.empty())
     directories = LoadSave::getLibraryDirectories(library_category_, legacy);
+  cancelProgramIndex();
   programs_ = {};
   program_list_->setSelections(programs_);
   if (library_category_ == "Soundfonts")
@@ -1836,26 +1845,105 @@ void PopupBrowser::setProgramChoices(SynthSection* owner, const File& file, cons
   else if (file != program_file_)
     return;
   programs_ = items;
-  program_list_->setSelections(programs_);
-  program_list_->scrollToSelection();
   const auto& selected = program_file_;
   auto files = selection_list_->getSelections();
   if (programs_.size() > 0 && selected.existsAsFile() && !files.contains(selected)) {
     files.add(selected);
     selection_list_->setSelections(files);
-    filterPresets();
   }
-  selection_list_->setSelected(selected);
+  filterPresets();
 }
 
 void PopupBrowser::newSelection(PopupList* list, int id, int) {
-  if (list == program_list_.get())
-    if (auto* soundfont = dynamic_cast<SoundFontSection*>(owner_))
-      soundfont->selectBrowserProgram(id);
+  if (list != program_list_.get())
+    return;
+  for (auto& program : programs_.items)
+    program.selected = program.id == id;
+  if (auto* soundfont = dynamic_cast<SoundFontSection*>(owner_))
+    soundfont->selectBrowserProgram(id);
+}
+
+void PopupBrowser::cancelProgramIndex() {
+  if (program_index_request_)
+    program_index_request_->cancelled.store(true);
+  program_index_request_.reset();
+  indexed_programs_.clear();
+}
+
+void PopupBrowser::indexPrograms(Array<File> files) {
+  if (program_index_request_ && program_index_request_->files == files)
+    return;
+  cancelProgramIndex();
+  if (files.isEmpty())
+    return;
+
+  auto request = std::make_shared<ProgramIndexRequest>();
+  request->files = std::move(files);
+  program_index_request_ = request;
+  if (!program_index_worker_)
+    program_index_worker_ = std::make_unique<ThreadPool>(1);
+  const Component::SafePointer<PopupBrowser> safe(this);
+  program_index_worker_->addJob([request, safe] {
+    std::map<File, StringArray> programs;
+    for (const auto& file : request->files) {
+      if (request->cancelled.load())
+        return;
+      if (!file.hasFileExtension("sf2"))
+        continue;
+      String error;
+      auto names = vital::SoundFontBank::readProgramNames(file, error);
+      if (!names.isEmpty())
+        programs.emplace(file, std::move(names));
+    }
+    MessageManager::callAsync([request, safe, programs = std::move(programs)]() mutable {
+      auto* browser = safe.getComponent();
+      if (browser && browser->program_index_request_ == request && browser->isVisible()) {
+        browser->indexed_programs_ = std::move(programs);
+        browser->filterPresets();
+      }
+    });
+  });
+}
+
+void PopupBrowser::filterPrograms(const StringArray& tokens) {
+  PopupItems visible_programs;
+  const bool bank_matches = matchesSearch(program_file_.getFileName(), tokens);
+  for (const auto& program : programs_.items)
+    if (bank_matches || matchesSearch(String(program.name), tokens))
+      visible_programs.addItem(program);
+
+  program_list_->setSelected(-1);
+  program_list_->setSelections(std::move(visible_programs));
+  program_list_->scrollToSelection();
 }
 
 void PopupBrowser::filterPresets() {
-  selection_list_->filter(search_box_->getText());
+  if (!search_box_)
+    return;
+  const auto query = search_box_->getText().trim();
+  std::set<File> program_matches;
+  const bool soundfont = library_category_ == "Soundfonts";
+  if (soundfont) {
+    StringArray tokens;
+    tokens.addTokens(query, " \t", "");
+    tokens.removeEmptyStrings();
+    if (!tokens.isEmpty() && isVisible()) {
+      indexPrograms(selection_list_->getSelections());
+      for (const auto& bank : indexed_programs_)
+        if (std::any_of(bank.second.begin(), bank.second.end(),
+                        [&tokens](const String& name) { return matchesSearch(name, tokens); }))
+          program_matches.insert(bank.first);
+      if (std::any_of(programs_.items.begin(), programs_.items.end(), [&tokens](const PopupItems& program) {
+            return matchesSearch(String(program.name), tokens);
+          }))
+        program_matches.insert(program_file_);
+    }
+    filterPrograms(tokens);
+  }
+  selection_list_->setFilterMatches(std::move(program_matches));
+  if (soundfont)
+    selection_list_->setSelected(program_file_);
+  selection_list_->filter(query);
   selection_list_->redoCache();
 }
 
@@ -1871,8 +1959,9 @@ void PopupBrowser::buttonClicked(Button* clicked_button) {
   if (clicked_button == exit_button_.get())
     setVisible(false);
   else if (clicked_button == random_file_button_.get()) {
-    if (library_category_ == "Soundfonts" && programs_.size() > 0)
-      program_list_->select(Random::getSystemRandom().nextInt(programs_.size()));
+    const int visible_programs = program_list_->getNumSelections();
+    if (library_category_ == "Soundfonts" && visible_programs > 0)
+      program_list_->select(Random::getSystemRandom().nextInt(visible_programs));
     else
       selection_list_->selectRandomFile();
   }

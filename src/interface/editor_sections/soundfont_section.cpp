@@ -480,12 +480,13 @@ void SoundFontSection::buttonClicked(Button* button) {
   }
   else if (button == &fixed_) {
     PopupItems choices;
-    choices.addItem(128, "Follow Keyboard");
+    choices.addItem(128, "Follow Keyboard", fixed_key_ < 0);
     choices.addItem(-1, "");
     for (int octave = 0; octave <= 10; ++octave) {
       PopupItems notes("Octave " + std::to_string(octave - 1));
+      notes.selected = fixed_key_ >= 0 && fixed_key_ / 12 == octave;
       for (int key = octave * 12; key < jmin(128, (octave + 1) * 12); ++key)
-        notes.addItem(key, MidiMessage::getMidiNoteName(key, true, true, 4).toStdString());
+        notes.addItem(key, MidiMessage::getMidiNoteName(key, true, true, 4).toStdString(), key == fixed_key_);
       choices.addItem(notes);
     }
     showDualPopupSelector(this, fixed_.getBounds().getBottomLeft(), 240, choices, [this](int choice) {
