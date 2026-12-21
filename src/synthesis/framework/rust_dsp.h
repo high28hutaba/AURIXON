@@ -14,6 +14,60 @@ struct AurixonColorSettings {
   std::int32_t mask;
 };
 
+struct AurixonSampleLaneState {
+  float index = 0.0f, fraction = 0.0f;
+  float grain_phase = 0.0f, grain_old = 0.0f, grain_new = 0.0f;
+  float scan_phase = 0.0f, scan_old = 0.0f, scan_new = 0.0f;
+  float scan_old_step = 0.0f, scan_new_step = 0.0f, scan_direction = 1.0f, scan_position = 0.0f;
+  std::uint32_t bounced = 0;
+};
+
+struct AurixonSampleLane {
+  const float* buffer;
+  std::size_t len;
+  float position, reduction, from_step, to_step, from_pan, to_pan, reset_value;
+  std::int32_t reset_before;
+};
+
+struct AurixonSampleBlock {
+  std::size_t frames, lanes;
+  float length, native_step, period, rate;
+  std::uint32_t flags;
+};
+
+enum AurixonSampleFlags : std::uint32_t {
+  kAurixonSampleScan = 1u << 0,
+  kAurixonSampleFormant = 1u << 1,
+  kAurixonSampleLoop = 1u << 2,
+  kAurixonSampleBounce = 1u << 3,
+  kAurixonSampleWasScanning = 1u << 4,
+  kAurixonSampleWasFormant = 1u << 5,
+  kAurixonSampleRootKnown = 1u << 6,
+};
+
+struct AurixonOscBlock {
+  const float* const* from;
+  const float* const* to;
+  const float* increments;
+  const std::int32_t* offsets;
+  std::int32_t* phase;
+  const float* to_multiplier;
+  const float* from_multiplier;
+  const std::int32_t* fade_position;
+  const std::int32_t* double_mask;
+  const std::int32_t* half_mask;
+  const std::int32_t* from_distortion_phase;
+  const std::int32_t* to_distortion_phase;
+  std::int32_t frames, start, total, fade_samples, mode;
+};
+
+struct AurixonOscMix {
+  const float* center;
+  const float* center_delta;
+  const float* detuned;
+  const float* detuned_delta;
+};
+
 extern "C" {
   void aurixon_dsp_accumulate_voice(float* destination, const float* source, std::size_t length,
                                   bool first) noexcept;
@@ -45,4 +99,9 @@ extern "C" {
   std::size_t aurixon_dsp_arp_sequence(const std::int32_t* held, std::size_t held_count, std::int32_t mask,
                                       std::int32_t octaves, std::int32_t shape, std::int32_t* output,
                                       std::size_t capacity) noexcept;
+  void aurixon_dsp_sample_playback(AurixonSampleLaneState* states, const AurixonSampleLane* lanes,
+                                   AurixonSampleBlock block, const float* level, float* raw,
+                                   float* output, float* phases) noexcept;
+  void aurixon_dsp_oscillator_render(const AurixonOscBlock* block, const AurixonOscMix* mix,
+                                     float* output) noexcept;
 }

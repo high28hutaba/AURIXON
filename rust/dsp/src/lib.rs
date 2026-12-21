@@ -4,7 +4,30 @@ use std::slice;
 
 mod color;
 mod notes;
+mod oscillator;
+mod sampler;
 mod tone;
+
+// Match the engine's four-coefficient interpolation and accumulation order.
+#[inline]
+fn cubic_weights(t: f32) -> [f32; 4] {
+    let half_t = t * 0.5;
+    let half_t2 = t * half_t;
+    let half_t3 = half_t2 * t;
+    let three_half_t3 = half_t3 * 3.0;
+    [
+        half_t2 * 2.0 - half_t3 - half_t,
+        three_half_t3 - half_t2 * 5.0 + 1.0,
+        half_t + half_t2 * 4.0 - three_half_t3,
+        half_t3 - half_t2,
+    ]
+}
+
+#[inline]
+fn cubic_sum(weights: [f32; 4], samples: [f32; 4]) -> f32 {
+    ((weights[0] * samples[0] + weights[1] * samples[1]) + weights[2] * samples[2])
+        + weights[3] * samples[3]
+}
 
 #[cfg(target_arch = "x86")]
 use std::arch::x86 as simd_x86;

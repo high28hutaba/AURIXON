@@ -19,6 +19,7 @@
 #include "fourier_transform.h"
 #include "futils.h"
 #include "matrix.h"
+#include "rust_dsp.h"
 #include "wavetable.h"
 
 #include <climits>
@@ -253,6 +254,28 @@ namespace vital {
       return utils::interpolate(from, to, buffer_t);
     }
 
+    poly_int renderRustOscillator(const SynthOscillator::VoiceBlock& voice, poly_float* audio,
+                                  bool static_wave, bool shepard_wrap, const AurixonOscMix* mix) {
+      static_assert(sizeof(poly_float) == sizeof(float) * poly_float::kSize &&
+                    sizeof(poly_int) == sizeof(std::int32_t) * poly_float::kSize, "Packed oscillator lanes required");
+      static_assert(kWaveformBits == 11 && Wavetable::kExtraValues == 3, "Rust wavetable layout");
+      poly_int phase = voice.phase;
+      const int start = voice.start_sample;
+      const AurixonOscBlock block {
+        voice.from_buffers, voice.to_buffers, reinterpret_cast<const float*>(voice.phase_inc_buffer + start),
+        reinterpret_cast<const std::int32_t*>(voice.phase_buffer + start), reinterpret_cast<std::int32_t*>(&phase),
+        reinterpret_cast<const float*>(&voice.phase_inc_mult), reinterpret_cast<const float*>(&voice.from_phase_inc_mult),
+        reinterpret_cast<const std::int32_t*>(&voice.current_buffer_sample),
+        reinterpret_cast<const std::int32_t*>(&voice.shepard_double_mask),
+        reinterpret_cast<const std::int32_t*>(&voice.shepard_half_mask),
+        reinterpret_cast<const std::int32_t*>(&voice.last_distortion_phase),
+        reinterpret_cast<const std::int32_t*>(&voice.distortion_phase), voice.end_sample - start, start,
+        voice.total_samples, voice.num_buffer_samples, static_wave ? 0 : (shepard_wrap ? 2 : 1),
+      };
+      aurixon_dsp_oscillator_render(&block, mix, reinterpret_cast<float*>(audio));
+      return phase;
+    }
+
     poly_int processDetunedShepard(const SynthOscillator::VoiceBlock& voice_block, poly_float* audio_out) {
       const mono_float* const* from_buffers = voice_block.from_buffers;
       const mono_float* const* to_buffers = voice_block.to_buffers;
@@ -336,9 +359,14 @@ namespace vital {
     template<poly_int(*phaseDistort)(poly_int, poly_float, poly_int, const poly_float*, int),
              poly_float(*window)(poly_int, poly_int, poly_float, const poly_float*, int)>
     force_inline poly_int processDetuned(const SynthOscillator::VoiceBlock& voice_block, poly_float* audio_out) {
-      if (voice_block.isStatic())
+      const bool static_wave = voice_block.isStatic();
+      const bool shepard_wrap = !static_wave &&
+          (voice_block.shepard_double_mask.anyMask() || voice_block.shepard_half_mask.anyMask());
+      if (poly_float::kSize == 4 && ((phaseDistort == passThroughPhase && window == passThroughWindow) || shepard_wrap))
+        return renderRustOscillator(voice_block, audio_out, static_wave, shepard_wrap, nullptr);
+      if (static_wave)
         return processDetuned<phaseDistort, window, interpolateBuffers>(voice_block, audio_out);
-      if (voice_block.shepard_double_mask.anyMask() || voice_block.shepard_half_mask.anyMask())
+      if (shepard_wrap)
         return processDetunedShepard(voice_block, audio_out);
       return processDetuned<phaseDistort, window, interpolateMultipleBuffers>(voice_block, audio_out);
     }
@@ -445,13 +473,23 @@ namespace vital {
     force_inline poly_int processCenter(const SynthOscillator::VoiceBlock& voice_block, poly_float* audio_out,
                                         poly_float current_center_amplitude, poly_float delta_center_amplitude,
                                         poly_float current_detuned_amplitude, poly_float delta_detuned_amplitude) {
-      if (voice_block.isStatic()) {
+      const bool static_wave = voice_block.isStatic();
+      const bool shepard_wrap = !static_wave &&
+          (voice_block.shepard_double_mask.anyMask() || voice_block.shepard_half_mask.anyMask());
+      if (poly_float::kSize == 4 && ((phaseDistort == passThroughPhase && window == passThroughWindow) || shepard_wrap)) {
+        const AurixonOscMix mix { reinterpret_cast<const float*>(&current_center_amplitude),
+          reinterpret_cast<const float*>(&delta_center_amplitude),
+          reinterpret_cast<const float*>(&current_detuned_amplitude),
+          reinterpret_cast<const float*>(&delta_detuned_amplitude) };
+        return renderRustOscillator(voice_block, audio_out, static_wave, shepard_wrap, &mix);
+      }
+      if (static_wave) {
         return processCenter<phaseDistort, window, interpolateBuffers>(
             voice_block, audio_out,
             current_center_amplitude, delta_center_amplitude,
             current_detuned_amplitude, delta_detuned_amplitude);
       }
-      if (voice_block.shepard_double_mask.anyMask() || voice_block.shepard_half_mask.anyMask()) {
+      if (shepard_wrap) {
         return processCenterShepard(
             voice_block, audio_out,
             current_center_amplitude, delta_center_amplitude,

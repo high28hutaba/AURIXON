@@ -433,8 +433,6 @@ namespace vital {
                                  random_generator_(0.0f, 1.0f) {
     transpose_quantize_ = 0;
     last_quantized_transpose_ = 0.0f;
-    sample_index_ = 0;
-    sample_fraction_ = 0.0f;
 
     sample_ = std::make_shared<Sample>();
     phase_output_ = std::make_shared<cr::Output>();
@@ -470,216 +468,51 @@ namespace vital {
     const float period = (scanning || formant) && root >= 0.0f ?
         sample_->activeSampleRate() * (1 << Sample::kUpsampleTimes) / (440.0f * std::exp2((root - 69.0f) / 12.0f)) :
         1.0f;
-    const poly_float grain_step = formant ? poly_float(native_step) : phase_inc_;
-    const poly_float grain_rate = formant ? utils::clamp(phase_inc_ * (1.0f / period), 0.001f, 0.25f) :
-                                           poly_float(0.0f);
-    const float last_sample = float(audio_length - (1 << Sample::kUpsampleTimes));
-    poly_mask reset_mask = getResetMask(kReset);
-    poly_float reset_offset = utils::toFloat(input(kReset)->source->trigger_offset);
+    const poly_mask reset_mask = getResetMask(kReset);
+    const poly_int trigger_offsets = input(kReset)->source->trigger_offset;
+    poly_float reset_offset = utils::toFloat(trigger_offsets);
     current_pan_amplitude = utils::maskLoad(current_pan_amplitude, pan_amplitude_, reset_mask);
     current_phase_inc = utils::maskLoad(current_phase_inc, phase_inc_, reset_mask);
-    bounce_mask_ = bounce_mask_ & ~reset_mask;
     reset_offset *= formant ? poly_float(native_step) : current_phase_inc;
-    
+
     poly_float reset_value = -reset_offset;
     if (input(kRandomPhase)->at(0)[0]) {
       reset_value = random_generator_.next() * audio_length;
       reset_value = utils::maskLoad(reset_value, random_generator_.next() * audio_length, constants::kFirstMask);
       reset_value -= reset_offset;
     }
-    
-    sample_index_ = utils::maskLoad(sample_index_, utils::floor(reset_value), reset_mask);
-    sample_fraction_ = utils::maskLoad(sample_fraction_, reset_value - sample_index_, reset_mask);
-    if (formant && !scanning) {
-      const poly_mask grain_reset = was_formant_ ? reset_mask : constants::kFullMask;
-      const poly_float anchor = sample_index_ + sample_fraction_;
-      grain_old_ = utils::maskLoad(grain_old_, anchor, grain_reset);
-      grain_new_ = utils::maskLoad(grain_new_, anchor, grain_reset);
-      grain_phase_ = grain_phase_ & ~grain_reset;
-    }
-    was_formant_ = formant && !scanning;
 
-    bool loop = input(kLoop)->at(0)[0] != 0.0f;
-    poly_mask loop_enabled_mask = 0;
-    if (loop)
-      loop_enabled_mask = constants::kFullMask;
-
-    bool bounce = input(kBounce)->at(0)[0] != 0.0f;
-    poly_mask bounce_enabled_mask = 0;
-    if (bounce)
-      bounce_enabled_mask = constants::kFullMask;
-    else
-      bounce_mask_ = 0;
-
-    const mono_float* audio_buffers[poly_float::kSize];
-    poly_float phase_mult = 1.0f;
-    for (int i = 0; i < poly_float::kSize; ++i) {
-      int index = sample_->getActiveIndex(formant ? grain_step[i] : phase_inc_[i]);
-      if (!scanning && loop && !bounce) {
-        if (i % 2)
-          audio_buffers[i] = sample_->getActiveRightLoopBuffer(index);
-        else
-          audio_buffers[i] = sample_->getActiveLeftLoopBuffer(index);
-      }
-      else {
-        if (i % 2)
-          audio_buffers[i] = sample_->getActiveRightBuffer(index);
-        else
-          audio_buffers[i] = sample_->getActiveLeftBuffer(index);
-      }
-
-      phase_mult.set(i, 1.0f / (1 << index));
+    const bool loop = input(kLoop)->at(0)[0] != 0.0f;
+    const bool bounce = input(kBounce)->at(0)[0] != 0.0f;
+    AurixonSampleLane lanes[poly_float::kSize];
+    for (size_t i = 0; i < poly_float::kSize; ++i) {
+      const int index = sample_->getActiveIndex(formant ? native_step : phase_inc_[i]);
+      const bool use_loop_buffer = !scanning && loop && !bounce;
+      const bool right = i % 2 != 0;
+      const auto* buffer = right ? (use_loop_buffer ? sample_->getActiveRightLoopBuffer(index)
+                                                  : sample_->getActiveRightBuffer(index))
+                                 : (use_loop_buffer ? sample_->getActiveLeftLoopBuffer(index)
+                                                    : sample_->getActiveLeftBuffer(index));
+      const int stride = 1 << index;
+      const auto length = size_t((audio_length + stride - 1) / stride + 2 * Sample::kBufferSamples);
+      lanes[i] = { buffer, length, position[i], 1.0f / stride, current_phase_inc[i], phase_inc_[i],
+                   current_pan_amplitude[i], pan_amplitude_[i], reset_value[i],
+                   reset_mask[i] ? int(trigger_offsets[i]) : -1 };
     }
 
-    mono_float sample_inc = 1.0f / num_samples;
-    poly_float delta_pan_amplitude = (pan_amplitude_ - current_pan_amplitude) * sample_inc;
-    poly_float delta_phase_inc = (phase_inc_ - current_phase_inc) * sample_inc;
-
-    poly_float* raw_output = output(kRaw)->buffer;
-    poly_float current_fraction = sample_fraction_;
-    poly_float current_index = utils::min(sample_index_, audio_length);
-
-    poly_mask current_bounce = bounce_mask_;
-    if (scanning) {
-      const poly_float scan_rate = utils::clamp(utils::max(formant ? grain_rate : poly_float(80.0f / getSampleRate()),
-                                                           grain_step * (2.0f / last_sample)), 0.001f, 0.25f);
-      const poly_float scan_span = utils::min(grain_step * 2.0f / scan_rate, last_sample);
-      const auto grain_anchor = [&](poly_float phase, poly_float direction) {
-        const poly_float at = phase * last_sample;
-        return utils::maskLoad(utils::min(at, poly_float(last_sample) - scan_span),
-                               utils::max(at, scan_span), poly_float::lessThan(direction, 0.0f));
-      };
-      const auto read_scan = [&](poly_float read) {
-        const poly_float index = utils::clamp(read, 0.0f, last_sample) * phase_mult;
-        const poly_int start = utils::floorToInt(index);
-        auto values = utils::getValueMatrix(audio_buffers, start);
-        values.transpose();
-        return utils::getCatmullInterpolationMatrix(index - utils::toFloat(start)).multiplyAndSumRows(values);
-      };
-      const poly_mask scan_reset = was_scanning_ ? reset_mask : constants::kFullMask;
-      scan_position_ = utils::maskLoad(scan_position_, position, scan_reset);
-      scan_direction_ = utils::maskLoad(scan_direction_, poly_float(1.0f), scan_reset);
-      const auto first_anchor = grain_anchor(position, scan_direction_);
-      scan_old_ = utils::maskLoad(scan_old_, first_anchor, scan_reset);
-      scan_new_ = utils::maskLoad(scan_new_, first_anchor, scan_reset);
-      scan_old_step_ = utils::maskLoad(scan_old_step_, grain_step, scan_reset);
-      scan_new_step_ = utils::maskLoad(scan_new_step_, grain_step, scan_reset);
-      scan_phase_ = scan_phase_ & ~scan_reset;
-      const auto position_delta = (position - scan_position_) * sample_inc;
-      scan_direction_ = utils::maskLoad(scan_direction_, poly_float(1.0f), poly_float::greaterThan(position_delta, 1e-8f));
-      scan_direction_ = utils::maskLoad(scan_direction_, poly_float(-1.0f), poly_float::lessThan(position_delta, -1e-8f));
-      for (int i = 0; i < num_samples; ++i) {
-        scan_position_ += position_delta;
-
-        const auto mix = scan_phase_ * scan_phase_ * (poly_float(3.0f) - scan_phase_ * 2.0f);
-        raw_output[i] = utils::interpolate(read_scan(scan_old_), read_scan(scan_new_), mix);
-        scan_old_ += scan_old_step_;
-        scan_new_ += scan_new_step_;
-        scan_phase_ += scan_rate;
-        const auto next = poly_float::greaterThanOrEqual(scan_phase_, 1.0f);
-        if (next.anyMask()) {
-          auto anchor = grain_anchor(scan_position_, scan_direction_);
-          if (formant)
-            anchor = grain_anchor(utils::floor(anchor / period + 0.5f) * (period / last_sample), scan_direction_);
-          else if (root >= 0.0f) {
-            const auto offset = scan_new_ - anchor;
-            anchor = grain_anchor((anchor + offset - utils::floor(offset / period + 0.5f) * period) *
-                                  (1.0f / last_sample), scan_direction_);
-          }
-          scan_old_ = utils::maskLoad(scan_old_, scan_new_, next);
-          scan_old_step_ = utils::maskLoad(scan_old_step_, scan_new_step_, next);
-          scan_new_ = utils::maskLoad(scan_new_, anchor, next);
-          scan_new_step_ = utils::maskLoad(scan_new_step_, grain_step * scan_direction_, next);
-          scan_phase_ = utils::maskLoad(scan_phase_, scan_phase_ - 1.0f, next);
-        }
-      }
-      scan_position_ = position;
-      // Normal playback can resume from the selected location if the route is removed mid-note.
-      current_index = utils::floor(scan_position_ * last_sample);
-      current_fraction = scan_position_ * last_sample - current_index;
-      current_bounce = 0;
-    }
-    else for (int i = 0; i < num_samples; ++i) {
-      current_phase_inc += delta_phase_inc;
-
-      if (formant) {
-        const auto read_grain = [&](poly_float read) {
-          if (loop && !bounce)
-            read = utils::mod(read * (1.0f / audio_length)) * audio_length;
-          else
-            read = utils::clamp(read, 0.0f, audio_length - 1.0f);
-          read = utils::maskLoad(read, poly_float(audio_length - 1.0f) - read, current_bounce);
-          const poly_float phase = read * phase_mult;
-          const poly_int index = utils::floorToInt(phase);
-          auto values = utils::getValueMatrix(audio_buffers, index);
-          values.transpose();
-          return utils::getCatmullInterpolationMatrix(phase - utils::toFloat(index)).multiplyAndSumRows(values);
-        };
-        const poly_float mix = grain_phase_ * grain_phase_ * (poly_float(3.0f) - grain_phase_ * 2.0f);
-        raw_output[i] = utils::interpolate(read_grain(grain_old_), read_grain(grain_new_), mix);
-        if (!loop && !bounce)
-          raw_output[i] = raw_output[i] & ~poly_float::greaterThanOrEqual(current_index, audio_length);
-
-        grain_old_ += grain_step;
-        grain_new_ += grain_step;
-        grain_phase_ += grain_rate;
-        const poly_mask next_grain = poly_float::greaterThanOrEqual(grain_phase_, 1.0f);
-        if (next_grain.anyMask()) {
-          const auto anchor = utils::floor((current_index + current_fraction) / period + 0.5f) * period;
-          grain_old_ = utils::maskLoad(grain_old_, grain_new_, next_grain);
-          grain_new_ = utils::maskLoad(grain_new_, anchor, next_grain);
-          grain_phase_ = utils::maskLoad(grain_phase_, grain_phase_ - 1.0f, next_grain);
-        }
-      }
-      else {
-        const poly_float adjusted = utils::maskLoad(current_index, poly_float(audio_length) - current_index,
-                                                    current_bounce);
-        const poly_float index_phase = utils::max(adjusted, 0.0f) * phase_mult;
-        const poly_int start_indices = utils::floorToInt(index_phase);
-        const poly_float fraction = index_phase - utils::toFloat(start_indices) + current_fraction * phase_mult;
-        const poly_float t = utils::maskLoad(fraction, poly_float(1.0f) - fraction, current_bounce);
-        auto values = utils::getValueMatrix(audio_buffers, start_indices);
-        values.transpose();
-        raw_output[i] = utils::getCatmullInterpolationMatrix(t).multiplyAndSumRows(values);
-      }
-      VITAL_ASSERT(utils::isContained(raw_output[i]));
-
-      current_fraction += formant ? poly_float(native_step) : current_phase_inc;
-      poly_float increment = utils::floor(current_fraction);
-      current_fraction -= increment;
-
-      current_index += increment;
-      poly_mask done_mask = poly_float::greaterThanOrEqual(current_index, audio_length);
-      poly_mask bounced_mask = done_mask & ~current_bounce & bounce_enabled_mask;
-      poly_mask loop_over_mask = done_mask & (current_bounce | ~bounce_enabled_mask) & loop_enabled_mask;
-      current_bounce = (bounced_mask | current_bounce) & ~loop_over_mask;
-
-      current_index = utils::maskLoad(current_index, current_index - audio_length, bounced_mask | loop_over_mask);
-      current_index = utils::min(audio_length, current_index);
-      current_fraction = current_fraction & ~done_mask;
-    }
-
-    bounce_mask_ = current_bounce;
-    if (reset_mask.anyMask())
-      clearOutputBufferForReset(reset_mask, kReset, kRaw);
-
-    const poly_float* level_input = input(kLevel)->source->buffer;
-    poly_float* levelled_output = output(kLevelled)->buffer;
-    poly_float zero = 0.0f;
-    poly_float max = kMaxAmplitude;
-    for (int i = 0; i < num_samples; ++i) {
-      current_pan_amplitude += delta_pan_amplitude;
-      poly_float level = utils::clamp(level_input[i], zero, max);
-      levelled_output[i] = current_pan_amplitude * level * level * raw_output[i];
-    }
-
-    sample_index_ = current_index;
-    sample_fraction_ = current_fraction;
-    poly_float phase = utils::maskLoad(sample_index_, poly_float(audio_length) - sample_index_, bounce_mask_);
-    phase = phase * (1.0f / audio_length);
-    if (scanning)
-      phase = scan_position_;
+    const std::uint32_t flags = (scanning ? kAurixonSampleScan : 0u) |
+        (formant ? kAurixonSampleFormant : 0u) | (loop ? kAurixonSampleLoop : 0u) |
+        (bounce ? kAurixonSampleBounce : 0u) | (was_scanning_ ? kAurixonSampleWasScanning : 0u) |
+        (was_formant_ ? kAurixonSampleWasFormant : 0u) | (root >= 0.0f ? kAurixonSampleRootKnown : 0u);
+    static_assert(sizeof(poly_float) == sizeof(float) * poly_float::kSize, "Packed sample lanes required");
+    const AurixonSampleBlock block { size_t(num_samples), poly_float::kSize,
+                                     float(audio_length), native_step, period, float(getSampleRate()), flags };
+    poly_float phase;
+    aurixon_dsp_sample_playback(lanes_, lanes, block, reinterpret_cast<const float*>(input(kLevel)->source->buffer),
+                               reinterpret_cast<float*>(output(kRaw)->buffer),
+                               reinterpret_cast<float*>(output(kLevelled)->buffer), reinterpret_cast<float*>(&phase));
     was_scanning_ = scanning;
+    was_formant_ = formant && !scanning;
     phase_output_->buffer[0] = utils::encodePhaseAndVoice(phase, input(kNoteCount)->at(0));
 
     sample_->markUnused();

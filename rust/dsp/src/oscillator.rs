@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Wavetable playback ported from synth_oscillator.cpp (Copyright 2013-2019 Matt Tytel).
+
+use crate::{cubic_sum, cubic_weights};
+use std::slice;
+
+const WIDTH: usize = 4;
+const TABLE_BITS: u32 = 11;
+const TABLE_LEN: usize = (1 << TABLE_BITS) + 3;
+const FRACTION_BITS: u32 = 32 - TABLE_BITS;
+const FRACTION_MASK: u32 = (1 << FRACTION_BITS) - 1;
+
+#[repr(C)]
+pub struct OscBlock {
+    from: *const *const f32,
+    to: *const *const f32,
+    increments: *const f32,
+    offsets: *const i32,
+    phase: *mut i32,
+    to_multiplier: *const f32,
+    from_multiplier: *const f32,
+    fade_position: *const i32,
+    double_mask: *const i32,
+    half_mask: *const i32,
+    from_distortion_phase: *const i32,
+    to_distortion_phase: *const i32,
+    frames: i32,
+    start: i32,
+    total: i32,
+    fade_samples: i32,
+    mode: i32,
+}
+
+#[repr(C)]
+pub struct OscMix {
+    center: *const f32,
+    center_delta: *const f32,
+    detuned: *const f32,
+    detuned_delta: *const f32,
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn phase_integer(values: [f32; WIDTH]) -> [i32; WIDTH] {
+    use std::arch::x86_64::{_mm_cvtps_epi32, _mm_loadu_ps, _mm_storeu_si128};
+    let mut integers = [0; WIDTH];
+    unsafe {
+        _mm_storeu_si128(
+            integers.as_mut_ptr().cast(),
+            _mm_cvtps_epi32(_mm_loadu_ps(values.as_ptr())),
+        )
+    };
+    integers
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline]
+fn phase_integer(values: [f32; WIDTH]) -> [i32; WIDTH] {
+    use std::arch::aarch64::{vcvtq_s32_f32, vld1q_f32, vst1q_s32};
+    let mut integers = [0; WIDTH];
+    unsafe {
+        vst1q_s32(
+            integers.as_mut_ptr(),
+            vcvtq_s32_f32(vld1q_f32(values.as_ptr())),
+        )
+    };
+    integers
+}
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+fn phase_integer(values: [f32; WIDTH]) -> [i32; WIDTH] {
+    values.map(|value| {
+        let value = value.round_ties_even();
+        if (-2147483648.0..2147483648.0).contains(&value) {
+            value as i32
+        } else {
+            i32::MIN
+        }
+    })
+}
+
+#[inline]
+fn wavetable_points(table: &[f32; TABLE_LEN], phase: u32) -> [f32; 4] {
+    let index = (phase >> FRACTION_BITS) as usize;
+    table[index..][..4].try_into().unwrap()
+}
+
+#[inline]
+fn phase_fraction(phase: u32) -> f32 {
+    (phase & FRACTION_MASK) as f32 * (1.0 / (1 << FRACTION_BITS) as f32)
+}
+
+#[inline]
+fn oscillator_sample<const MODE: i32>(
+    from: &[f32; TABLE_LEN],
+    to: &[f32; TABLE_LEN],
+    phase: u32,
+    blend: f32,
+    doubled: bool,
+    halved: bool,
+) -> f32 {
+    if MODE == 2 {
+        let source_phase = if halved {
+            phase >> 1
+        } else if doubled {
+            phase.wrapping_mul(2)
+        } else {
+            phase
+        };
+        let a = cubic_sum(
+            cubic_weights(phase_fraction(source_phase)),
+            wavetable_points(from, source_phase),
+        );
+        let b = cubic_sum(
+            cubic_weights(phase_fraction(phase)),
+            wavetable_points(to, phase),
+        );
+        return a + (b - a) * blend;
+    }
+    let mut points = wavetable_points(from, phase);
+    if MODE == 1 {
+        for (a, b) in points.iter_mut().zip(wavetable_points(to, phase)) {
+            *a += (b - *a) * blend;
+        }
+    }
+    cubic_sum(cubic_weights(phase_fraction(phase)), points)
+}
+
+unsafe fn render<const CENTER: bool, const MODE: i32>(
+    block: &OscBlock,
+    mix: *const OscMix,
+    output: &mut [[f32; WIDTH]],
+) {
+    let array = |ptr: *const f32| unsafe { ptr.cast::<[f32; WIDTH]>().read() };
+    let integers = |ptr: *const i32| unsafe { ptr.cast::<[i32; WIDTH]>().read() };
+    let table_set = |pointers: *const *const f32| {
+        unsafe { pointers.cast::<[*const f32; WIDTH]>().read() }
+            .map(|pointer| unsafe { &*pointer.cast::<[f32; TABLE_LEN]>() })
+    };
+    let from = table_set(block.from);
+    let to = if MODE == 0 { from } else { table_set(block.to) };
+    let doubled = if MODE == 2 {
+        integers(block.double_mask)
+    } else {
+        [0; WIDTH]
+    };
+    let halved = if MODE == 2 {
+        integers(block.half_mask)
+    } else {
+        [0; WIDTH]
+    };
+    let fade_delta = 1.0 / block.fade_samples as f32;
+    let mut fade = integers(block.fade_position).map(|position| (position + 1) as f32 * fade_delta);
+    let sample_delta = 1.0 / block.total as f32;
+    let from_mult = array(block.from_multiplier);
+    let to_mult = array(block.to_multiplier);
+    let multiplier_delta: [f32; WIDTH] =
+        std::array::from_fn(|lane| (to_mult[lane] - from_mult[lane]) * sample_delta);
+    let mut multiplier: [f32; WIDTH] =
+        std::array::from_fn(|lane| from_mult[lane] + multiplier_delta[lane] * block.start as f32);
+    let (mut distortion_phase, distortion_delta) = if MODE == 2 {
+        ([0; WIDTH], [0; WIDTH])
+    } else {
+        let from = integers(block.from_distortion_phase);
+        let to = integers(block.to_distortion_phase);
+        let delta = phase_integer(std::array::from_fn(|lane| {
+            to[lane].wrapping_sub(from[lane]) as f32 * sample_delta
+        }));
+        (
+            std::array::from_fn(|lane| {
+                from[lane].wrapping_add(delta[lane].wrapping_mul(block.start))
+            }),
+            delta,
+        )
+    };
+    let mut phase = integers(block.phase);
+    let (mut center, center_delta, mut detuned, detuned_delta) = if CENTER {
+        let mix = unsafe { &*mix };
+        (
+            array(mix.center),
+            array(mix.center_delta),
+            array(mix.detuned),
+            array(mix.detuned_delta),
+        )
+    } else {
+        ([0.0; WIDTH], [0.0; WIDTH], [0.0; WIDTH], [0.0; WIDTH])
+    };
+
+    let increments =
+        unsafe { slice::from_raw_parts::<[f32; WIDTH]>(block.increments.cast(), output.len()) };
+    let offsets =
+        unsafe { slice::from_raw_parts::<[i32; WIDTH]>(block.offsets.cast(), output.len()) };
+    for ((out, increments), offsets) in output.iter_mut().zip(increments).zip(offsets) {
+        for lane in 0..WIDTH {
+            multiplier[lane] += multiplier_delta[lane];
+        }
+        let step = phase_integer(std::array::from_fn(|lane| {
+            increments[lane] * multiplier[lane]
+        }));
+        for lane in 0..WIDTH {
+            phase[lane] = phase[lane].wrapping_add(step[lane]);
+            distortion_phase[lane] = distortion_phase[lane].wrapping_add(distortion_delta[lane]);
+            let look_up = phase[lane]
+                .wrapping_add(offsets[lane])
+                .wrapping_add(distortion_phase[lane]) as u32;
+            let voice = oscillator_sample::<MODE>(
+                from[lane],
+                to[lane],
+                look_up,
+                fade[lane],
+                doubled[lane] != 0,
+                halved[lane] != 0,
+            );
+            if CENTER {
+                center[lane] += center_delta[lane];
+                detuned[lane] += detuned_delta[lane];
+                out[lane] = center[lane] * voice + detuned[lane] * out[lane];
+            } else {
+                out[lane] += voice;
+            }
+            fade[lane] += fade_delta;
+        }
+    }
+    unsafe { block.phase.cast::<[i32; WIDTH]>().write(phase) };
+}
+
+/// # Safety
+/// Fields pointing to per-lane data must be valid for four elements. Wavetables
+/// must have three mirrored samples after their 2048-sample period. The phase and
+/// output must be writable and disjoint from other inputs. `mix` is either null
+/// to add a detuned voice or it points to a valid center mix for four lanes.
+#[no_mangle]
+pub unsafe extern "C" fn aurixon_dsp_oscillator_render(
+    block: *const OscBlock,
+    mix: *const OscMix,
+    output: *mut f32,
+) {
+    let block = unsafe { &*block };
+    if block.frames <= 0 {
+        return;
+    }
+    let packed = unsafe { slice::from_raw_parts_mut(output.cast(), block.frames as usize) };
+    macro_rules! mode {
+        ($mode:literal) => {
+            if mix.is_null() {
+                render::<false, $mode>(block, mix, packed)
+            } else {
+                render::<true, $mode>(block, mix, packed)
+            }
+        };
+    }
+    match block.mode {
+        0 => unsafe { mode!(0) },
+        1 => unsafe { mode!(1) },
+        2 => unsafe { mode!(2) },
+        _ => unreachable!("unknown wavetable interpolation mode"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waveform_phase_wrap_crossfade_and_unison_mix() {
+        let table = [0.25; TABLE_LEN];
+        let next = [0.75; TABLE_LEN];
+        let tables = [table.as_ptr(); WIDTH];
+        let next_tables = [next.as_ptr(); WIDTH];
+        let increments = [[1_073_741_824.0_f32; WIDTH]; 4];
+        let offsets = [[0_i32; WIDTH]; 4];
+        let zero = [0_i32; WIDTH];
+        let mut phase = [-1_073_741_824_i32; WIDTH];
+        let ones = [1.0; WIDTH];
+        let none = [0.0; WIDTH];
+        let mut output = [[0.1_f32; WIDTH]; 4];
+        let block = OscBlock {
+            from: tables.as_ptr(),
+            to: next_tables.as_ptr(),
+            increments: increments.as_ptr().cast(),
+            offsets: offsets.as_ptr().cast(),
+            phase: phase.as_mut_ptr(),
+            to_multiplier: ones.as_ptr(),
+            from_multiplier: ones.as_ptr(),
+            fade_position: zero.as_ptr(),
+            double_mask: zero.as_ptr(),
+            half_mask: zero.as_ptr(),
+            from_distortion_phase: zero.as_ptr(),
+            to_distortion_phase: zero.as_ptr(),
+            frames: 4,
+            start: 0,
+            total: 4,
+            fade_samples: 4,
+            mode: 1,
+        };
+        let mix = OscMix {
+            center: ones.as_ptr(),
+            center_delta: none.as_ptr(),
+            detuned: ones.as_ptr(),
+            detuned_delta: none.as_ptr(),
+        };
+        unsafe { aurixon_dsp_oscillator_render(&block, &mix, output.as_mut_ptr().cast()) };
+        assert_eq!(
+            output.map(|frame| frame[0]),
+            [0.375 + 0.1, 0.5 + 0.1, 0.625 + 0.1, 0.75 + 0.1]
+        );
+        assert_eq!(phase, [-1_073_741_824; WIDTH]);
+    }
+}

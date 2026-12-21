@@ -17,6 +17,7 @@
 #pragma once
 
 #include "processor.h"
+#include "rust_dsp.h"
 #include "json/json.h"
 #include "utils.h"
 
@@ -171,22 +172,10 @@ namespace vital {
       poly_float pan_amplitude_;
       int transpose_quantize_;
       poly_float last_quantized_transpose_;
-      poly_float sample_index_;
-      poly_float sample_fraction_;
       poly_float phase_inc_;
-      poly_float grain_phase_ = 0.0f;
-      poly_float grain_old_ = 0.0f;
-      poly_float grain_new_ = 0.0f;
-      poly_float scan_phase_ = 0.0f;
-      poly_float scan_old_ = 0.0f;
-      poly_float scan_new_ = 0.0f;
-      poly_float scan_old_step_ = 0.0f;
-      poly_float scan_new_step_ = 0.0f;
-      poly_float scan_direction_ = 1.0f;
-      poly_float scan_position_ = 0.0f;
+      AurixonSampleLaneState lanes_[poly_float::kSize];
       bool was_scanning_ = false;
       bool was_formant_ = false;
-      poly_mask bounce_mask_;
       std::shared_ptr<cr::Output> phase_output_;
       utils::RandomGenerator random_generator_;
 
