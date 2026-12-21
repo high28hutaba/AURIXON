@@ -83,6 +83,16 @@ struct AurixonOscMix {
   const float* detuned_delta;
 };
 
+struct AurixonSpectralJob {
+  const float* amplitudes;
+  const float* normalized;
+  const float* phases;
+  const float* random;
+  std::size_t frame_count, frame_stride, frame, lanes, harmonic;
+  std::int32_t shape;
+  float amount;
+};
+
 extern "C" {
   void aurixon_dsp_accumulate_voice(float* destination, const float* source, std::size_t length,
                                   bool first) noexcept;
@@ -124,6 +134,7 @@ extern "C" {
   void aurixon_sample_buffers_destroy(AurixonSampleBuffers* buffers) noexcept;
   void aurixon_dsp_oscillator_render(const AurixonOscBlock* block, const AurixonOscMix* mix,
                                      float* output) noexcept;
+  void aurixon_osc_spectral_bins(const AurixonSpectralJob* job, float* destination, std::size_t size) noexcept;
   float aurixon_host_parameter_normalize(float value, float min, float span, bool wave_drive) noexcept;
   float aurixon_host_parameter_denormalize(float normalized, float min, float span, bool indexed,
                                           bool wave_drive) noexcept;

@@ -4,6 +4,8 @@
 use crate::{cubic_sum, cubic_weights};
 use std::slice;
 
+mod spectral;
+
 #[cfg(target_arch = "x86_64")]
 mod sse;
 

@@ -11,6 +11,7 @@ set(aurixon_rust_inputs
     "${aurixon_rust_crate}/src/notes.rs"
     "${aurixon_rust_crate}/src/oscillator.rs"
     "${aurixon_rust_crate}/src/oscillator/sse.rs"
+    "${aurixon_rust_crate}/src/oscillator/spectral.rs"
     "${aurixon_rust_crate}/src/sampler.rs"
     "${aurixon_rust_crate}/src/sampler/buffers.rs"
     "${aurixon_rust_crate}/src/tone.rs"

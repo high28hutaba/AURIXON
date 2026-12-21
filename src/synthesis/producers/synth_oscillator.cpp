@@ -798,29 +798,29 @@ namespace vital {
 
   void SynthOscillator::setWaveBuffers(poly_float phase_inc, int index) {
     if (voice_block_.spectral_morph == kShepardTone)
-      setFourierWaveBuffers<shepardMorph>(phase_inc, index, false);
+      setFourierWaveBuffers<rustSpectralMorph<kShepardTone>>(phase_inc, index, false);
     else if (voice_block_.spectral_morph == kVocode)
-      setFourierWaveBuffers<evenOddVocodeMorph>(phase_inc, index, true);
+      setFourierWaveBuffers<rustSpectralMorph<kFormScale>>(phase_inc, index, true);
     else if (voice_block_.spectral_morph == kFormScale)
-      setFourierWaveBuffers<evenOddVocodeMorph>(phase_inc, index, false);
+      setFourierWaveBuffers<rustSpectralMorph<kFormScale>>(phase_inc, index, false);
     else if (voice_block_.spectral_morph == kHarmonicScale)
-      setFourierWaveBuffers<harmonicScaleMorph>(phase_inc, index, false);
+      setFourierWaveBuffers<rustSpectralMorph<kHarmonicScale>>(phase_inc, index, false);
     else if (voice_block_.spectral_morph == kInharmonicScale)
-      setFourierWaveBuffers<inharmonicScaleMorph>(phase_inc, index, false);
+      setFourierWaveBuffers<rustSpectralMorph<kInharmonicScale>>(phase_inc, index, false);
     else if (voice_block_.spectral_morph == kSmear)
-      setFourierWaveBuffers<smearMorph>(phase_inc, index, false);
+      setFourierWaveBuffers<rustSpectralMorph<kSmear>>(phase_inc, index, false);
     else if (voice_block_.spectral_morph == kRandomAmplitudes)
-      setFourierWaveBuffers<randomAmplitudeMorph>(phase_inc, index, false);
+      setFourierWaveBuffers<rustSpectralMorph<kRandomAmplitudes>>(phase_inc, index, false);
     else if (voice_block_.spectral_morph == kLowPass)
-      setFourierWaveBuffers<lowPassMorph>(phase_inc, index, false);
+      setFourierWaveBuffers<rustSpectralMorph<kLowPass>>(phase_inc, index, false);
     else if (voice_block_.spectral_morph == kHighPass)
-      setFourierWaveBuffers<highPassMorph>(phase_inc, index, false);
+      setFourierWaveBuffers<rustSpectralMorph<kHighPass>>(phase_inc, index, false);
     else if (voice_block_.spectral_morph == kPhaseDisperse)
-      setFourierWaveBuffers<phaseMorph>(phase_inc, index, false);
+      setFourierWaveBuffers<rustSpectralMorph<kPhaseDisperse>>(phase_inc, index, false);
     else if (voice_block_.spectral_morph == kSkew)
-      setFourierWaveBuffers<wavetableSkewMorph>(phase_inc, index, false);
+      setFourierWaveBuffers<rustSpectralMorph<kSkew>>(phase_inc, index, false);
     else
-      setFourierWaveBuffers<passthroughMorph>(phase_inc, index, false);
+      setFourierWaveBuffers<rustSpectralMorph<kNoSpectralMorph>>(phase_inc, index, false);
 
     voice_block_.current_buffer_sample.set(index, 0);
     voice_block_.current_buffer_sample.set(index + 1, 0);
@@ -853,7 +853,8 @@ namespace vital {
       int last_harmonic = std::max<int>(0, WaveFrame::kWaveformSize * futils::exp2(-bin_shift));
       last_harmonic = std::min(last_harmonic, WaveFrame::kWaveformSize / 2);
 
-      const auto* random_values = RandomValues::instance()->buffer(voice_block_.random_amplitude_pattern);
+      const auto* random_values = voice_block_.spectral_morph == kRandomAmplitudes ?
+                                  RandomValues::instance()->buffer(voice_block_.random_amplitude_pattern) : nullptr;
       spectralMorph(wavetable_data, table_index, fourier_buffer,
                     fourier_transform_.get(), shift, last_harmonic, random_values);
       wave_buffers_[buffer_index] = ((mono_float*)fourier_buffer) + poly_float::kSize - 1;
@@ -1186,44 +1187,10 @@ namespace vital {
                                          const Wavetable::WavetableData* wavetable_data,
                                          int wavetable_index, poly_float* dest, FourierTransform* transform,
                                          int random_amplitude_pattern) {
-    int h = Wavetable::kNumHarmonics;
-    switch (morph_type) {
-      case kVocode:
-      case kFormScale:
-        evenOddVocodeMorph(wavetable_data, wavetable_index, dest, transform, morph_amount, h, nullptr);
-        break;
-      case kHarmonicScale:
-        harmonicScaleMorph(wavetable_data, wavetable_index, dest, transform, morph_amount, h, nullptr);
-        break;
-      case kInharmonicScale:
-        inharmonicScaleMorph(wavetable_data, wavetable_index, dest, transform, morph_amount, h, nullptr);
-        break;
-      case kSmear:
-        smearMorph(wavetable_data, wavetable_index, dest, transform, morph_amount, h, nullptr);
-        break;
-      case kRandomAmplitudes:
-        randomAmplitudeMorph(wavetable_data, wavetable_index,
-                             dest, transform, morph_amount, h,
-                             RandomValues::instance()->buffer(random_amplitude_pattern));
-        break;
-      case kShepardTone:
-        shepardMorph(wavetable_data, wavetable_index, dest, transform, morph_amount, h, nullptr);
-        break;
-      case kLowPass:
-        lowPassMorph(wavetable_data, wavetable_index, dest, transform, morph_amount, h, nullptr);
-        break;
-      case kHighPass:
-        highPassMorph(wavetable_data, wavetable_index, dest, transform, morph_amount, h, nullptr);
-        break;
-      case kPhaseDisperse:
-        phaseMorph(wavetable_data, wavetable_index, dest, transform, morph_amount, h, nullptr);
-        break;
-      case kSkew:
-        wavetableSkewMorph(wavetable_data, wavetable_index, dest, transform, morph_amount, h, nullptr);
-        break;
-      default:
-        passthroughMorph(wavetable_data, wavetable_index, dest, transform, morph_amount, h, nullptr);
-    }
+    const auto* random = morph_type == kRandomAmplitudes ?
+                         RandomValues::instance()->buffer(random_amplitude_pattern) : nullptr;
+    renderSpectralMorph(wavetable_data, wavetable_index, dest, transform, morph_amount,
+                        Wavetable::kNumHarmonics, random, morph_type);
   }
 
   poly_int SynthOscillator::adjustPhase(DistortionType distortion_type, poly_int phase,
