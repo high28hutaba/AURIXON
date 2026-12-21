@@ -2,6 +2,74 @@
 
 use std::slice;
 
+#[cfg(target_arch = "x86")]
+use std::arch::x86 as simd_x86;
+#[cfg(target_arch = "x86_64")]
+use std::arch::x86_64 as simd_x86;
+
+#[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "sse2"))]
+fn add_voice(destination: &mut [f32], source: &[f32]) {
+    use simd_x86::{_mm_add_ps, _mm_loadu_ps, _mm_storeu_ps};
+
+    let output = destination.as_mut_ptr();
+    let input = source.as_ptr();
+    let end = destination.len() & !3;
+    for i in (0..end).step_by(4) {
+        unsafe {
+            let result = _mm_add_ps(_mm_loadu_ps(output.add(i)), _mm_loadu_ps(input.add(i)));
+            _mm_storeu_ps(output.add(i), result);
+        }
+    }
+    for (output, input) in destination[end..].iter_mut().zip(&source[end..]) {
+        *output += *input;
+    }
+}
+
+#[cfg(not(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "sse2")))]
+fn add_voice(destination: &mut [f32], source: &[f32]) {
+    for (output, input) in destination.iter_mut().zip(source) {
+        *output += *input;
+    }
+}
+
+#[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "sse2"))]
+fn fold_voices(samples: &mut [f32]) {
+    use simd_x86::{_mm_add_ps, _mm_loadu_ps, _mm_shuffle_ps, _mm_storeu_ps};
+
+    for pair in samples.chunks_exact_mut(4) {
+        let buffer = pair.as_mut_ptr();
+        unsafe {
+            let voices = _mm_loadu_ps(buffer);
+            _mm_storeu_ps(buffer, _mm_add_ps(voices, _mm_shuffle_ps::<0x4e>(voices, voices)));
+        }
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+fn fold_voices(samples: &mut [f32]) {
+    use std::arch::aarch64::{vaddq_f32, vextq_f32, vld1q_f32, vst1q_f32};
+
+    for pair in samples.chunks_exact_mut(4) {
+        let buffer = pair.as_mut_ptr();
+        unsafe {
+            let voices = vld1q_f32(buffer);
+            vst1q_f32(buffer, vaddq_f32(voices, vextq_f32::<2>(voices, voices)));
+        }
+    }
+}
+
+#[cfg(not(any(
+    target_arch = "aarch64",
+    all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "sse2")
+)))]
+fn fold_voices(samples: &mut [f32]) {
+    for pair in samples.chunks_exact_mut(4) {
+        let left = pair[0] + pair[2];
+        let right = pair[1] + pair[3];
+        pair.copy_from_slice(&[left, right, left, right]);
+    }
+}
+
 /// Adds a voice block, or assigns it when it is the first voice in the bus.
 ///
 /// # Safety
@@ -21,9 +89,7 @@ pub unsafe extern "C" fn aurixon_dsp_accumulate_voice(
     if first {
         destination.copy_from_slice(source);
     } else {
-        for (output, input) in destination.iter_mut().zip(source) {
-            *output += *input;
-        }
+        add_voice(destination, source);
     }
 }
 
@@ -37,11 +103,7 @@ pub unsafe extern "C" fn aurixon_dsp_fold_voices(buffer: *mut f32, length: usize
         return;
     }
     let samples = unsafe { slice::from_raw_parts_mut(buffer, length) };
-    for pair in samples.chunks_exact_mut(4) {
-        let left = pair[0] + pair[2];
-        let right = pair[1] + pair[3];
-        pair.copy_from_slice(&[left, right, left, right]);
-    }
+    fold_voices(samples);
 }
 
 /// Processes interleaved audio using a shared peak envelope and no lookahead.

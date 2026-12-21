@@ -62,7 +62,7 @@ namespace {
         seed_.setInputRestrictions(10, "0123456789");
         seed_.setTextToShowWhenEmpty("Random", text_.withMultipliedAlpha(0.55f));
         seed_.setColour(TextEditor::textColourId, text_);
-        seed_.setTooltip("Use identical options and seed to repeat a generation");
+        seed_.setTooltip("Repeat a generation with the same source patch, options, and seed");
 
         static constexpr const char* kLabels[] = { "Bright", "Motion", "Dirt", "Space", "Complexity", "Variation" };
         static constexpr float kDefaults[] = { 0.5f, 0.5f, 0.3f, 0.3f, 0.5f, 0.25f };
@@ -242,7 +242,7 @@ namespace {
             history_.erase(history_.begin());
           history_position_ = int(history_.size()) - 1;
           apply_(history_.back());
-          status_.setText("Checked and loaded  ·  Seed " + String(accepted_seed), dontSendNotification);
+          status_.setText("Checked and loaded. Seed " + String(accepted_seed), dontSendNotification);
         }
         updateControls();
       }

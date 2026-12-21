@@ -206,8 +206,9 @@ namespace preset_randomizer {
           static constexpr int kMasks[] = { 0x091, 0xAB5, 0x5AD, 0x295 };
           for (int i = 0; i < 12; ++i)
             set("arp_1_note_" + std::to_string(i), (kMasks[options.scale] >> i) & 1);
+          static constexpr int kScaleTypes[] = { 0, 1, 2, 8 };
           if (options.scale > 0)
-            set("scale_1_type", float(options.scale));
+            set("scale_1_type", float(kScaleTypes[options.scale]));
           set("scale_1_root", 0.0f);
           set("arp_1_octaves", options.complexity > 0.6f ? 1.0f : 0.0f);
           set("arp_1_sync", 1.0f);
