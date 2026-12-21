@@ -63,6 +63,7 @@ namespace {
       case vital::constants::kColor: return "Color";
       case vital::constants::kGainPan: return "Gain / Pan";
       case vital::constants::kWaveDrive: return "Wave Drive";
+      case vital::constants::kLimiter: return "Limiter";
       default: return "";
     }
   }
@@ -78,6 +79,13 @@ namespace {
       case vital::constants::kFlanger: return Paths::flanger();
       case vital::constants::kPhaser: return Paths::phaser();
       case vital::constants::kReverb: return Paths::reverb();
+      case vital::constants::kLimiter: {
+        Path curve;
+        curve.startNewSubPath(0.0f, 1.0f);
+        curve.lineTo(0.55f, 0.17f);
+        curve.lineTo(1.0f, 0.17f);
+        return curve;
+      }
       default: return Path();
     }
   }
@@ -91,7 +99,7 @@ namespace {
   const std::vector<EffectCategory>& effectCategories() {
     using namespace vital::constants;
     static const std::vector<EffectCategory> categories = {
-      { "DYNAMICS", { kCompressor, kGainPan } },
+      { "DYNAMICS", { kCompressor, kLimiter, kGainPan } },
       { "DISTORTION", { kDistortion, kWaveDrive } },
       { "EQUALIZATION", { kEq, kFilterFx, kColor } },
       { "MODULATION", { kChorus, kFlanger, kPhaser, kFrequencyShift } },

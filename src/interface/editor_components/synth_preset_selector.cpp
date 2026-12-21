@@ -44,7 +44,9 @@ namespace {
         style_.onChange = [this] { updateControls(); };
         style_.setTooltip("Sound style used by Roll");
         addAndMakeVisible(style_);
-        drum_.addItemList({ "Kick", "Snare", "Hi-Hat", "Tom" }, 1);
+        int drum_id = 1;
+        for (const auto& drum : preset_randomizer::kDrumProfiles)
+          drum_.addItem(drum.name, drum_id++);
         drum_.setSelectedId(1, dontSendNotification);
         drum_.setTooltip("Percussion instrument");
         addChildComponent(drum_);
@@ -52,6 +54,15 @@ namespace {
         scale_.setSelectedId(1, dontSendNotification);
         scale_.setTooltip("Pitch intervals used by Sequence");
         addChildComponent(scale_);
+
+        addAndMakeVisible(seed_label_);
+        seed_label_.setText("Seed", dontSendNotification);
+        seed_label_.setColour(Label::textColourId, text_);
+        addAndMakeVisible(seed_);
+        seed_.setInputRestrictions(10, "0123456789");
+        seed_.setTextToShowWhenEmpty("Random", text_.withMultipliedAlpha(0.55f));
+        seed_.setColour(TextEditor::textColourId, text_);
+        seed_.setTooltip("Use identical options and seed to repeat a generation");
 
         static constexpr const char* kLabels[] = { "Bright", "Motion", "Dirt", "Space", "Complexity", "Variation" };
         static constexpr float kDefaults[] = { 0.5f, 0.5f, 0.3f, 0.3f, 0.5f, 0.25f };
@@ -95,7 +106,7 @@ namespace {
         status_.setColour(Label::textColourId, text_.withMultipliedAlpha(0.72f));
         status_.setJustificationType(Justification::centredLeft);
         addAndMakeVisible(status_);
-        setSize(510, 348);
+        setSize(510, 376);
         updateControls();
       }
 
@@ -117,6 +128,10 @@ namespace {
         styles.removeFromLeft(8);
         drum_.setBounds(styles);
         scale_.setBounds(styles);
+        bounds.removeFromTop(4);
+        auto seed_row = bounds.removeFromTop(24);
+        seed_label_.setBounds(seed_row.removeFromLeft(100));
+        seed_.setBounds(seed_row.removeFromLeft(140));
         bounds.removeFromTop(12);
         for (size_t i = 0; i < sliders_.size(); ++i) {
           auto row = bounds.removeFromTop(24);
@@ -162,6 +177,12 @@ namespace {
       }
 
       void run(bool vary) {
+        const bool fixed_seed = seed_.getText().isNotEmpty();
+        const auto entered_seed = seed_.getText().getLargeIntValue();
+        if (fixed_seed && entered_seed > UINT32_MAX) {
+          status_.setText("Seed must be between 0 and 4294967295.", dontSendNotification);
+          return;
+        }
         preset_randomizer::Options options;
         options.style = style_.getSelectedId() - 1;
         options.drum = drum_.getSelectedId() - 1;
@@ -183,10 +204,11 @@ namespace {
         busy_ = true;
         status_.setText("Generating and checking audio...", dontSendNotification);
         updateControls();
-        const uint32_t seed = uint32_t(Random::getSystemRandom().nextInt());
+        const uint32_t seed = fixed_seed ? uint32_t(entered_seed) : uint32_t(Random::getSystemRandom().nextInt());
         const SafePointer<RandomizerPanel> panel(this);
         worker_.addJob([this, panel, current = std::move(current), options, vary, seed] {
           json chosen;
+          uint32_t accepted_seed = seed;
           try {
             if (!screen_)
               screen_ = std::make_unique<HeadlessSynth>(false);
@@ -194,21 +216,22 @@ namespace {
               json candidate = preset_randomizer::generate(current, options, vary, seed + attempt);
               if (screen_->checkRandomizerPreset(candidate)) {
                 chosen = std::move(candidate);
+                accepted_seed = seed + attempt;
                 break;
               }
             }
           }
           catch (const json::exception&) { }
           if (!cancelled_.load()) {
-            MessageManager::callAsync([panel, chosen = std::move(chosen)]() mutable {
+            MessageManager::callAsync([panel, chosen = std::move(chosen), accepted_seed]() mutable {
               if (auto* target = panel.getComponent())
-                target->finish(std::move(chosen));
+                target->finish(std::move(chosen), accepted_seed);
             });
           }
         });
       }
 
-      void finish(json state) {
+      void finish(json state, uint32_t accepted_seed) {
         busy_ = false;
         if (state.is_null()) {
           status_.setText("No playable result. Try different settings or unlock a section.", dontSendNotification);
@@ -219,7 +242,7 @@ namespace {
             history_.erase(history_.begin());
           history_position_ = int(history_.size()) - 1;
           apply_(history_.back());
-          status_.setText("Checked and loaded", dontSendNotification);
+          status_.setText("Checked and loaded  ·  Seed " + String(accepted_seed), dontSendNotification);
         }
         updateControls();
       }
@@ -227,7 +250,8 @@ namespace {
       std::function<json()> capture_;
       std::function<void(const json&)> apply_;
       Colour background_, text_, accent_;
-      Label title_, status_;
+      Label title_, status_, seed_label_;
+      TextEditor seed_;
       ComboBox style_, drum_, scale_;
       std::array<Label, 6> labels_;
       std::array<Slider, 6> sliders_;

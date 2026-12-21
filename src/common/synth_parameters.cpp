@@ -132,6 +132,14 @@ namespace vital {
       ValueDetails::kLinear, false, " dB", "Rack Gain", nullptr },
     { "gainfx_pan", 0x030400, -1.0, 1.0, 0.0, 0.0, 100.0,
       ValueDetails::kLinear, false, "%", "Rack Pan", nullptr },
+    { "limitfx_on", 0x040000, 0.0, 1.0, 0.0, 0.0, 1.0,
+      ValueDetails::kIndexed, false, "", "Limiter Switch", strings::kOffOnNames },
+    { "limitfx_input", 0x040000, -24.0, 24.0, 0.0, 0.0, 1.0,
+      ValueDetails::kLinear, false, " dB", "Limiter Input", nullptr },
+    { "limitfx_ceiling", 0x040000, -24.0, 0.0, -1.0, 0.0, 1.0,
+      ValueDetails::kLinear, false, " dB", "Limiter Ceiling", nullptr },
+    { "limitfx_release", 0x040000, 5.0, 1000.0, 80.0, 0.0, 1.0,
+      ValueDetails::kLinear, false, " ms", "Limiter Release", nullptr },
     { "drivefx_on", 0x030400, 0.0, 1.0, 0.0, 0.0, 1.0,
       ValueDetails::kIndexed, false, "", "Wave Drive Switch", strings::kOffOnNames },
     { "drivefx_shape", 0x030400, 0.0, 6.0, 0.0, 0.0, 1.0,
@@ -857,7 +865,7 @@ namespace vital {
     // sets stay independent without a second parameter table to maintain.
     static const char* kEffectPrefixes[] = {
       "chorus", "compressor", "delay", "distortion", "eq",
-      "filter_fx", "flanger", "phaser", "reverb", "shiftfx", "colorfx", "gainfx", "drivefx"
+      "filter_fx", "flanger", "phaser", "reverb", "shiftfx", "colorfx", "gainfx", "drivefx", "limitfx"
     };
 
     std::vector<std::string> base_names;

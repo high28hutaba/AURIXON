@@ -218,6 +218,7 @@ namespace vital {
       kColor,
       kGainPan,
       kWaveDrive,
+      kLimiter,
       kNumEffects
     };
 
@@ -227,7 +228,8 @@ namespace vital {
     constexpr int kMaxEffectInstances = 8;
     constexpr int kNumLegacyEffects = kFrequencyShift;
     constexpr int kMaxLegacyEffectSlots = kNumLegacyEffects * kMaxEffectInstances;
-    constexpr int kNumAddedEffects = kNumEffects - kNumLegacyEffects;
+    constexpr int kNumExistingRackEffects = kLimiter - kNumLegacyEffects;
+    constexpr int kPreLimiterEffectSlots = kLimiter * kMaxEffectInstances;
     constexpr int kFilter3Destination = kNumSourceDestinations + kNumLegacyEffects;
     constexpr int kFilter4Destination = kFilter3Destination + 1;
     constexpr int kNumVoiceDestinations = kFilter4Destination + 1;
@@ -270,17 +272,24 @@ namespace vital {
     inline int effectSlotId(int type, int instance) {
       if (type < kNumLegacyEffects)
         return instance * kNumLegacyEffects + type + 1;
-      return kMaxLegacyEffectSlots + instance * kNumAddedEffects + type - kNumLegacyEffects + 1;
+      if (type < kLimiter)
+        return kMaxLegacyEffectSlots + instance * kNumExistingRackEffects + type - kNumLegacyEffects + 1;
+      // Appending the limiter pool retains the IDs of previously saved effects.
+      return kPreLimiterEffectSlots + instance + 1;
     }
     inline int effectSlotType(int slot_id) {
       if (slot_id <= kMaxLegacyEffectSlots)
         return (slot_id - 1) % kNumLegacyEffects;
-      return kNumLegacyEffects + (slot_id - kMaxLegacyEffectSlots - 1) % kNumAddedEffects;
+      if (slot_id <= kPreLimiterEffectSlots)
+        return kNumLegacyEffects + (slot_id - kMaxLegacyEffectSlots - 1) % kNumExistingRackEffects;
+      return kLimiter;
     }
     inline int effectSlotInstance(int slot_id) {
       if (slot_id <= kMaxLegacyEffectSlots)
         return (slot_id - 1) / kNumLegacyEffects;
-      return (slot_id - kMaxLegacyEffectSlots - 1) / kNumAddedEffects;
+      if (slot_id <= kPreLimiterEffectSlots)
+        return (slot_id - kMaxLegacyEffectSlots - 1) / kNumExistingRackEffects;
+      return slot_id - kPreLimiterEffectSlots - 1;
     }
     inline std::string effectSlotControlName(int index) {
       return "effect_slot_" + std::to_string(index);

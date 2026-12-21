@@ -2,6 +2,7 @@
 .DS_Store?
 VTune\ Profiler\ Results
 cmake-build*
+/rust/dsp/target/
 *.swp
 *.Trashes
 xcuserdata

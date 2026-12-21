@@ -31,6 +31,11 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
+      - name: Install Rust DSP targets on macOS
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Test Rust DSP
+        run: cargo test --manifest-path rust/dsp/Cargo.toml --locked
       - name: Install Linux development libraries
         if: runner.os == 'Linux'
         run: |

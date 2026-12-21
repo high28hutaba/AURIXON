@@ -27,6 +27,7 @@
 #include "reverb_module.h"
 #include "color_retuner.h"
 #include "rack_tone.h"
+#include "rust_dsp.h"
 #include "synth_strings.h"
 
 namespace vital {
@@ -94,6 +95,11 @@ namespace vital {
             first_ = createMonoModControl("drivefx_drive", true, true);
             mix_ = createMonoModControl("drivefx_mix", true, true);
             break;
+          case constants::kLimiter:
+            first_ = createMonoModControl("limitfx_input");
+            second_ = createMonoModControl("limitfx_ceiling");
+            limiter_release_ = createMonoModControl("limitfx_release");
+            break;
           default: break;
         }
         SynthModule::init();
@@ -104,6 +110,7 @@ namespace vital {
         dc_state_ = poly_float(0.0f);
         phase_ = 0.0f;
         write_ = 0;
+        limiter_gain_ = 1.0f;
         if (color_)
           color_->reset();
       }
@@ -119,6 +126,16 @@ namespace vital {
           for (int i = 0; i < samples; ++i)
             out[i] = audio[i] * futils::dbToMagnitude(utils::clamp(first_->buffer[i], -60.0f, 18.0f)) *
                      futils::panAmplitude(utils::clamp(second_->buffer[i], -1.0f, 1.0f));
+          return;
+        }
+        if (type_ == constants::kLimiter) {
+          const float drive = futils::dbToMagnitude(juce::jlimit(-24.0f, 24.0f, first_->buffer[0][0]));
+          const float ceiling = futils::dbToMagnitude(juce::jlimit(-24.0f, 0.0f, second_->buffer[0][0]));
+          const float release_ms = juce::jlimit(5.0f, 1000.0f, limiter_release_->buffer[0][0]);
+          const float release = -std::expm1(-1000.0f / (getSampleRate() * release_ms));
+          static_assert(sizeof(poly_float) == sizeof(float) * poly_float::kSize, "Packed DSP lanes required");
+          aurixon_dsp_limit(reinterpret_cast<const float*>(audio), reinterpret_cast<float*>(out),
+                            samples, poly_float::kSize, drive, ceiling, release, &limiter_gain_);
           return;
         }
         if (color_) {
@@ -182,9 +199,11 @@ namespace vital {
       Output* first_ = nullptr;
       Output* second_ = nullptr;
       Output* mix_ = nullptr;
+      Output* limiter_release_ = nullptr;
       std::array<poly_float, kHistory> history_;
       float phase_ = 0.0f;
       int write_ = 0;
+      float limiter_gain_ = 1.0f;
       poly_float dc_state_;
       std::unique_ptr<ColorRetuner> color_;
       Output *color_note_ = nullptr, *color_scale_ = nullptr;
@@ -257,6 +276,7 @@ namespace vital {
       case constants::kColor:
       case constants::kGainPan:
       case constants::kWaveDrive:
+      case constants::kLimiter:
         return new RackToneModule(index);
       default:
         return nullptr;

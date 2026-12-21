@@ -11,12 +11,35 @@
 
 namespace preset_randomizer {
   enum Section { kOscillators, kFilters, kEnvelopes, kLfos, kEffects, kMatrix, kNumSections };
-  enum Style { kBass, kLead, kKeys, kPad, kPercussion, kSequence, kNumStyles };
+  enum Style { kBass, kLead, kKeys, kPad, kPercussion, kSequence, kSfx, kNumStyles };
   constexpr std::array<const char*, kNumStyles> kStyleNames {
-    "Bass", "Lead", "Keys", "Pad", "Percussion", "Sequence"
+    "Bass", "Lead", "Keys", "Pad", "Percussion", "Sequence", "SFX"
   };
   constexpr std::array<const char*, kNumSections> kSectionNames {
     "OSC", "FILTER", "ENV", "LFO", "FX", "MATRIX"
+  };
+
+  struct DrumProfile {
+    const char* name;
+    bool noise;
+    int transpose;
+    float cutoff;
+    float attack;
+    float decay;
+  };
+
+  constexpr DrumProfile kDrumProfiles[] = {
+    { "Kick", false, -24, 65.0f, 0.08f, 0.72f },
+    { "Snare", true, -12, 84.0f, 0.12f, 0.64f },
+    { "Hi-Hat", true, 12, 112.0f, 0.09f, 0.50f },
+    { "Tom", false, -12, 75.0f, 0.12f, 0.76f },
+    { "Clap", true, -2, 98.0f, 0.23f, 0.68f },
+    { "Crash", true, 0, 103.0f, 0.24f, 1.21f },
+    { "Ride", true, 5, 94.0f, 0.12f, 1.06f },
+    { "Timpani", false, -12, 71.0f, 0.24f, 1.08f },
+    { "Cowbell", false, 7, 89.0f, 0.10f, 0.65f },
+    { "Rim", false, 19, 96.0f, 0.08f, 0.47f },
+    { "Shaker", true, 7, 105.0f, 0.30f, 0.58f },
   };
 
   struct Options {
@@ -83,7 +106,8 @@ namespace preset_randomizer {
     const bool bass = options.style == kBass;
     const bool percussion = options.style == kPercussion;
     const bool short_note = percussion || options.style == kKeys || options.style == kSequence;
-    const bool texture = percussion && (options.drum == 1 || options.drum == 2);
+    const auto& drum = kDrumProfiles[options.drum];
+    const bool texture = percussion && drum.noise;
     const int layers = options.complexity >= 0.35f && !percussion ? (options.complexity > 0.8f ? 3 : 2) : 1;
     if (!locked[kOscillators]) {
       if (!vary) {
@@ -103,7 +127,7 @@ namespace preset_randomizer {
           if (i >= layers)
             continue;
           tables.at(i) = makeWave(random, bass ? options.bright * 0.55f : options.bright, options.dirt, texture);
-          set(osc + "transpose", i == 2 ? 12 : 0);
+          set(osc + "transpose", percussion ? drum.transpose : i == 2 ? 12 : 0);
           set(osc + "transpose_quantize", 0.0f);
           set(osc + "tune", 0.0f);
           set(osc + "phase_distortion_type", 0.0f);
@@ -133,8 +157,8 @@ namespace preset_randomizer {
         set("filter_1_mix", 1.0f);
         set("filter_1_filter_input", 0.0f);
       }
-      change("filter_1_cutoff", (texture ? 99.0f : bass ? 54.0f : 69.0f) +
-             28.0f * options.bright + between(-6.0f, 6.0f), 20.0f);
+      change("filter_1_cutoff", (percussion ? drum.cutoff : bass ? 54.0f : 69.0f) +
+             (percussion ? 12.0f : 28.0f) * options.bright + between(-6.0f, 6.0f), 20.0f);
       change("filter_1_resonance", between(0.11f, 0.24f + 0.3f * options.motion), 0.24f);
       change("filter_1_drive", between(0.0f, 9.0f * options.dirt), 5.0f);
     }
@@ -145,9 +169,8 @@ namespace preset_randomizer {
         set("env_1_attack_power", 0.0f);
         set("env_1_decay_power", -2.0f);
       }
-      change("env_1_attack", pad ? between(0.75f, 1.15f) : percussion ? 0.08f : between(0.17f, 0.36f), 0.25f);
-      const float drum_decay = options.drum == 2 ? 0.52f : options.drum == 1 ? 0.63f : 0.72f;
-      change("env_1_decay", percussion ? drum_decay * between(0.87f, 1.11f) :
+      change("env_1_attack", pad ? between(0.75f, 1.15f) : percussion ? drum.attack : between(0.17f, 0.36f), 0.25f);
+      change("env_1_decay", percussion ? drum.decay * between(0.87f, 1.11f) :
              short_note ? between(0.69f, 0.88f) : between(0.79f, 1.12f), 0.29f);
       change("env_1_sustain", percussion ? 0.0f : short_note ? between(0.04f, 0.26f) :
              between(0.56f, 0.98f), 0.28f);
@@ -162,7 +185,8 @@ namespace preset_randomizer {
         set("lfo_1_sync", 0.0f);
         set("lfo_1_delay_time", 0.0f);
       }
-      change("lfo_1_frequency", between(-2.8f, -1.0f + 4.0f * options.motion), 2.0f);
+      const float motion_bias = options.style == kSfx ? 2.0f : 0.0f;
+      change("lfo_1_frequency", motion_bias + between(-2.8f, -1.0f + 4.0f * options.motion), 2.0f);
       change("lfo_1_stereo", 0.3f * options.space, 0.35f);
     }
     if (!locked[kMatrix]) {
@@ -178,7 +202,8 @@ namespace preset_randomizer {
         set("chord_1_on", 0.0f);
         set("scale_1_on", options.style == kSequence && options.scale > 0);
         if (options.style == kSequence) {
-          static constexpr int kMasks[] = { 0b10010001, 0b10010001, 0b10001001, 0b1001010001 };
+          // Relative pitch classes for triad, major, natural minor, and major pentatonic.
+          static constexpr int kMasks[] = { 0x091, 0xAB5, 0x5AD, 0x295 };
           for (int i = 0; i < 12; ++i)
             set("arp_1_note_" + std::to_string(i), (kMasks[options.scale] >> i) & 1);
           if (options.scale > 0)
@@ -214,7 +239,8 @@ namespace preset_randomizer {
       change("drivefx_mix", 0.52f * options.dirt, 0.32f);
       change("reverb_dry_wet", (percussion || bass ? 0.19f : 0.45f) * options.space, 0.32f);
     }
-    state["preset_name"] = std::string(vary ? "Variation " : kStyleNames[options.style] + std::string(" ")) +
+    const char* name = vary ? "Variation" : percussion ? drum.name : kStyleNames[options.style];
+    state["preset_name"] = std::string(name) + " " +
                            std::to_string(seed % 10000);
     if (!vary) {
       state["preset_style"] = kStyleNames[options.style];

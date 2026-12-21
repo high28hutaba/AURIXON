@@ -133,6 +133,26 @@ def check_scan(plugin, mapping):
     assert rms(scanning[:, released]) < 0.001, "Position scan did not release the note"
 
 
+def check_limiter(plugin, folder):
+    tone(folder / "in-tune.wav", 392)
+    mapping = folder / "limiter.sfz"
+    mapping.write_text("<region> key=60 sample=in-tune.wav\n", encoding="ascii")
+    common = dict(soundfont_destination=3, effect_slot_0=74, colorfx_on=1, colorfx_mix=10,
+                  colorfx_note=0, colorfx_scale=1, colorfx_low=20, colorfx_high=20000, colorfx_fine=0,
+                  effect_chain_mix=1, effect_chain_bypass=0, voice_stereo=0, volume=5473.0404)
+    load_sfz(plugin, mapping, **common)
+    dry = render(plugin, duration=0.8, release=0.72)
+    load_sfz(plugin, mapping, **common, effect_slot_1=105, limitfx_on=1,
+             limitfx_input=0, limitfx_ceiling=-12, limitfx_release=80)
+    limited = render(plugin, duration=0.8, release=0.72)
+    region = slice(int(0.35 * RATE), int(0.67 * RATE))
+    dry_peak = np.abs(dry[:, region]).max()
+    limited_peak = np.abs(limited[:, region]).max()
+    assert dry_peak > 0.35, dry_peak
+    assert 0.015 < limited_peak < min(0.31, 0.72 * dry_peak), (limited_peak, dry_peak)
+    print(f"Limiter reduced COLOR peaks from {dry_peak:.3f} to {limited_peak:.3f}.")
+
+
 def main():
     plugin = load_plugin(str(Path(sys.argv[1]).resolve()))
     with TemporaryDirectory(prefix="aurixon-rack-") as directory:
@@ -147,6 +167,7 @@ def main():
         )
         check_rack(plugin, flat)
         check_color_notes(plugin, root)
+        check_limiter(plugin, root)
         check_scan(plugin, fading)
     print("The rack effects, legacy slot mapping, and SoundFont hold/release passed.")
 

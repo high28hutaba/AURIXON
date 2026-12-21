@@ -15,6 +15,7 @@
  */
 
 #include "voice_handler.h"
+#include "rust_dsp.h"
 
 #include "synth_constants.h"
 #include "utils.h"
@@ -232,14 +233,17 @@ namespace vital {
       utils::zeroBuffer(outputs.second->buffer, outputs.second->buffer_size);
   }
 
-  void VoiceHandler::accumulateOutputs(int num_samples) {
+  void VoiceHandler::accumulateOutputs(int num_samples, bool first_voice) {
+    static_assert(sizeof(poly_float) == sizeof(float) * poly_float::kSize, "Packed DSP lanes required");
     for (auto& output : accumulated_outputs_) {
       int buffer_size = std::min(num_samples, output.second->buffer_size);
       poly_float* dest = output.second->buffer;
       const poly_float* source = output.first->buffer;
 
-      for (int i = 0; i < buffer_size; ++i)
-        dest[i] += source[i];
+      aurixon_dsp_accumulate_voice(reinterpret_cast<float*>(dest), reinterpret_cast<const float*>(source),
+                                  buffer_size * poly_float::kSize, first_voice);
+      if (first_voice && buffer_size < output.second->buffer_size)
+        utils::zeroBuffer(dest + buffer_size, output.second->buffer_size - buffer_size);
     }
   }
 
@@ -248,8 +252,7 @@ namespace vital {
       int buffer_size = std::min(num_samples, output.second->buffer_size);
       poly_float* dest = output.second->buffer;
 
-      for (int i = 0; i < buffer_size; ++i)
-        dest[i] += utils::swapVoices(dest[i]);
+      aurixon_dsp_fold_voices(reinterpret_cast<float*>(dest), buffer_size * poly_float::kSize);
     }
   }
 
@@ -293,8 +296,6 @@ namespace vital {
     int voice_override = utils::roundToInt(input(kVoiceOverride)->at(0))[0];
     voice_override_ = static_cast<VoiceOverride>(voice_override);
 
-    clearAccumulatedOutputs();
-
     active_aggregate_voices_.clear();
     AggregateVoice* last_aggregate_voice = nullptr;
     int last_aggregate_index = 0;
@@ -310,11 +311,13 @@ namespace vital {
       active_aggregate_voices_.push_back(last_aggregate_voice);
     }
 
+    bool first_voice = true;
     for (AggregateVoice* aggregate_voice : active_aggregate_voices_) {
       prepareVoiceTriggers(aggregate_voice, num_samples);
       prepareVoiceValues(aggregate_voice);
       processVoice(aggregate_voice, num_samples);
-      accumulateOutputs(num_samples);
+      accumulateOutputs(num_samples, first_voice);
+      first_voice = false;
 
       // Remove voice if the right processor has a full silent buffer.
       poly_mask alive_mask = constants::kFullMask;
@@ -336,7 +339,10 @@ namespace vital {
       captureVoiceOutputs(captured);
     }
 
-    combineAccumulatedOutputs(num_samples);
+    if (first_voice)
+      clearAccumulatedOutputs();
+    else
+      combineAccumulatedOutputs(num_samples);
 
     if (active_voices_.size()) {
       poly_mask voice_mask = constants::kFirstMask;

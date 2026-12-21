@@ -74,6 +74,7 @@ namespace {
       case vital::constants::kColor: name = "COLOR"; break;
       case vital::constants::kGainPan: name = "GAIN / PAN"; break;
       case vital::constants::kWaveDrive: name = "WAVE DRIVE"; break;
+      case vital::constants::kLimiter: name = "LIMITER"; break;
       default: name = "EFFECT"; break;
     }
 
@@ -123,6 +124,10 @@ class RackToneGraph : public OpenGlLineRenderer {
             const float gain = gains[t < 0.5f ? 0 : 1];
             const float db = first + 20.0f * std::log10(std::max(0.001f, gain));
             return juce::jmap(juce::jlimit(-48.0f, 18.0f, db), -48.0f, 18.0f, 0.06f, 0.92f);
+          }
+          case vital::constants::kLimiter: {
+            const float input_db = -48.0f + 60.0f * t;
+            return (std::min(input_db + first, second) + 48.0f) / 60.0f;
           }
           default: {
             const float in = t * 2.0f - 1.0f;
@@ -217,6 +222,16 @@ class RackToneSection : public SynthSection {
           addKnob("gainfx_pan", "PAN", true);
           setSkinOverride(Skin::kCompressor);
           break;
+        case vital::constants::kLimiter:
+          addKnob("limitfx_input", "INPUT", true);
+          sliders_.back()->setTooltip("Gain before limiting");
+          addKnob("limitfx_ceiling", "CEILING");
+          sliders_.back()->setTooltip("Maximum sample peak at this rack stage");
+          addKnob("limitfx_release", "RELEASE");
+          sliders_.back()->setSkewFactorFromMidPoint(100.0);
+          sliders_.back()->setTooltip("How quickly gain returns after a peak");
+          setSkinOverride(Skin::kCompressor);
+          break;
         default: {
           addSelector("drivefx_shape", "SHAPE", strings::kWaveDriveNames);
           addKnob("drivefx_drive", "DRIVE");
@@ -294,7 +309,7 @@ class RackToneSection : public SynthSection {
         effect_graph::paintCornerLabel(g, graph_area_, "R", label_color, true, true);
       }
       else {
-        const char* label = type_ == vital::constants::kWaveDrive ? "TRANSFER" :
+        const char* label = type_ == vital::constants::kWaveDrive || type_ == vital::constants::kLimiter ? "TRANSFER" :
                             type_ == vital::constants::kColor ? "PITCH TARGETS" : "FREQUENCY OFFSET";
         effect_graph::paintCornerLabel(g, graph_area_, label, label_color, false, false);
       }
@@ -455,6 +470,7 @@ SynthSection* EffectsInterface::createPanel(int type, int instance) {
     case vital::constants::kColor:
     case vital::constants::kGainPan:
     case vital::constants::kWaveDrive:
+    case vital::constants::kLimiter:
       return new RackToneSection(name, type, instance, modulations);
     case vital::constants::kFilterFx: {
       // The filter names its controls after the suffix it is handed.

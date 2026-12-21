@@ -182,7 +182,8 @@ namespace strings {
     "shiftfx",
     "colorfx",
     "gainfx",
-    "drivefx"
+    "drivefx",
+    "limitfx"
   };
 
   const std::string kRackTypeNames[] = {

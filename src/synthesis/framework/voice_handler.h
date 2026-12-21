@@ -430,7 +430,7 @@ namespace vital {
       void processVoice(AggregateVoice* aggregate_voice, int num_samples);
       void clearAccumulatedOutputs();
       void clearNonaccumulatedOutputs();
-      void accumulateOutputs(int num_samples);
+      void accumulateOutputs(int num_samples, bool first_voice);
       void combineAccumulatedOutputs(int num_samples);
       void writeNonaccumulatedOutputs(poly_mask voice_mask, int num_samples);
 

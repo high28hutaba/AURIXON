@@ -34,6 +34,8 @@ foreach(module IN LISTS juce_modules)
 endforeach()
 
 add_library(aurixon_config INTERFACE)
+include(cmake/AurixonRust.cmake)
+target_link_libraries(aurixon_config INTERFACE aurixon_rust)
 target_compile_features(aurixon_config INTERFACE cxx_std_14)
 target_compile_definitions(aurixon_config INTERFACE
     AURIXON_PORTABLE_FACTORY=1 NO_AUTH=1 INTEL_IPP=0 JUCE_OPENGL3=1 JUCE_USE_MP3AUDIOFORMAT=1
