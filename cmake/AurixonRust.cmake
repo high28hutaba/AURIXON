@@ -6,6 +6,7 @@ set(aurixon_rust_inputs
     "${aurixon_rust_crate}/Cargo.toml"
     "${aurixon_rust_crate}/Cargo.lock"
     "${aurixon_rust_crate}/src/lib.rs"
+    "${aurixon_rust_crate}/src/color.rs"
     "${PROJECT_SOURCE_DIR}/rust-toolchain.toml")
 
 function(aurixon_add_rust_archive out rust_target)

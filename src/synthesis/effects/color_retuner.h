@@ -2,6 +2,7 @@
 
 #include "fourier_transform.h"
 #include "rack_tone.h"
+#include "rust_dsp.h"
 #include <algorithm>
 #include <complex>
 
@@ -37,14 +38,25 @@ namespace vital {
           fade_ = -std::expm1(-1.0f / (rate * 0.018f));
         }
 
+        static_assert(sizeof(poly_float) == sizeof(float) * poly_float::kSize &&
+                      (poly_float::kSize == 4 || poly_float::kSize == 8), "Packed COLOR lanes required");
+        int start = 0;
+        const auto render_until = [&](int end) {
+          if (end > start)
+            aurixon_dsp_render_color(reinterpret_cast<const float*>(input + start),
+                                     reinterpret_cast<float*>(output + start),
+                                     reinterpret_cast<const float*>(amount + start), end - start,
+                                     poly_float::kSize, partials_.data(), partials_.size(), fade_);
+          start = end;
+        };
+
         for (int i = 0; i < samples; ++i) {
           const auto sample = input[i];
           const auto strength = utils::clamp(amount[i], 0.0f, 10.0f);
-          const auto blend = poly_float::min(strength, 1.0f);
-          const auto boost = strength - blend;
-          const bool boosting = boost[0] > 0.0f || boost[1] > 0.0f;
           if (strength[0] == 0.0f && strength[1] == 0.0f) {
+            render_until(i);
             output[i] = sample;
+            start = i + 1;
             if (running_) {
               const float saved_rate = rate_;
               reset();
@@ -67,8 +79,10 @@ namespace vital {
             accumulated_ = poly_float(0.0f);
             decimation_ = 0;
             if (++frames_ == kHop) {
+              // The frame that closes the analysis window uses the new coefficients.
+              render_until(i);
               if (silent_frames_ < kFftSize)
-                analyse(midi_mask, low, high, fine, boosting);
+                analyse(midi_mask, low, high, fine, strength[0] > 1.0f || strength[1] > 1.0f);
               else {
                 phase_valid_ = false;
                 for (auto& partial : partials_)
@@ -77,33 +91,8 @@ namespace vital {
               frames_ = 0;
             }
           }
-
-          poly_float correction(0.0f);
-          poly_float tuned_sum(0.0f);
-          for (auto& partial : partials_) {
-            if (!partial.active)
-              continue;
-            const auto& source = partial.source_phase;
-            const auto& target = partial.target_phase;
-            partial.i1 += (sample * source.real() - partial.i1) * partial.coefficient;
-            partial.q1 += (sample * -source.imag() - partial.q1) * partial.coefficient;
-            partial.i2 += (partial.i1 - partial.i2) * partial.coefficient;
-            partial.q2 += (partial.q1 - partial.q2) * partial.coefficient;
-            const auto change = partial.i2 * (target.real() - source.real()) -
-                                partial.q2 * (target.imag() - source.imag());
-            partial.level += (partial.goal - partial.level) * fade_;
-            const float gain = 2.0f * partial.level;
-            correction += change * gain;
-            if (boosting)
-              tuned_sum += (partial.i2 * target.real() - partial.q2 * target.imag()) * gain;
-            partial.source_phase *= partial.source_step;
-            partial.target_phase *= partial.target_step;
-            if (partial.goal == 0.0f && partial.level < 0.002f)
-              partial.active = false;
-          }
-          // Above unity, add more of the tuned signal without subtracting the source again.
-          output[i] = sample + correction * blend + tuned_sum * boost;
         }
+        render_until(samples);
       }
 
     private:
@@ -119,17 +108,17 @@ namespace vital {
         float power = 0.0f;
       };
 
-      struct Partial {
-        std::complex<float> source_phase { 1.0f }, target_phase { 1.0f };
-        std::complex<float> source_step { 1.0f }, target_step { 1.0f };
-        poly_float i1 { 0.0f }, q1 { 0.0f }, i2 { 0.0f }, q2 { 0.0f };
-        float frequency = 0.0f;
-        float coefficient = 0.0f;
-        float level = 0.0f;
-        float goal = 0.0f;
-        bool active = false;
-        bool assigned = false;
-      };
+      using Partial = AurixonColorPartial;
+
+      static void setComplex(float (&values)[2], std::complex<float> value) {
+        values[0] = value.real();
+        values[1] = value.imag();
+      }
+
+      static void normalizePhase(float (&values)[2]) {
+        const std::complex<float> phase(values[0], values[1]);
+        setComplex(values, phase / std::abs(phase));
+      }
 
       void analyse(int mask, float low, float high, float fine, bool include_in_tune) {
         const bool stereo = stereo_frames_ != 0;
@@ -228,15 +217,16 @@ namespace vital {
           }
           const float bandwidth = juce::jlimit(3.0f, 180.0f, frequency * 0.019f);
           best->coefficient = -std::expm1(-kTurn * bandwidth / rate_);
-          best->source_step = std::polar(1.0f, kTurn * frequency / rate_);
-          best->source_phase /= std::abs(best->source_phase);
+          const auto source_step = std::polar(1.0f, kTurn * frequency / rate_);
+          setComplex(best->source_step, source_step);
+          normalizePhase(best->source_phase);
           if (in_tune) {
-            best->target_step = best->source_step;
-            best->target_phase = best->source_phase;
+            setComplex(best->target_step, source_step);
+            std::copy_n(best->source_phase, 2, best->target_phase);
           }
           else {
-            best->target_step = std::polar(1.0f, kTurn * target / rate_);
-            best->target_phase /= std::abs(best->target_phase);
+            setComplex(best->target_step, std::polar(1.0f, kTurn * target / rate_));
+            normalizePhase(best->target_phase);
           }
           best->frequency = frequency;
           best->goal = 1.0f;

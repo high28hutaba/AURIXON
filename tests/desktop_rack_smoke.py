@@ -133,6 +133,29 @@ def check_scan(plugin, mapping):
     assert rms(scanning[:, released]) < 0.001, "Position scan did not release the note"
 
 
+def check_color_stereo(plugin, folder):
+    t = np.arange(RATE) / RATE
+    stereo = 1800 * np.sin(2 * np.pi * t[:, np.newaxis] * [278, 446])
+    with wave.open(str(folder / "detuned-stereo.wav"), "wb") as output:
+        output.setparams((2, 2, RATE, RATE, "NONE", "not compressed"))
+        output.writeframes(stereo.astype("<i2").tobytes())
+    mapping = folder / "detuned-stereo.sfz"
+    mapping.write_text("<region> key=60 sample=detuned-stereo.wav\n", encoding="ascii")
+    for block_size in (97, 256):
+        load_sfz(plugin, mapping, soundfont_destination=3, effect_slot_0=74, colorfx_on=1,
+                 colorfx_mix=10, colorfx_note=0, colorfx_scale=1, effect_chain_mix=1,
+                 effect_chain_bypass=0, voice_stereo=0)
+        audio = plugin([([0x90, 60, 112], 0.0)], duration=0.8, sample_rate=RATE,
+                       num_channels=2, buffer_size=block_size)[:, RATE // 3:]
+        assert np.isfinite(audio).all(), block_size
+        bins = np.fft.rfftfreq(audio.shape[1], 1 / RATE)
+        for channel, wanted in zip(audio, (293.66, 466.16)):
+            magnitudes = spectrum(channel)
+            heard = bins[np.argmax(magnitudes)]
+            assert abs(heard - wanted) < 4.0, (block_size, heard, wanted)
+    print("COLOR kept stereo channels separate at 1000% with two host block sizes.")
+
+
 def check_limiter(plugin, folder):
     tone(folder / "in-tune.wav", 392)
     mapping = folder / "limiter.sfz"
@@ -167,6 +190,7 @@ def main():
         )
         check_rack(plugin, flat)
         check_color_notes(plugin, root)
+        check_color_stereo(plugin, root)
         check_limiter(plugin, root)
         check_scan(plugin, fading)
     print("The rack effects, legacy slot mapping, and SoundFont hold/release passed.")

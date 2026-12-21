@@ -2,6 +2,8 @@
 
 use std::slice;
 
+mod color;
+
 #[cfg(target_arch = "x86")]
 use std::arch::x86 as simd_x86;
 #[cfg(target_arch = "x86_64")]
