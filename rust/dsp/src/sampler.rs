@@ -4,6 +4,8 @@
 use crate::{cubic_sum, cubic_weights};
 use std::slice;
 
+mod buffers;
+
 const SCAN: u32 = 1 << 0;
 const FORMANT: u32 = 1 << 1;
 const LOOP: u32 = 1 << 2;

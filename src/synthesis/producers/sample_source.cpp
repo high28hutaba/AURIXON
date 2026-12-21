@@ -24,243 +24,6 @@ namespace vital {
 
   namespace {
     const std::string kDefaultName = "White Noise";
-    const mono_float kUpsampleCoefficients[SampleSource::kNumUpsampleTaps] = {
-      -0.000159813115702086552469274316479186382f,
-      0.000225405365781280835058009159865832771f,
-      -0.000378616814007205900686342525673921955f,
-      0.000594907533596884547516525643118256994f,
-      -0.000890530515941817101682742574553230952f,
-      0.001284040046393844676508866342601322685f,
-      -0.001796543223638378920792302295694753411f,
-      0.002451862103068884121692683208948437823f,
-      -0.003276873018553504678107568537370752892f,
-      0.004302012661141991003987961050825106213f,
-      -0.005561976429934398571952591794342879439f,
-      0.007097105459677621741576558633823879063f,
-      -0.008955232561651555595050311353588767815f,
-      0.011195057708851860467369476737076183781f,
-      -0.013890548104646217864033275191104621626f,
-      0.017139719620821350365424962092220084742f,
-      -0.021077036318492142763503238711564335972f,
-      0.025897497908177177783350941808748757467f,
-      -0.03189749744607761616776997470878995955f,
-      0.039555400754278852160084056777122896165f,
-      -0.049699764879031965714162311087420675904f,
-      0.063901297378209126476278356676630210131f,
-      -0.08553732517833501081128133591846562922f,
-      0.123410206086688845061871688812971115112f,
-      -0.209837893291539345774765479291090741754f,
-      0.63582677174146173815216798175242729485f,
-      0.63582677174146173815216798175242729485f,
-      -0.209837893291539345774765479291090741754f,
-      0.123410206086688845061871688812971115112f,
-      -0.08553732517833501081128133591846562922f,
-      0.063901297378209126476278356676630210131f,
-      -0.049699764879031965714162311087420675904f,
-      0.039555400754278852160084056777122896165f,
-      -0.03189749744607761616776997470878995955f,
-      0.025897497908177177783350941808748757467f,
-      -0.021077036318492142763503238711564335972f,
-      0.017139719620821350365424962092220084742f,
-      -0.013890548104646217864033275191104621626f,
-      0.011195057708851860467369476737076183781f,
-      -0.008955232561651555595050311353588767815f,
-      0.007097105459677621741576558633823879063f,
-      -0.005561976429934398571952591794342879439f,
-      0.004302012661141991003987961050825106213f,
-      -0.003276873018553504678107568537370752892f,
-      0.002451862103068884121692683208948437823f,
-      -0.001796543223638378920792302295694753411f,
-      0.001284040046393844676508866342601322685f,
-      -0.000890530515941817101682742574553230952f,
-      0.000594907533596884547516525643118256994f,
-      -0.000378616814007205900686342525673921955f,
-      0.000225405365781280835058009159865832771f,
-      -0.000159813115702086552469274316479186382f
-    };
-
-    const mono_float kDownsampleCoefficients[SampleSource::kNumDownsampleTaps] = {
-      -0.0013796309221920304f,
-      -0.0008322130675804714f,
-      0.0030100376204235577f,
-      0.00666031332700994f,
-      0.0040620073330527315f,
-      -0.003019073425031439f,
-      -0.004450269579432283f,
-      0.0030526281279541555f,
-      0.007614361286489334f,
-      -0.000546514301955849f,
-      -0.010099270019478761f,
-      -0.003465846383906444f,
-      0.011760981765402261f,
-      0.009402148654924303f,
-      -0.011429260748035207f,
-      -0.016935843679984037f,
-      0.008026778073943279f,
-      0.025557280950428782f,
-      -0.0002093220301655805f,
-      -0.03448379812688787f,
-      -0.013983156365753766f,
-      0.04279770831566429f,
-      0.03889228625534586f,
-      -0.049566024787935245f,
-      -0.09025827224454164f,
-      0.05398926693924448f,
-      0.31285587793730246f,
-      0.4444714418837066f,
-      0.31285587793730246f,
-      0.05398926693924448f,
-      -0.09025827224454164f,
-      -0.049566024787935245f,
-      0.03889228625534586f,
-      0.04279770831566429f,
-      -0.013983156365753766f,
-      -0.03448379812688787f,
-      -0.0002093220301655805f,
-      0.025557280950428782f,
-      0.008026778073943279f,
-      -0.016935843679984037f,
-      -0.011429260748035207f,
-      0.009402148654924303f,
-      0.011760981765402261f,
-      -0.003465846383906444f,
-      -0.010099270019478761f,
-      -0.000546514301955849f,
-      0.007614361286489334f,
-      0.0030526281279541555f,
-      -0.004450269579432283f,
-      -0.003019073425031439f,
-      0.0040620073330527315f,
-      0.00666031332700994f,
-      0.0030100376204235577f,
-      -0.0008322130675804714f,
-      -0.0013796309221920304f
-    };
-
-    force_inline mono_float getFilteredSample(const mono_float* buffer, int index, int size) {
-      int radius = SampleSource::kNumDownsampleTaps / 2;
-      int start = std::max(0, index - radius);
-      int end = std::min(size - 1, index + radius);
-      mono_float total = 0.0f;
-      for (int i = start; i <= end; ++i) {
-        mono_float coefficient = kDownsampleCoefficients[i - index + radius];
-        total += coefficient *  buffer[i];
-      }
-      return total;
-    }
-
-    force_inline mono_float getFilteredLoopSample(const mono_float* buffer, int index, int size) {
-      int radius = SampleSource::kNumDownsampleTaps / 2;
-      int start = index - radius;
-      int end = index + radius;
-      mono_float total = 0.0f;
-      for (int i = start; i <= end; ++i) {
-        int buffer_index = (i + size * radius) % size;
-        mono_float coefficient = kDownsampleCoefficients[i - index + radius];
-        total += coefficient * buffer[buffer_index];
-      }
-      return total;
-    }
-
-
-    force_inline mono_float getInterpolatedSample(const mono_float* buffer, int index, int size) {
-      int radius = SampleSource::kNumUpsampleTaps / 2;
-      int start = std::max(0, index - radius + 1);
-      int end = std::min(size - 1, index + radius);
-      mono_float total = 0.0f;
-      for (int i = start; i <= end; ++i) {
-        int coefficient_index = i - index + radius - 1;
-        VITAL_ASSERT(coefficient_index >= 0 && coefficient_index < SampleSource::kNumUpsampleTaps);
-        mono_float coefficient = kUpsampleCoefficients[coefficient_index];
-        total += coefficient * buffer[i];
-      }
-      return total;
-    }
-
-    void upsample(const mono_float* original, mono_float* dest, int original_size, int dest_size) {
-      for (int i = 0; i < original_size; ++i) {
-        float value1 = original[i];
-        float value2 = getInterpolatedSample(original, i, original_size);
-        dest[2 * i] = value1;
-        dest[2 * i + 1] = value2;
-      }
-    }
-
-    void downsample(const mono_float* original, mono_float* dest, int original_size, int dest_size) {
-      for (int i = 0; i < dest_size; ++i)
-        dest[i] = getFilteredSample(original, 2 * i, original_size);
-    }
-
-    void downsampleLoop(const mono_float* original, mono_float* dest, int original_size, int dest_size) {
-      for (int i = 0; i < dest_size; ++i)
-        dest[i] = getFilteredLoopSample(original, 2 * i, original_size);
-    }
-
-    void createBandLimitedBuffers(std::vector<std::unique_ptr<mono_float[]>>& destination,
-                                  std::vector<std::unique_ptr<mono_float[]>>& loop_destination,
-                                  const mono_float* buffer, int size) {
-      destination.push_back(std::make_unique<mono_float[]>(size + 2 * Sample::kBufferSamples));
-      loop_destination.push_back(std::make_unique<mono_float[]>(size + 2 * Sample::kBufferSamples));
-
-      mono_float* play_buffer = destination.back().get();
-      mono_float* loop_buffer = loop_destination.back().get();
-      memcpy(play_buffer + Sample::kBufferSamples, buffer, size * sizeof(mono_float));
-      memcpy(loop_buffer + Sample::kBufferSamples, buffer, size * sizeof(mono_float));
-
-      for (int i = 0; i < Sample::kBufferSamples; ++i) {
-        play_buffer[i] = 0.0f;
-        play_buffer[size + Sample::kBufferSamples + i] = 0.0f;
-
-        loop_buffer[i] = loop_buffer[size + i];
-        loop_buffer[size + Sample::kBufferSamples + i] = loop_buffer[Sample::kBufferSamples + i];
-      }
-
-      int current_size = size;
-      for (int i = 0; i < Sample::kUpsampleTimes; ++i) {
-        int upsampled_size = current_size * 2;
-        int num_samples = upsampled_size + 2 * Sample::kBufferSamples;
-        destination.insert(destination.begin(), std::make_unique<mono_float[]>(num_samples));
-        loop_destination.insert(loop_destination.begin(), std::make_unique<mono_float[]>(num_samples));
-
-        mono_float* next_buffer = destination.front().get();
-        mono_float* next_loop_buffer = loop_destination.front().get();
-
-        upsample(play_buffer + Sample::kBufferSamples, next_buffer + Sample::kBufferSamples,
-                 current_size, upsampled_size);
-        memcpy(next_loop_buffer, next_buffer, num_samples * sizeof(mono_float));
-        current_size = upsampled_size;
-      }
-
-      play_buffer = destination.back().get();
-      loop_buffer = loop_destination.back().get();
-      current_size = size;
-
-      while (current_size >= Sample::kMinSize) {
-        int next_size = (current_size + 1) / 2;
-        destination.push_back(std::make_unique<mono_float[]>(next_size + 2 * Sample::kBufferSamples));
-        loop_destination.push_back(std::make_unique<mono_float[]>(next_size + 2 * Sample::kBufferSamples));
-
-        mono_float* next_buffer = destination.back().get();
-        mono_float* next_loop_buffer = loop_destination.back().get();
-
-        downsample(play_buffer + Sample::kBufferSamples, next_buffer + Sample::kBufferSamples,
-                   current_size, next_size);
-        downsampleLoop(loop_buffer + Sample::kBufferSamples, next_loop_buffer + Sample::kBufferSamples,
-                       current_size, next_size);
-
-        for (int i = 0; i < Sample::kBufferSamples; ++i) {
-          next_buffer[i] = 0.0f;
-          next_buffer[next_size + Sample::kBufferSamples + i] = 0.0f;
-
-          next_loop_buffer[i] = loop_buffer[next_size + i];
-          next_loop_buffer[next_size + Sample::kBufferSamples + i] = next_loop_buffer[Sample::kBufferSamples + i];
-        }
-
-        play_buffer = next_buffer;
-        loop_buffer = next_loop_buffer;
-        current_size = next_size;
-      }
-    }
   }
 
   Sample::Sample() : name_(kDefaultName), current_data_(nullptr), active_audio_data_(nullptr) {
@@ -275,7 +38,7 @@ namespace vital {
     size = std::min(size, kMaxSize);
     std::unique_ptr<SampleData> old_data = std::move(data_);
     data_ = std::make_unique<SampleData>(size, sample_rate, false);
-    createBandLimitedBuffers(data_->left_buffers, data_->left_loop_buffers, buffer, size);
+    data_->left.load(buffer, size);
 
     current_data_ = data_.get();
     while (old_data && active_audio_data_.load() == old_data.get())
@@ -285,8 +48,8 @@ namespace vital {
   void Sample::loadSample(const mono_float* left_buffer, const mono_float* right_buffer, int size, int sample_rate) {
     std::unique_ptr<SampleData> old_data = std::move(data_);
     data_ = std::make_unique<SampleData>(size, sample_rate, true);
-    createBandLimitedBuffers(data_->left_buffers, data_->left_loop_buffers, left_buffer, size);
-    createBandLimitedBuffers(data_->right_buffers, data_->right_loop_buffers, right_buffer, size);
+    data_->left.load(left_buffer, size);
+    data_->right.load(right_buffer, size);
 
     current_data_ = data_.get();
     while (old_data && active_audio_data_.load() == old_data.get())
@@ -294,7 +57,7 @@ namespace vital {
   }
 
   float Sample::detectRootNote() {
-    const auto* samples = data_->left_buffers[kUpsampleTimes].get() + kBufferSamples;
+    const auto* samples = data_->left.levels[kUpsampleTimes].play + kBufferSamples;
     const float root = aurixon_dsp_sample_detect_root(samples, data_->length, data_->sample_rate);
     if (root != -1.0f)
       data_->root_midi.store(root);
@@ -321,11 +84,11 @@ namespace vital {
     if (root_midi >= 0.0f)
       data["root_midi"] = root_midi;
     std::unique_ptr<int16_t[]> pcm_data = std::make_unique<int16_t[]>(data_->length);
-    utils::floatToPcmData(pcm_data.get(), data_->left_buffers[kUpsampleTimes].get(), data_->length);
+    utils::floatToPcmData(pcm_data.get(), data_->left.levels[kUpsampleTimes].play, data_->length);
     String encoded = Base64::toBase64(pcm_data.get(), sizeof(int16_t) * data_->length);
     data["samples"] = encoded.toStdString();
     if (data_->stereo) {
-      utils::floatToPcmData(pcm_data.get(), data_->right_buffers[kUpsampleTimes].get(), data_->length);
+      utils::floatToPcmData(pcm_data.get(), data_->right.levels[kUpsampleTimes].play, data_->length);
       String encoded_stereo = Base64::toBase64(pcm_data.get(), sizeof(int16_t) * data_->length);
       data["samples_stereo"] = encoded_stereo.toStdString();
     }

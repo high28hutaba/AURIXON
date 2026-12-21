@@ -12,6 +12,7 @@ set(aurixon_rust_inputs
     "${aurixon_rust_crate}/src/oscillator.rs"
     "${aurixon_rust_crate}/src/oscillator/sse.rs"
     "${aurixon_rust_crate}/src/sampler.rs"
+    "${aurixon_rust_crate}/src/sampler/buffers.rs"
     "${aurixon_rust_crate}/src/tone.rs"
     "${PROJECT_SOURCE_DIR}/rust-toolchain.toml")
 

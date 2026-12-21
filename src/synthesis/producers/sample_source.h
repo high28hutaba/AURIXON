@@ -32,6 +32,18 @@ namespace vital {
       static constexpr int kBufferSamples = 4;
       static constexpr int kMinSize = 4;
 
+      struct Channel {
+        std::unique_ptr<AurixonSampleBuffers, decltype(&aurixon_sample_buffers_destroy)>
+            buffers { nullptr, aurixon_sample_buffers_destroy };
+        const AurixonSampleLevel* levels = nullptr;
+        std::size_t count = 0;
+
+        void load(const mono_float* samples, int size) {
+          buffers.reset(aurixon_sample_buffers_create(samples, size));
+          levels = aurixon_sample_buffers_levels(buffers.get(), &count);
+        }
+      };
+
       struct SampleData {
         SampleData(int l, int sr, bool s) : length(l), sample_rate(sr), stereo(s) { }
         
@@ -39,10 +51,8 @@ namespace vital {
         int sample_rate;
         bool stereo;
         std::atomic<float> root_midi { -1.0f };
-        std::vector<std::unique_ptr<mono_float[]>> left_buffers;
-        std::vector<std::unique_ptr<mono_float[]>> left_loop_buffers;
-        std::vector<std::unique_ptr<mono_float[]>> right_buffers;
-        std::vector<std::unique_ptr<mono_float[]>> right_loop_buffers;
+        Channel left;
+        Channel right;
 
         JUCE_LEAK_DETECTOR(SampleData)
       };
@@ -66,40 +76,38 @@ namespace vital {
       force_inline int activeLength() const { return active_audio_data_.load()->length * (1 << kUpsampleTimes); }
       force_inline int activeSampleRate() const { return active_audio_data_.load()->sample_rate; }
 
-      force_inline const mono_float* buffer() const { return current_data_.load()->left_buffers[kUpsampleTimes].get() + 1; }
+      force_inline const mono_float* buffer() const { return current_data_.load()->left.levels[kUpsampleTimes].play + 1; }
       void init();
 
       int getActiveIndex(mono_float delta) {
         int octaves = utils::ilog2(std::max<int>(delta, 1));
-        return std::min(octaves, (int)active_audio_data_.load()->left_buffers.size() - 1);
+        return std::min(octaves, (int)active_audio_data_.load()->left.count - 1);
       }
 
       force_inline const mono_float* getActiveLeftBuffer(int index) {
-        VITAL_ASSERT(index >= 0 && index < active_audio_data_.load()->left_buffers.size());
-
-        return active_audio_data_.load()->left_buffers[index].get();
+        const Channel& channel = active_audio_data_.load()->left;
+        VITAL_ASSERT(index >= 0 && index < channel.count);
+        return channel.levels[index].play;
       }
 
       force_inline const mono_float* getActiveLeftLoopBuffer(int index) {
-        VITAL_ASSERT(index >= 0 && index < active_audio_data_.load()->left_loop_buffers.size());
-
-        return active_audio_data_.load()->left_loop_buffers[index].get();
+        const Channel& channel = active_audio_data_.load()->left;
+        VITAL_ASSERT(index >= 0 && index < channel.count);
+        return channel.levels[index].looping;
       }
 
       force_inline const mono_float* getActiveRightBuffer(int index) {
-        if (active_audio_data_.load()->stereo) {
-          VITAL_ASSERT(index >= 0 && index < active_audio_data_.load()->right_buffers.size());
-          return active_audio_data_.load()->right_buffers[index].get();
-        }
-        return getActiveLeftBuffer(index);
+        const SampleData* data = active_audio_data_.load();
+        const Channel& channel = data->stereo ? data->right : data->left;
+        VITAL_ASSERT(index >= 0 && index < channel.count);
+        return channel.levels[index].play;
       }
 
       force_inline const mono_float* getActiveRightLoopBuffer(int index) {
-        if (active_audio_data_.load()->stereo) {
-          VITAL_ASSERT(index >= 0 && index < active_audio_data_.load()->right_loop_buffers.size());
-          return active_audio_data_.load()->right_loop_buffers[index].get();
-        }
-        return getActiveLeftLoopBuffer(index);
+        const SampleData* data = active_audio_data_.load();
+        const Channel& channel = data->stereo ? data->right : data->left;
+        VITAL_ASSERT(index >= 0 && index < channel.count);
+        return channel.levels[index].looping;
       }
 
       void markUsed() {
@@ -129,9 +137,6 @@ namespace vital {
       static constexpr mono_float kMaxTranspose = 96.0f;
       static constexpr mono_float kMinTranspose = -96.0f;
       static constexpr mono_float kMaxAmplitude = 1.41421356237f;
-
-      static constexpr int kNumDownsampleTaps = 55;
-      static constexpr int kNumUpsampleTaps = 52;
 
       enum {
         kReset,

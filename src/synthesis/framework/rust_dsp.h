@@ -6,6 +6,11 @@
 
 struct AurixonColorRetuner;
 struct AurixonFrequencyShifter;
+struct AurixonSampleBuffers;
+struct AurixonSampleLevel {
+  const float* play;
+  const float* looping;
+};
 struct AurixonColorSettings {
   float rate;
   float low;
@@ -113,6 +118,10 @@ extern "C" {
                                    AurixonSampleBlock block, const float* level, float* raw,
                                    float* output, float* phases) noexcept;
   float aurixon_dsp_sample_detect_root(const float* samples, std::size_t length, std::uint32_t rate) noexcept;
+  AurixonSampleBuffers* aurixon_sample_buffers_create(const float* samples, std::size_t length) noexcept;
+  const AurixonSampleLevel* aurixon_sample_buffers_levels(const AurixonSampleBuffers* buffers,
+                                                        std::size_t* count) noexcept;
+  void aurixon_sample_buffers_destroy(AurixonSampleBuffers* buffers) noexcept;
   void aurixon_dsp_oscillator_render(const AurixonOscBlock* block, const AurixonOscMix* mix,
                                      float* output) noexcept;
   float aurixon_host_parameter_normalize(float value, float min, float span, bool wave_drive) noexcept;
