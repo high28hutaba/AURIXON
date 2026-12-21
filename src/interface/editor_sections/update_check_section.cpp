@@ -311,16 +311,36 @@ namespace {
     return !stop() && total == file.bytes && hash.hex().equalsIgnoreCase(file.hash);
   }
 
+  bool isFactoryLink(const File& file) {
+#if JUCE_WINDOWS
+    const auto& full_path = file.getFullPathName();
+    const auto path = full_path.toWideCharPointer();
+    const DWORD attributes = GetFileAttributesW(path);
+    if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+      return false;
+
+    WIN32_FIND_DATAW entry {};
+    const auto handle = FindFirstFileW(path, &entry);
+    if (handle == INVALID_HANDLE_VALUE)
+      return true;
+    FindClose(handle);
+    // Cloud storage placeholders can be reparse points without redirecting the path.
+    return IsReparseTagNameSurrogate(entry.dwReserved0);
+#else
+    return file.isSymbolicLink();
+#endif
+  }
+
   bool installedFactoryFileMatches(const File& root, const FactoryFile& file, const std::function<bool()>& stop) {
     const auto location = root.getChildFile(file.path);
-    if (!location.existsAsFile() || location.getSize() != file.bytes || location.isSymbolicLink())
+    if (!location.existsAsFile() || location.getSize() != file.bytes || isFactoryLink(location))
       return false;
     FileInputStream stream(location);
     return stream.openedOk() && factoryBlobMatches(stream, file, stop);
   }
 
   bool factoryMatches(const File& root, const FactoryInventory& inventory, const std::function<bool()>& stop) {
-    if (root.exists() && root.isSymbolicLink())
+    if (isFactoryLink(root))
       return false;
     std::set<String> paths;
     for (const auto& item : inventory.files) {
@@ -379,24 +399,26 @@ namespace {
     return false;
   }
 
-  bool installFactoryInventory(const File& root, const FactoryInventory& inventory,
-                               const std::function<bool()>& stop,
-                               const std::function<void(int)>& progress) {
-    if (inventory.files.empty() || root.createDirectory().failed())
-      return false;
+  Result installFactoryInventory(const File& root, const FactoryInventory& inventory,
+                                 const std::function<bool()>& stop,
+                                 const std::function<void(int)>& progress) {
+    if (inventory.files.empty())
+      return Result::fail("Could not read the Factory file list from GitHub. Try again.");
+    if (root.createDirectory().failed())
+      return Result::fail("Could not create the AURIXON data folder. Check write access.");
     const auto installed = root.getChildFile("Factory");
-    if (installed.exists() && installed.isSymbolicLink())
-      return false;
+    if (isFactoryLink(installed))
+      return Result::fail("Factory points to another folder. Choose a local Factory folder.");
     const auto staging = root.getChildFile(".factory-staging-" + Uuid().toString());
     if (staging.createDirectory().failed())
-      return false;
+      return Result::fail("Could not prepare the Factory folder. Check write access and free space.");
     for (const auto& file : inventory.files) {
       if (staging.getChildFile(file.path).getParentDirectory().createDirectory().failed()) {
         staging.deleteRecursively();
-        return false;
+        return Result::fail("Could not prepare the Factory folder. Check write access and free space.");
       }
     }
-    std::atomic<size_t> next { 0 }, done { 0 };
+    std::atomic<size_t> next { 0 }, done { 0 }, failed_file { inventory.files.size() };
     std::atomic<bool> failed { false };
     const auto cancelled = [&] { return failed.load() || stop(); };
     std::array<std::future<void>, 5> workers;
@@ -408,6 +430,9 @@ namespace {
             if (index >= inventory.files.size())
               return;
             if (!fetchFactoryFile(inventory, inventory.files[index], installed, staging, cancelled)) {
+              size_t no_failure = inventory.files.size();
+              if (!cancelled())
+                failed_file.compare_exchange_strong(no_failure, index);
               failed.store(true);
               return;
             }
@@ -427,18 +452,24 @@ namespace {
     }
     if (cancelled() || !factoryMatches(staging, inventory, stop)) {
       staging.deleteRecursively();
-      return false;
+      if (stop())
+        return Result::fail("Factory installation was cancelled.");
+      const auto index = failed_file.load();
+      if (index < inventory.files.size())
+        return Result::fail("Could not transfer or verify " +
+                            inventory.files[index].path.fromLastOccurrenceOf("/", false, false) + ".");
+      return Result::fail("Could not verify the downloaded Factory library. Try again.");
     }
 
     InterProcessLock factory_lock("AURIXON Factory Installation");
     if (!factory_lock.enter(10000)) {
       staging.deleteRecursively();
-      return false;
+      return Result::fail("AURIXON is already installing Factory content. Try again shortly.");
     }
-    if (cancelled() || installed.isSymbolicLink()) {
+    if (cancelled() || isFactoryLink(installed)) {
       factory_lock.exit();
       staging.deleteRecursively();
-      return false;
+      return Result::fail("The Factory folder changed during installation. Try again.");
     }
     const auto previous = root.getNonexistentChildFile(".factory-previous", "", true);
     const bool had_previous = installed.exists();
@@ -450,10 +481,11 @@ namespace {
 #endif
     };
     bool installed_ok = false;
+    bool restored = true;
     if (!had_previous || move(installed, previous)) {
       installed_ok = move(staging, installed);
       if (!installed_ok && had_previous)
-        move(previous, installed);
+        restored = move(previous, installed);
     }
     if (installed_ok) {
       // Directory moves are atomic on the same drive. A different TEMP drive is
@@ -469,7 +501,11 @@ namespace {
     else
       staging.deleteRecursively();
     factory_lock.exit();
-    return installed_ok;
+    if (installed_ok)
+      return Result::ok();
+    if (!restored)
+      return Result::fail("Could not restore Factory. The previous library is in " + previous.getFileName() + ".");
+    return Result::fail("Could not replace Factory. Check that the folder is writable and try again.");
   }
 
 #endif
@@ -572,7 +608,7 @@ bool aurixonInstallFactoryContent(const juce::File& root) {
   const auto stop = [] { return false; };
   return !inventory.files.empty() &&
          (factoryMatches(root.getChildFile("Factory"), inventory, stop) ||
-          installFactoryInventory(root, inventory, stop, [](int) {}));
+          installFactoryInventory(root, inventory, stop, [](int) {}).wasOk());
 }
 #endif
 
@@ -657,13 +693,13 @@ void UpdateCheckSection::downloadRelease() {
 #if JUCE_WINDOWS || AURIXON_PORTABLE_FACTORY
   if (repairing_factory_.load()) {
     const auto inventory = readFactoryInventory();
-    const bool installed = installFactoryInventory(LoadSave::getDataDirectory(), inventory,
+    const auto installed = installFactoryInventory(LoadSave::getDataDirectory(), inventory,
         [this] { return threadShouldExit(); }, [this](int percent) {
           if (progress_.exchange(percent) != percent)
             triggerAsyncUpdate();
         });
-    report(installed ? State::current : State::error,
-           installed ? "Factory library updated." : "Factory download or verification failed.");
+    report(installed.wasOk() ? State::current : State::error,
+           installed.wasOk() ? "Factory library updated." : installed.getErrorMessage());
     return;
   }
 #endif

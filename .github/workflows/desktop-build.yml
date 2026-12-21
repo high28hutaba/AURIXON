@@ -191,6 +191,26 @@ jobs:
             python "tests/$test" $plugin
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - name: Test a clean Factory install and repair on Windows
+        timeout-minutes: 10
+        run: |
+          $storage = Join-Path $env:RUNNER_TEMP 'AURIXON Factory test'
+          New-Item -ItemType Directory -Path "$storage/User" -Force | Out-Null
+          Set-Content -LiteralPath "$storage/User/sentinel" -Value 'user data'
+          $app = Resolve-Path 'plugin/builds/vs17/x64/Release/Standalone Plugin/AURIXON.exe'
+          function Install-Factory {
+            $process = Start-Process -FilePath $app.Path -ArgumentList "--install-factory `"$storage`"" -WindowStyle Hidden -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "Factory install exited with $($process.ExitCode)." }
+          }
+          Install-Factory
+          $preset = Get-ChildItem -LiteralPath "$storage/Factory/Presets" -File -Filter '*.aurixon' |
+            Select-Object -First 1
+          if (!$preset -or $preset.Length -eq 0) { throw 'Factory installed without any presets.' }
+          $digest = (Get-FileHash -LiteralPath $preset.FullName).Hash
+          Set-Content -LiteralPath $preset.FullName -Value 'bad preset'
+          Install-Factory
+          if ((Get-FileHash -LiteralPath $preset.FullName).Hash -ne $digest) { throw 'Factory repair failed.' }
+          if ((Get-Content -LiteralPath "$storage/User/sentinel") -ne 'user data') { throw 'User data changed.' }
       - name: Package Windows development build
         run: |
           $source = 'plugin/builds/vs17/x64/Release'
