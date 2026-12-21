@@ -146,6 +146,10 @@ struct AurixonEditorPanels {
   AurixonEditorRect wheels, macros, keyboard, browser;
 };
 
+struct AurixonVoiceRackLayout {
+  AurixonEditorRect viewport, add_module, scrollbar;
+};
+
 extern "C" {
   void aurixon_host_process_block(double* clock, AurixonHostTransport input, void* context,
                                   void (*begin)(void*, double, std::int32_t),
@@ -155,6 +159,9 @@ extern "C" {
   AurixonEditorFrame aurixon_editor_fit(std::int32_t width, std::int32_t height, float display_scale,
                                       std::int32_t reference_width, std::int32_t reference_height) noexcept;
   AurixonEditorPanels aurixon_editor_panels(const AurixonEditorFrame* frame, AurixonEditorMetrics metrics) noexcept;
+  AurixonVoiceRackLayout aurixon_editor_voice_rack(std::int32_t width, std::int32_t height,
+                                                 std::int32_t padding, std::int32_t gutter,
+                                                 std::int32_t shadow_width, std::int32_t oscillator_height) noexcept;
   void aurixon_dsp_accumulate_voice(float* destination, const float* source, std::size_t length,
                                   bool first) noexcept;
   void aurixon_dsp_fold_voices(float* buffer, std::size_t length) noexcept;

@@ -22,6 +22,7 @@
 #include "note_section.h"
 #include "oscillator_section.h"
 #include "producers_module.h"
+#include "rust_dsp.h"
 #include "synth_oscillator.h"
 #include "open_gl_image.h"
 #include "sample_section.h"
@@ -67,8 +68,6 @@ class VoiceRackAddButton : public OpenGlToggleButton {
 class SynthesisContainer : public SynthSection {
   public:
     SynthesisContainer(String name) : SynthSection(name) { }
-    void registerRackControl(OpenGlComponent* component) { addOpenGlComponent(component); }
-
     void paintBackground(Graphics& g) override {
       g.fillAll(findColour(Skin::kBackground, true));
       paintChildrenShadows(g);
@@ -171,10 +170,9 @@ SynthesisInterface::SynthesisInterface(Authentication* auth,
   add_module_->setUiButton(true);
   add_module_->setText("+  ADD MODULE");
   add_module_->onClick = [this] { showAddModule(); };
-  container_->addAndMakeVisible(add_module_.get());
-  container_->registerRackControl(add_module_->getGlComponent());
-
   addSubSection(container_.get(), false);
+  addAndMakeVisible(add_module_.get());
+  addOpenGlComponent(add_module_->getGlComponent());
 
   scroll_bar_ = std::make_unique<OpenGlScrollBar>();
   scroll_bar_->setShrinkLeft(true);
@@ -231,15 +229,17 @@ void SynthesisInterface::resized() {
   int shadow_width = getComponentShadowWidth();
 
   const int previous_scroll = viewport_->getViewPositionY();
-  int viewport_width = getWidth() - large_padding + shadow_width;
-  viewport_->setBounds(0, 0, viewport_width, getHeight());
-
-  int width = jmax(1, viewport_->getWidth() - padding);
   const int oscillator_margin = oscillators_[0]->findValue(Skin::kWidgetMargin);
   const int oscillator_height = jmax(1, 2 * (int)oscillators_[0]->getKnobSectionHeight() - oscillator_margin);
-  const int add_height = std::max(28, oscillator_height / 2);
-  add_module_->setBounds(0, 0, width, add_height);
-  int note_y = add_height + padding;
+  const auto layout = aurixon_editor_voice_rack(getWidth(), getHeight(), padding, large_padding,
+                                              shadow_width, oscillator_height);
+  const auto bounds = [](AurixonEditorRect rect) {
+    return Rectangle<int>(rect.x, rect.y, rect.width, rect.height);
+  };
+  viewport_->setBounds(bounds(layout.viewport));
+  add_module_->setBounds(bounds(layout.add_module));
+
+  int note_y = 0;
   for (int position = 0; position < kVoiceRackSize; ++position) {
     const int slot = displaySlot(position);
     SynthSection* module = moduleAt(slot);
@@ -248,14 +248,14 @@ void SynthesisInterface::resized() {
     const int factor = slot < kArpSlot ? 4 : slot < kScaleSlot ? 2 : 1;
     const int height = slot < kFilterStart || slot >= kSoundFontSlot ? oscillator_height :
                          std::max(1, factor * (int)module->getKnobSectionHeight());
-    module->setBounds(0, note_y, width, height);
+    module->setBounds(0, note_y, layout.add_module.width, height);
     note_y += height + padding;
   }
 
   content_height_ = note_y;
   container_->setSize(viewport_->getWidth(), content_height_);
 
-  scroll_bar_->setBounds(getWidth() - large_padding + 1, 0, large_padding - 2, getHeight());
+  scroll_bar_->setBounds(bounds(layout.scrollbar));
   scroll_bar_->setColor(findColour(Skin::kBodyText, true).withAlpha(0.45f));
   // The GL quad is registered with this section, so it lives in this section's
   // coordinate space and has to be placed here instead of in ScrollBar::resized.
@@ -328,7 +328,8 @@ void SynthesisInterface::initOpenGlComponents(OpenGlWrapper& open_gl) {
 void SynthesisInterface::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) {
   ScopedLock lock(open_gl_critical_section_);
 
-  if (background_.getImageWidth() > 0 && container_->getWidth() > 0 &&
+  if (background_.getImageWidth() > 0 && container_->getWidth() > 0 && content_height_ > 0 &&
+      viewport_->getHeight() > 0 &&
       OpenGlComponent::setViewPort(viewport_.get(), open_gl)) {
     // Clip the texture to the intersection of the rack content and the viewport.
     OpenGlComponent::setScissor(container_.get(), open_gl);
@@ -337,7 +338,7 @@ void SynthesisInterface::renderOpenGlComponents(OpenGlWrapper& open_gl, bool ani
     int mult = getPixelMultiple();
     float width_ratio = image_width / (container_->getWidth() * mult);
     float height_ratio = image_height / (viewport_->getHeight() * mult);
-    float y_offset = (2.0f * viewport_->getViewPositionY()) / jmax(1, getHeight());
+    float y_offset = (2.0f * viewport_->getViewPositionY()) / viewport_->getHeight();
 
     background_.setTopLeft(-1.0f, 1.0f + y_offset);
     background_.setTopRight(-1.0f + 2.0f * width_ratio, 1.0f + y_offset);
@@ -607,6 +608,6 @@ void SynthesisInterface::showAddModule() {
   full->showRackMenu("Add voice module", items, [this](int slot) {
     setModuleSlot(slot, true);
     if (auto* component = moduleAt(slot))
-      scrollBy(component->getY() - viewport_->getViewPositionY() - add_module_->getHeight());
+      scrollBy(component->getY() - viewport_->getViewPositionY());
   });
 }

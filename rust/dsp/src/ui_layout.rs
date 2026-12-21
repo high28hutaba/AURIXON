@@ -49,6 +49,40 @@ struct Panels {
     browser: Rect,
 }
 
+#[repr(C)]
+struct VoiceRackLayout {
+    viewport: Rect,
+    add_module: Rect,
+    scrollbar: Rect,
+}
+
+#[no_mangle]
+extern "C" fn aurixon_editor_voice_rack(
+    width: i32,
+    height: i32,
+    padding: i32,
+    gutter: i32,
+    shadow_width: i32,
+    oscillator_height: i32,
+) -> VoiceRackLayout {
+    let viewport_width = (width - gutter + shadow_width).clamp(0, width);
+    let row_width = (viewport_width - padding).max(0);
+    let footer_height = (oscillator_height / 4).max(28).min(height);
+    let footer_y = height - footer_height;
+    let viewport_height = (footer_y - padding).max(0);
+
+    VoiceRackLayout {
+        viewport: rect(0, 0, viewport_width, viewport_height),
+        add_module: rect(0, footer_y, row_width, footer_height),
+        scrollbar: rect(
+            (width - gutter + 1).clamp(0, width),
+            0,
+            (gutter - 2).max(0).min(width),
+            viewport_height,
+        ),
+    }
+}
+
 #[no_mangle]
 extern "C" fn aurixon_editor_fit(
     width: i32,
@@ -156,6 +190,26 @@ extern "C" fn aurixon_editor_panels(frame: &Frame, metrics: Metrics) -> Panels {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_rack_footer_is_separate_from_scrollable_rows_at_each_size() {
+        for (width, height, padding, gutter, shadow, row_height, footer) in
+            [(350, 360, 3, 5, 1, 70, 28), (705, 733, 5, 10, 2, 140, 35)]
+        {
+            let layout =
+                aurixon_editor_voice_rack(width, height, padding, gutter, shadow, row_height);
+            assert_eq!(layout.viewport.width, width - gutter + shadow);
+            assert_eq!(layout.viewport.height + padding, layout.add_module.y);
+            assert_eq!(layout.add_module.width, layout.viewport.width - padding);
+            assert_eq!(layout.add_module.height, footer);
+            assert_eq!(layout.add_module.y + layout.add_module.height, height);
+            assert_eq!(layout.scrollbar.height, layout.viewport.height);
+        }
+
+        let tiny = aurixon_editor_voice_rack(6, 8, 3, 10, 2, 70);
+        assert_eq!(tiny.viewport, rect(0, 0, 0, 0));
+        assert_eq!(tiny.add_module, rect(0, 0, 0, 8));
+    }
 
     #[test]
     fn editor_routes_keep_the_same_gutters_and_keyboard_start() {
