@@ -7,6 +7,7 @@ set(aurixon_rust_inputs
     "${aurixon_rust_crate}/Cargo.lock"
     "${aurixon_rust_crate}/src/lib.rs"
     "${aurixon_rust_crate}/src/color.rs"
+    "${aurixon_rust_crate}/src/fft.rs"
     "${aurixon_rust_crate}/src/host_value.rs"
     "${aurixon_rust_crate}/src/notes.rs"
     "${aurixon_rust_crate}/src/oscillator.rs"
@@ -14,6 +15,7 @@ set(aurixon_rust_inputs
     "${aurixon_rust_crate}/src/oscillator/spectral.rs"
     "${aurixon_rust_crate}/src/sampler.rs"
     "${aurixon_rust_crate}/src/sampler/buffers.rs"
+    "${aurixon_rust_crate}/src/spectrum_display.rs"
     "${aurixon_rust_crate}/src/tone.rs"
     "${PROJECT_SOURCE_DIR}/rust-toolchain.toml")
 

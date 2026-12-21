@@ -3,10 +3,12 @@
 use std::slice;
 
 mod color;
+mod fft;
 mod host_value;
 mod notes;
 mod oscillator;
 mod sampler;
+mod spectrum_display;
 mod tone;
 
 // Match the engine's four-coefficient interpolation and accumulation order.

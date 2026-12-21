@@ -16,7 +16,6 @@
 
 #include "oscilloscope.h"
 
-#include "fourier_transform.h"
 #include "synth_constants.h"
 #include "skin.h"
 #include "shaders.h"
@@ -69,7 +68,8 @@ void Oscilloscope::render(OpenGlWrapper& open_gl, bool animate) {
 }
 
 Spectrogram::Spectrogram() : OpenGlLineRenderer(kResolution), transform_buffer_(),
-                             left_amps_(), right_amps_(), transform_(kBits) {
+                             left_amps_(), right_amps_(),
+                             analyzer_(aurixon_spectrum_display_create(), aurixon_spectrum_display_destroy) {
   static constexpr float kDefaultAmp = 0.000001f;
 
   paint_background_lines_ = true;
@@ -83,7 +83,7 @@ Spectrogram::Spectrogram() : OpenGlLineRenderer(kResolution), transform_buffer_(
   min_db_ = kDefaultMinDb;
   max_db_ = kDefaultMaxDb;
 
-  for (int i = 0; i < kAudioSize; ++i) {
+  for (int i = 0; i < kResolution; ++i) {
     left_amps_[i] = kDefaultAmp;
     right_amps_[i] = kDefaultAmp;
   }
@@ -93,68 +93,17 @@ Spectrogram::Spectrogram() : OpenGlLineRenderer(kResolution), transform_buffer_(
 
 Spectrogram::~Spectrogram() = default;
 
-void Spectrogram::applyWindow() {
-  static constexpr double kRadianIncrement = vital::kPi / (kAudioSize - 1.0);
-
-  double real = -1.0f;
-  double imag = 0.0f;
-  double real_mult = cos(kRadianIncrement);
-  double imag_mult = sin(kRadianIncrement);
-
-  for (int i = 0; i < kAudioSize; ++i) {
-    transform_buffer_[i] *= 0.5f * (real + 1.0f);
-
-    double next_real = real * real_mult - imag * imag_mult;
-    double next_imag = imag * real_mult + real * imag_mult;
-    real = next_real;
-    imag = next_imag;
-  }
-}
-
 void Spectrogram::updateAmplitudes(int index, int offset) {
-  static constexpr float kMinAmp = 0.000001f;
-  static constexpr float kStartScaleAmp = 0.001f;
-  static constexpr float kMinDecay = 0.06f;
-
+  static_assert(kAudioSize == 16384, "Rust spectrum display FFT layout");
   if (memory_ == nullptr)
     return;
 
   float min_frequency = min_frequency_ / oversample_amount_;
   float max_frequency = max_frequency_ / oversample_amount_;
   float* amps = index == 0 ? left_amps_ : right_amps_;
-  float sample_hz = (1.0f * sample_rate_) / kAudioSize;
-  float start_octave = log2f(min_frequency / sample_hz);
-  float end_octave = std::min<float>(kBits - start_octave + 1.0f, log2f(max_frequency / sample_hz));
-  float num_octaves = end_octave - start_octave;
-
   memory_->readSamples(transform_buffer_, kAudioSize, offset, index);
-  applyWindow();
-  transform_.transformRealForward(transform_buffer_);
-  std::complex<float>* frequency_data = (std::complex<float>*)transform_buffer_;
-
-  float last_bin = powf(2.0f, start_octave);
-  for (int i = 0; i < kResolution; ++i) {
-    float t = i / (kResolution - 1.0f);
-    float octave = num_octaves * t + start_octave;
-    float bin = powf(2.0f, octave);
-
-    int bin_index = last_bin;
-    float bin_t = last_bin - bin_index;
-    float prev_amplitude = std::abs(frequency_data[bin_index]);
-    float next_amplitude = std::abs(frequency_data[bin_index + 1]);
-    float amplitude = vital::utils::interpolate(prev_amplitude, next_amplitude, bin_t);
-    if (bin - last_bin > 1.0f) {
-      for (int j = last_bin + 1; j < bin; ++j)
-        amplitude = std::max(amplitude, std::abs(frequency_data[j]));
-    }
-    last_bin = bin;
-
-    amplitude = std::max(kMinAmp, 2.0f * amplitude / kAudioSize);
-    float db = vital::utils::magnitudeToDb(std::max(amplitude, amps[i]) / kStartScaleAmp);
-    db += octave * kDbSlopePerOctave;
-    float decay = std::max(kMinDecay, std::min(1.0f, kDecayMult * db));
-    amps[i] = std::max(kMinAmp, vital::utils::interpolate(amps[i], amplitude, decay));
-  }
+  aurixon_spectrum_display_update(analyzer_.get(), transform_buffer_, amps, kResolution,
+                                  float(sample_rate_), min_frequency, max_frequency);
 }
 
 void Spectrogram::updateAmplitudes(int index) {

@@ -16,7 +16,7 @@
 
 #include "wave_frame.h"
 #include "futils.h"
-#include "fourier_transform.h"
+#include "rust_dsp.h"
 
 namespace vital {
 
@@ -78,17 +78,15 @@ namespace vital {
   }
 
   void WaveFrame::toFrequencyDomain() {
-    float* frequency_data = getFrequencyData();
-    memcpy(frequency_data, time_domain, kWaveformSize * sizeof(float));
-    memset(frequency_data + kWaveformSize, 0, kWaveformSize * sizeof(float));
-    FFT<kWaveformBits>::transform()->transformRealForward(frequency_data);
+    static_assert(kWaveformSize == 2048 && sizeof(std::complex<float>) == 2 * sizeof(float),
+                  "Rust waveform FFT layout");
+    aurixon_wave_frame_forward(time_domain, getFrequencyData());
   }
 
   void WaveFrame::toTimeDomain() {
     float* frequency_data = getFrequencyData();
-    memcpy(time_domain, frequency_domain, 2 * kNumRealComplex * sizeof(float));
     memset(frequency_data + 2 * kNumRealComplex, 0, 2 * kNumExtraComplex * sizeof(float));
-    FFT<kWaveformBits>::transform()->transformRealInverse(time_domain);
+    aurixon_wave_frame_inverse(frequency_data, time_domain);
   }
 
   void WaveFrame::removedDc() {

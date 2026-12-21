@@ -6,6 +6,7 @@
 
 struct AurixonColorRetuner;
 struct AurixonFrequencyShifter;
+struct AurixonSpectrumDisplay;
 struct AurixonSampleBuffers;
 struct AurixonSampleLevel {
   const float* play;
@@ -136,6 +137,12 @@ extern "C" {
                                      float* output) noexcept;
   void aurixon_osc_prepare_spectral_fft() noexcept;
   void aurixon_osc_render_spectrum(const AurixonSpectralJob* job, float* destination, std::size_t size) noexcept;
+  void aurixon_wave_frame_forward(const float* samples, float* spectrum) noexcept;
+  void aurixon_wave_frame_inverse(const float* spectrum, float* samples) noexcept;
+  AurixonSpectrumDisplay* aurixon_spectrum_display_create() noexcept;
+  void aurixon_spectrum_display_destroy(AurixonSpectrumDisplay* display) noexcept;
+  void aurixon_spectrum_display_update(AurixonSpectrumDisplay* display, const float* samples, float* amplitudes,
+                                       std::size_t length, float rate, float low, float high) noexcept;
   float aurixon_host_parameter_normalize(float value, float min, float span, bool wave_drive) noexcept;
   float aurixon_host_parameter_denormalize(float normalized, float min, float span, bool indexed,
                                           bool wave_drive) noexcept;

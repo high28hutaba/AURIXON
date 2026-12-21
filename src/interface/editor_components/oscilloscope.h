@@ -18,7 +18,7 @@
 
 #include "JuceHeader.h"
 #include "memory.h"
-#include "fourier_transform.h"
+#include "rust_dsp.h"
 #include "open_gl_line_renderer.h"
 
 class Oscilloscope : public OpenGlLineRenderer {
@@ -41,7 +41,6 @@ class Oscilloscope : public OpenGlLineRenderer {
 class Spectrogram : public OpenGlLineRenderer {
   public:
     static constexpr int kResolution = 300;
-    static constexpr float kDecayMult = 0.008f;
     static constexpr int kBits = 14;
     static constexpr int kAudioSize = 1 << kBits;
     static constexpr float kDefaultMaxDb = 0.0f;
@@ -67,7 +66,6 @@ class Spectrogram : public OpenGlLineRenderer {
   private:
     void updateAmplitudes(int index, int offset);
     void updateAmplitudes(int index);
-    void applyWindow();
 
     int sample_rate_;
     int oversample_amount_;
@@ -76,11 +74,11 @@ class Spectrogram : public OpenGlLineRenderer {
     float min_db_;
     float max_db_;
     bool paint_background_lines_;
-    float transform_buffer_[2 * kAudioSize];
-    float left_amps_[kAudioSize];
-    float right_amps_[kAudioSize];
+    float transform_buffer_[kAudioSize];
+    float left_amps_[kResolution];
+    float right_amps_[kResolution];
     const vital::StereoMemory* memory_;
-    vital::FourierTransform transform_;
+    std::unique_ptr<AurixonSpectrumDisplay, decltype(&aurixon_spectrum_display_destroy)> analyzer_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Spectrogram)
 };
