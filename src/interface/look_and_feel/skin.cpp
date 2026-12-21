@@ -917,6 +917,9 @@ Colour Skin::effectAccentColor(int effect_type) {
     case vital::constants::kFlanger: return Colour(0xffffd740);
     case vital::constants::kPhaser: return Colour(0xff40cfff);
     case vital::constants::kReverb: return Colour(0xff8fa0ff);
+    case vital::constants::kGranular: return Colour(0xffff99e9);
+    case vital::constants::kReverseReverb: return Colour(0xff8fa0ff);
+    case vital::constants::kAllpassPhase: return Colour(0xff40cfff);
     default: return Colour(0xff42dcc6);
   }
 }

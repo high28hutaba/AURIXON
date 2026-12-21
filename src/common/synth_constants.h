@@ -219,6 +219,9 @@ namespace vital {
       kGainPan,
       kWaveDrive,
       kLimiter,
+      kGranular,
+      kReverseReverb,
+      kAllpassPhase,
       kNumEffects
     };
 
@@ -274,22 +277,22 @@ namespace vital {
         return instance * kNumLegacyEffects + type + 1;
       if (type < kLimiter)
         return kMaxLegacyEffectSlots + instance * kNumExistingRackEffects + type - kNumLegacyEffects + 1;
-      // Appending the limiter pool retains the IDs of previously saved effects.
-      return kPreLimiterEffectSlots + instance + 1;
+      // Append each newer pool without renumbering any saved slot.
+      return kPreLimiterEffectSlots + (type - kLimiter) * kMaxEffectInstances + instance + 1;
     }
     inline int effectSlotType(int slot_id) {
       if (slot_id <= kMaxLegacyEffectSlots)
         return (slot_id - 1) % kNumLegacyEffects;
       if (slot_id <= kPreLimiterEffectSlots)
         return kNumLegacyEffects + (slot_id - kMaxLegacyEffectSlots - 1) % kNumExistingRackEffects;
-      return kLimiter;
+      return kLimiter + (slot_id - kPreLimiterEffectSlots - 1) / kMaxEffectInstances;
     }
     inline int effectSlotInstance(int slot_id) {
       if (slot_id <= kMaxLegacyEffectSlots)
         return (slot_id - 1) / kNumLegacyEffects;
       if (slot_id <= kPreLimiterEffectSlots)
         return (slot_id - kMaxLegacyEffectSlots - 1) / kNumExistingRackEffects;
-      return slot_id - kPreLimiterEffectSlots - 1;
+      return (slot_id - kPreLimiterEffectSlots - 1) % kMaxEffectInstances;
     }
     inline std::string effectSlotControlName(int index) {
       return "effect_slot_" + std::to_string(index);

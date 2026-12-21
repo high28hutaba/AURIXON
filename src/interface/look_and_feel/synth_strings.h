@@ -183,8 +183,18 @@ namespace strings {
     "colorfx",
     "gainfx",
     "drivefx",
-    "limitfx"
+    "limitfx",
+    "grainfx",
+    "reversefx",
+    "allpassfx"
   };
+
+  const std::string kGranularRates[] = {
+    "1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64",
+    "1/4D", "1/8D", "1/16D", "1/4T", "1/8T", "1/16T"
+  };
+
+  const std::string kReverseLengths[] = { "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars" };
 
   const std::string kRackTypeNames[] = {
     "No Effect",

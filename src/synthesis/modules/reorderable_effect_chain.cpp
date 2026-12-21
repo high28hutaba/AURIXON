@@ -30,6 +30,9 @@
 #include "rust_dsp.h"
 #include "synth_strings.h"
 
+#include <array>
+#include <initializer_list>
+
 namespace vital {
 
   class FilterFxModule : public SynthModule {
@@ -174,6 +177,92 @@ namespace vital {
       Value* color_keys_ = nullptr;
   };
 
+  class RackSpatialModule : public SynthModule {
+    public:
+      RackSpatialModule(int type, const Output* beats_per_second) :
+          SynthModule(0, 1), type_(type), beats_per_second_(beats_per_second) { }
+
+      void init() override {
+        if (type_ == constants::kAllpassPhase) {
+          allpass_.reset(aurixon_dsp_allpass_create());
+          createControls({ "allpassfx_frequency", "allpassfx_q", "allpassfx_intensity", "allpassfx_mix" });
+        }
+        else {
+          starin_.reset(aurixon_dsp_starin_create());
+          if (type_ == constants::kGranular)
+            createControls({ "grainfx_mix", "grainfx_grain", "grainfx_rate",
+                             "grainfx_spray", "grainfx_scatter", "grainfx_stereo" });
+          else
+            createControls({ "reversefx_mix", "reversefx_reverb", "reversefx_reverse",
+                             "reversefx_length", "reversefx_size", "reversefx_stereo" });
+        }
+        SynthModule::init();
+      }
+
+      void enable(bool enabled) override {
+        if (enabled && !this->enabled())
+          hardReset();
+        SynthModule::enable(enabled);
+      }
+
+      void hardReset() override {
+        if (allpass_)
+          aurixon_dsp_allpass_reset(allpass_.get());
+        if (starin_)
+          aurixon_dsp_starin_reset(starin_.get());
+      }
+
+      void processWithInput(const poly_float* audio, int frames) override {
+        SynthModule::process(frames);
+        const auto* input = reinterpret_cast<const float*>(audio);
+        auto* out = reinterpret_cast<float*>(output()->buffer);
+        if (allpass_) {
+          const AurixonAllpassSettings settings { control(0), control(1), control(2), control(3),
+                                                  float(getSampleRate()) };
+          aurixon_dsp_allpass_process(allpass_.get(), input, out, frames, poly_float::kSize, settings);
+          return;
+        }
+
+        const bool granular = type_ == constants::kGranular;
+        AurixonStarinSettings settings {};
+        settings.mix = control(0);
+        settings.stereo = control(5);
+        settings.beats_per_second = beats_per_second_->buffer[0][0];
+        settings.sample_rate = float(getSampleRate());
+        settings.granular = granular;
+        if (granular) {
+          settings.grain_ms = control(1);
+          settings.grain_rate = int(std::round(control(2)));
+          settings.spray = control(3);
+          settings.scatter = control(4);
+        }
+        else {
+          settings.reverb = control(1);
+          settings.reverse = control(2);
+          settings.reverse_length = int(std::round(control(3)));
+          settings.room_size = control(4);
+        }
+        aurixon_dsp_starin_process(starin_.get(), input, out, frames, poly_float::kSize, settings);
+      }
+
+    private:
+      void createControls(std::initializer_list<const char*> names) {
+        int index = 0;
+        for (const auto* name : names)
+          controls_[index++] = createMonoModControl(name);
+      }
+
+      float control(int index) const { return controls_[index]->buffer[0][0]; }
+
+      const int type_;
+      const Output* beats_per_second_;
+      std::array<Output*, 6> controls_ {};
+      std::unique_ptr<AurixonStarin, decltype(&aurixon_dsp_starin_destroy)>
+          starin_ { nullptr, aurixon_dsp_starin_destroy };
+      std::unique_ptr<AurixonAllpassPhase, decltype(&aurixon_dsp_allpass_destroy)>
+          allpass_ { nullptr, aurixon_dsp_allpass_destroy };
+  };
+
   std::string ReorderableEffectChain::effectName(int index) {
     return strings::kEffectOrder[index];
   }
@@ -241,6 +330,10 @@ namespace vital {
       case constants::kWaveDrive:
       case constants::kLimiter:
         return new RackToneModule(index);
+      case constants::kGranular:
+      case constants::kReverseReverb:
+      case constants::kAllpassPhase:
+        return new RackSpatialModule(index, beats_per_second_);
       default:
         return nullptr;
     }

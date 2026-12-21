@@ -6,6 +6,8 @@
 
 struct AurixonColorRetuner;
 struct AurixonFrequencyShifter;
+struct AurixonStarin;
+struct AurixonAllpassPhase;
 struct AurixonSpectrumDisplay;
 struct AurixonSampleBuffers;
 struct AurixonSampleLevel {
@@ -18,6 +20,16 @@ struct AurixonColorSettings {
   float high;
   float fine;
   std::int32_t mask;
+};
+
+struct AurixonStarinSettings {
+  float mix, grain_ms, spray, scatter, reverb, reverse, room_size, stereo;
+  float beats_per_second, sample_rate;
+  std::int32_t grain_rate, reverse_length, granular;
+};
+
+struct AurixonAllpassSettings {
+  float frequency, quality, stages, mix, sample_rate;
 };
 
 struct AurixonSampleLaneState {
@@ -131,6 +143,16 @@ extern "C" {
   void aurixon_dsp_wave_drive(const float* input, float* output, const float* drive, const float* mix,
                               std::size_t frames, std::size_t lanes, std::int32_t mode, float rate, float* dc) noexcept;
   AurixonFrequencyShifter* aurixon_dsp_frequency_shift_create() noexcept;
+  AurixonStarin* aurixon_dsp_starin_create() noexcept;
+  void aurixon_dsp_starin_destroy(AurixonStarin* effect) noexcept;
+  void aurixon_dsp_starin_reset(AurixonStarin* effect) noexcept;
+  void aurixon_dsp_starin_process(AurixonStarin* effect, const float* input, float* output,
+                                 std::size_t frames, std::size_t lanes, AurixonStarinSettings settings) noexcept;
+  AurixonAllpassPhase* aurixon_dsp_allpass_create() noexcept;
+  void aurixon_dsp_allpass_destroy(AurixonAllpassPhase* effect) noexcept;
+  void aurixon_dsp_allpass_reset(AurixonAllpassPhase* effect) noexcept;
+  void aurixon_dsp_allpass_process(AurixonAllpassPhase* effect, const float* input, float* output,
+                                  std::size_t frames, std::size_t lanes, AurixonAllpassSettings settings) noexcept;
   void aurixon_dsp_frequency_shift_destroy(AurixonFrequencyShifter* state) noexcept;
   void aurixon_dsp_frequency_shift_reset(AurixonFrequencyShifter* state) noexcept;
   void aurixon_dsp_frequency_shift(AurixonFrequencyShifter* state, const float* input, float* output,

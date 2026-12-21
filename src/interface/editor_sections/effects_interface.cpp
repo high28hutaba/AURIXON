@@ -36,6 +36,8 @@
 #include "synth_strings.h"
 #include "text_look_and_feel.h"
 
+#include <complex>
+
 namespace {
   // The panels look their modulation readouts up under unnumbered names, so a
   // copy is handed a map where its own numbered entries have been folded down.
@@ -75,6 +77,9 @@ namespace {
       case vital::constants::kGainPan: name = "GAIN / PAN"; break;
       case vital::constants::kWaveDrive: name = "WAVE DRIVE"; break;
       case vital::constants::kLimiter: name = "LIMITER"; break;
+      case vital::constants::kGranular: name = "GRANULAR"; break;
+      case vital::constants::kReverseReverb: name = "REVERSE REVERB"; break;
+      case vital::constants::kAllpassPhase: name = "ALLPASS PHASE"; break;
       default: name = "EFFECT"; break;
     }
 
@@ -109,6 +114,11 @@ class RackToneGraph : public OpenGlLineRenderer {
         drawColorResponse(open_gl, animate, width, height);
         return;
       }
+      if (type_ == vital::constants::kGranular || type_ == vital::constants::kReverseReverb ||
+          type_ == vital::constants::kAllpassPhase) {
+        drawSpatialResponse(open_gl, animate, width, height);
+        return;
+      }
       if (type_ == vital::constants::kFrequencyShift) {
         drawCurve(open_gl, animate, width, height, Skin::kWidgetPrimaryDisabled,
                   [](float t) { const float x = (t - 0.5f) * 22.0f; return 0.8f * std::exp(-x * x); });
@@ -140,6 +150,59 @@ class RackToneGraph : public OpenGlLineRenderer {
     }
 
   private:
+    void drawSpatialResponse(OpenGlWrapper& gl, bool animate, float width, float height) {
+      if (type_ == vital::constants::kGranular) {
+        const float duration = juce::jmap(value(1), 8.0f, 220.0f, 0.08f, 0.61f);
+        const float spread = value(3);
+        const float scatter = value(4);
+        const float amount = value(0);
+        auto window = [duration](float age) {
+          const float t = juce::jlimit(0.0f, 1.0f, age / duration);
+          const float envelope = 4.0f * t * (1.0f - t);
+          return envelope * envelope;
+        };
+        drawCurve(gl, animate, width, height, Skin::kWidgetPrimaryDisabled, [&](float t) {
+          return 0.08f + amount * scatter * 0.53f * window(t - 0.38f - 0.20f * spread);
+        });
+        drawCurve(gl, animate, width, height, Skin::kWidgetPrimary1, [&](float t) {
+          const float left = window(t - 0.08f);
+          const float right = window(t - 0.38f + spread * 0.20f);
+          return 0.08f + 0.77f * amount * std::max(left, right * (0.62f + 0.32f * spread));
+        });
+      }
+      else if (type_ == vital::constants::kReverseReverb) {
+        const float amount = value(0);
+        const float reverb = value(1);
+        const float reverse = value(2);
+        const float length = 0.18f + value(3) * 0.12f;
+        const float room = 1.2f + (1.0f - value(4)) * 5.0f;
+        drawCurve(gl, animate, width, height, Skin::kWidgetPrimaryDisabled, [&](float t) {
+          const float x = t > length ? 0.0f : t / length;
+          return 0.08f + amount * reverse * 0.8f * x * x;
+        });
+        drawCurve(gl, animate, width, height, Skin::kWidgetPrimary1, [&](float t) {
+          const float x = t - length;
+          return 0.08f + (x < 0.0f ? 0.0f : 0.8f * amount * reverb * std::exp(-x * room));
+        });
+      }
+      else {
+        const double theta = juce::MathConstants<double>::twoPi / 48000.0;
+        const double angle = theta * value(0);
+        const double denom = 1.0 + 2.0 * value(1) * std::sin(angle);
+        const double a1 = -2.0 * std::cos(angle) / denom;
+        const double a2 = 2.0 / denom - 1.0;
+        const float amount = value(2) * value(3);
+        drawCurve(gl, animate, width, height, Skin::kWidgetPrimary1, [&](float t) {
+          const double frequency = 20.0 * std::pow(1000.0, t);
+          const auto z = std::polar(1.0, -theta * frequency);
+          const auto dz = std::complex<double>(0.0, -1.0) * (a1 * z + 2.0 * a2 * z * z);
+          const auto filter = 1.0 + a1 * z + a2 * z * z;
+          const double delay = 2.0 + 2.0 * std::imag(dz / filter);
+          return float(0.08 + 0.82 * (1.0 - std::exp(-0.009 * std::max(0.0, delay) * amount)));
+        });
+      }
+    }
+
     void drawColorResponse(OpenGlWrapper& open_gl, bool animate, float width, float height) {
       const int mask = vital::colorPitchClasses(int(std::round(value(0))), int(std::round(value(1))), int(value(6)));
       const float first_limit = value(3);
@@ -232,6 +295,32 @@ class RackToneSection : public SynthSection {
           sliders_.back()->setTooltip("How quickly gain returns after a peak");
           setSkinOverride(Skin::kCompressor);
           break;
+        case vital::constants::kGranular:
+          addKnob("grainfx_mix", "MIX");
+          addKnob("grainfx_grain", "GRAIN");
+          addSelector("grainfx_rate", "RATE", strings::kGranularRates);
+          addKnob("grainfx_spray", "SPRAY");
+          addKnob("grainfx_scatter", "SCATTER");
+          addKnob("grainfx_stereo", "STEREO");
+          setSkinOverride(Skin::kDelay);
+          break;
+        case vital::constants::kReverseReverb:
+          addKnob("reversefx_mix", "MIX");
+          addKnob("reversefx_reverb", "FORWARD");
+          addKnob("reversefx_reverse", "REVERSE");
+          addSelector("reversefx_length", "LENGTH", strings::kReverseLengths);
+          addKnob("reversefx_size", "ROOM SIZE");
+          addKnob("reversefx_stereo", "STEREO");
+          setSkinOverride(Skin::kReverb);
+          break;
+        case vital::constants::kAllpassPhase:
+          addKnob("allpassfx_frequency", "FREQ");
+          sliders_.back()->setSkewFactorFromMidPoint(700.0);
+          addKnob("allpassfx_q", "Q");
+          addKnob("allpassfx_intensity", "INTENSITY");
+          addKnob("allpassfx_mix", "MIX");
+          setSkinOverride(Skin::kPhaser);
+          break;
         default: {
           addSelector("drivefx_shape", "SHAPE", strings::kWaveDriveNames);
           addKnob("drivefx_drive", "DRIVE");
@@ -274,10 +363,11 @@ class RackToneSection : public SynthSection {
         content.removeFromBottom(2);
         updateColorKeys();
       }
-      const int columns = color ? 3 : int(sliders_.size());
+      const bool two_rows = color || type_ == vital::constants::kGranular || type_ == vital::constants::kReverseReverb;
+      const int columns = two_rows ? 3 : int(sliders_.size());
       const int controls_width = std::min(content.getWidth() * 3 / 5, int(columns * getKnobSectionHeight()));
       auto controls = content.removeFromRight(controls_width);
-      if (color) {
+      if (two_rows) {
         auto top = controls.removeFromTop(controls.getHeight() / 2);
         placeKnobsInArea(top, { sliders_[0].get(), sliders_[1].get(), sliders_[2].get() });
         placeKnobsInArea(controls, { sliders_[3].get(), sliders_[4].get(), sliders_[5].get() });
@@ -310,7 +400,10 @@ class RackToneSection : public SynthSection {
       }
       else {
         const char* label = type_ == vital::constants::kWaveDrive || type_ == vital::constants::kLimiter ? "TRANSFER" :
-                            type_ == vital::constants::kColor ? "PITCH TARGETS" : "FREQUENCY OFFSET";
+                            type_ == vital::constants::kColor ? "PITCH TARGETS" :
+                            type_ == vital::constants::kGranular ? "GRAIN WINDOWS" :
+                            type_ == vital::constants::kReverseReverb ? "REVERB ENVELOPE" :
+                            type_ == vital::constants::kAllpassPhase ? "GROUP DELAY" : "FREQUENCY OFFSET";
         effect_graph::paintCornerLabel(g, graph_area_, label, label_color, false, false);
       }
     }
@@ -471,6 +564,9 @@ SynthSection* EffectsInterface::createPanel(int type, int instance) {
     case vital::constants::kGainPan:
     case vital::constants::kWaveDrive:
     case vital::constants::kLimiter:
+    case vital::constants::kGranular:
+    case vital::constants::kReverseReverb:
+    case vital::constants::kAllpassPhase:
       return new RackToneSection(name, type, instance, modulations);
     case vital::constants::kFilterFx: {
       // The filter names its controls after the suffix it is handed.

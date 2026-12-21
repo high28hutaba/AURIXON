@@ -18,6 +18,8 @@ set(aurixon_rust_inputs
     "${aurixon_rust_crate}/src/sampler/buffers.rs"
     "${aurixon_rust_crate}/src/spectrum_display.rs"
     "${aurixon_rust_crate}/src/tone.rs"
+    "${aurixon_rust_crate}/src/allpass.rs"
+    "${aurixon_rust_crate}/src/starin.rs"
     "${PROJECT_SOURCE_DIR}/rust-toolchain.toml")
 
 function(aurixon_add_rust_archive out rust_target)

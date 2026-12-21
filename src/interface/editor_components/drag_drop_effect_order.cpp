@@ -64,6 +64,9 @@ namespace {
       case vital::constants::kGainPan: return "Gain / Pan";
       case vital::constants::kWaveDrive: return "Wave Drive";
       case vital::constants::kLimiter: return "Limiter";
+      case vital::constants::kGranular: return "Granular";
+      case vital::constants::kReverseReverb: return "Reverse Reverb";
+      case vital::constants::kAllpassPhase: return "Allpass Phase";
       default: return "";
     }
   }
@@ -86,6 +89,29 @@ namespace {
         curve.lineTo(1.0f, 0.17f);
         return curve;
       }
+      case vital::constants::kGranular: {
+        Path grains;
+        for (int i = 0; i < 3; ++i) {
+          const float center = 0.17f + 0.33f * i;
+          grains.startNewSubPath(center - 0.16f, 0.85f);
+          grains.quadraticTo(center, i == 1 ? -0.48f : 0.07f, center + 0.16f, 0.85f);
+        }
+        return grains;
+      }
+      case vital::constants::kReverseReverb: {
+        Path envelope;
+        envelope.startNewSubPath(0.0f, 0.83f);
+        envelope.quadraticTo(0.44f, 0.77f, 0.59f, 0.12f);
+        envelope.quadraticTo(0.66f, 0.81f, 1.0f, 0.83f);
+        return envelope;
+      }
+      case vital::constants::kAllpassPhase: {
+        Path phase;
+        phase.startNewSubPath(0.0f, 0.78f);
+        phase.cubicTo(0.19f, 0.76f, 0.30f, 0.12f, 0.46f, 0.11f);
+        phase.cubicTo(0.65f, 0.10f, 0.59f, 0.82f, 1.0f, 0.81f);
+        return phase;
+      }
       default: return Path();
     }
   }
@@ -102,8 +128,8 @@ namespace {
       { "DYNAMICS", { kCompressor, kLimiter, kGainPan } },
       { "DISTORTION", { kDistortion, kWaveDrive } },
       { "EQUALIZATION", { kEq, kFilterFx, kColor } },
-      { "MODULATION", { kChorus, kFlanger, kPhaser, kFrequencyShift } },
-      { "TIME", { kDelay, kReverb } },
+      { "MODULATION", { kChorus, kFlanger, kPhaser, kFrequencyShift, kAllpassPhase } },
+      { "TIME", { kDelay, kReverb, kGranular, kReverseReverb } },
     };
     return categories;
   }

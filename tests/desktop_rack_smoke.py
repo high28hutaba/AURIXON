@@ -176,6 +176,35 @@ def check_limiter(plugin, folder):
     print(f"Limiter reduced COLOR peaks from {dry_peak:.3f} to {limited_peak:.3f}.")
 
 
+def check_spatial_effects(plugin, mapping):
+    def rack(slot=0, **controls):
+        load_sfz(plugin, mapping, soundfont_destination=3, effect_slot_0=slot, effect_chain_mix=1,
+                 effect_chain_bypass=0, voice_stereo=0, **controls)
+        return render(plugin, duration=1.25, release=0.30)
+
+    dry = rack()
+    granular = rack(113, grainfx_on=1, grainfx_mix=1, grainfx_rate=4, grainfx_grain=130,
+                    grainfx_spray=0.55, grainfx_scatter=0.80)
+    assert rms(granular) > 0.002 and rms(granular - dry) > 0.01, "Granular rack did not process the note"
+
+    reverse = rack(121, reversefx_on=1, reversefx_mix=1, reversefx_reverse=0.80,
+                   reversefx_reverb=0.70, reversefx_size=0.84)
+    tail = slice(int(0.55 * RATE), RATE)
+    assert rms(reverse[:, tail]) > max(0.0001, rms(dry[:, tail]) * 2), "Reverse Reverb lost its tail"
+
+    unfiltered = rack(129, allpassfx_on=1, allpassfx_mix=1, allpassfx_intensity=0)
+    np.testing.assert_allclose(unfiltered, dry, rtol=0, atol=0.00005)
+    dispersed = rack(129, allpassfx_on=1, allpassfx_mix=1, allpassfx_frequency=700,
+                     allpassfx_intensity=18)
+    assert rms(dispersed - dry) > 0.003, "Allpass Phase did not disperse the note"
+    saved = bytes(plugin.raw_state)
+    rack()
+    plugin.raw_state = saved
+    resumed = render(plugin, duration=1.25, release=0.30)
+    np.testing.assert_allclose(resumed, dispersed, rtol=0, atol=0.0001)
+    print("Granular, Reverse Reverb, Allpass Phase, and saved rack state passed.")
+
+
 def main():
     plugin = load_plugin(str(Path(sys.argv[1]).resolve()))
     with TemporaryDirectory(prefix="aurixon-rack-") as directory:
@@ -192,6 +221,7 @@ def main():
         check_color_notes(plugin, root)
         check_color_stereo(plugin, root)
         check_limiter(plugin, root)
+        check_spatial_effects(plugin, flat)
         check_scan(plugin, fading)
     print("The rack effects, legacy slot mapping, and SoundFont hold/release passed.")
 
