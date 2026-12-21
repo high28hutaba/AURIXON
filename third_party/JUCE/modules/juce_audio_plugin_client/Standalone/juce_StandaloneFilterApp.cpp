@@ -43,7 +43,7 @@
 #include "juce_StandaloneFilterWindow.h"
 
 #if JUCE_WINDOWS || AURIXON_PORTABLE_FACTORY
-bool aurixonInstallFactoryContent(const juce::File& root);
+bool aurixonInstallFactoryContent(const juce::File& root, bool archiveOnly);
 #endif
 
 namespace juce
@@ -103,11 +103,13 @@ public:
        #if JUCE_WINDOWS || AURIXON_PORTABLE_FACTORY
         StringArray arguments;
         arguments.addTokens (commandLine, true);
-        if (arguments.size() == 2 && arguments[0] == "--install-factory")
+        if (arguments.size() == 2 &&
+            (arguments[0] == "--install-factory" || arguments[0] == "--install-factory-archive"))
         {
             const auto directory = arguments[1].unquoted();
             setApplicationReturnValue (File::isAbsolutePath (directory) &&
-                                       ::aurixonInstallFactoryContent (File (directory)) ? 0 : 1);
+                                       ::aurixonInstallFactoryContent (File (directory),
+                                                                       arguments[0] == "--install-factory-archive") ? 0 : 1);
             quit();
             return;
         }

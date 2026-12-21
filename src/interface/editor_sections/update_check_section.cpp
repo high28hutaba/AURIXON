@@ -48,6 +48,7 @@ namespace {
       "https://github.com/high28hutaba/AURIXON/releases/download/";
   constexpr const char* kFactoryApi = "https://api.github.com/repos/high28hutaba/AURIXON/";
   constexpr const char* kFactoryRaw = "https://raw.githubusercontent.com/high28hutaba/AURIXON/";
+  constexpr const char* kFactoryArchive = "https://codeload.github.com/high28hutaba/AURIXON/zip/refs/heads/main";
   constexpr int64 kAurixonMaxInstallerBytes = 128 * 1024 * 1024;
 
   bool isAurixonReleaseVersion(const String& version) {
@@ -124,7 +125,7 @@ namespace {
 #if JUCE_WINDOWS || AURIXON_PORTABLE_FACTORY
 #if AURIXON_PORTABLE_FACTORY && JUCE_MAC
   bool fetchMacUpdate(const String& address, const char* accept, long timeout_ms, OutputStream& output,
-                      int64 bytes, const std::function<bool()>& stop) {
+                      int64 bytes, const std::function<bool()>& stop, long transfer_timeout_ms = 0) {
     // Use the system HTTPS client synchronously on the update worker. Its callbacks
     // finish before the staging stream or the updater can be destroyed.
     static const bool initialised = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
@@ -172,7 +173,8 @@ namespace {
     curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl.get(), CURLOPT_MAXREDIRS, 4L);
     curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT_MS, timeout_ms);
-    curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT_MS, timeout_ms + 30000L);
+    curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT_MS,
+                     transfer_timeout_ms > 0 ? transfer_timeout_ms : timeout_ms + 30000L);
     curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, write);
     curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &transfer);
     curl_easy_setopt(curl.get(), CURLOPT_NOPROGRESS, 0L);
@@ -188,6 +190,7 @@ namespace {
     String path;
     String hash;
     int64 bytes;
+    int archive_entry = -1;
   };
 
   struct FactoryInventory {
@@ -218,14 +221,28 @@ namespace {
   }
 
   bool isSafeFactoryPath(const String& path) {
-    if (path.isEmpty() || path.startsWithChar('/') || path.containsAnyOf("\\:*?\"<>|"))
+    if (path.isEmpty() || path.startsWithChar('/') || path.endsWithChar('/') ||
+        path.contains("//") || path.containsAnyOf("\\:*?\"<>|"))
       return false;
     StringArray parts;
     parts.addTokens(path, "/", "");
-    for (const auto& part : parts)
-      if (part.isEmpty() || part.startsWithChar('.') || part.endsWithChar('.') || part.endsWithChar(' ') ||
-          File::createLegalFileName(part) != part)
+    for (const auto& part : parts) {
+      if (part.isEmpty() || part.startsWithChar('.') || part.endsWithChar('.') ||
+          part.endsWithChar(' ') || part.length() > 255)
         return false;
+      for (auto chars = part.getCharPointer(); !chars.isEmpty();)
+        if (chars.getAndAdvance() < 32)
+          return false;
+      auto stem = part.upToFirstOccurrenceOf(".", false, false).trimEnd().toUpperCase();
+      if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" ||
+          stem == "CONIN$" || stem == "CONOUT$")
+        return false;
+      if (stem.length() == 4 && (stem.startsWith("COM") || stem.startsWith("LPT"))) {
+        const auto digit = stem[3];
+        if ((digit >= '1' && digit <= '9') || digit == 0xb9 || digit == 0xb2 || digit == 0xb3)
+          return false;
+      }
+    }
     return true;
   }
 
@@ -335,6 +352,8 @@ namespace {
     const auto location = root.getChildFile(file.path);
     if (!location.existsAsFile() || location.getSize() != file.bytes || isFactoryLink(location))
       return false;
+    if (file.archive_entry >= 0)
+      return !stop();
     FileInputStream stream(location);
     return stream.openedOk() && factoryBlobMatches(stream, file, stop);
   }
@@ -399,25 +418,92 @@ namespace {
     return false;
   }
 
-  Result installFactoryInventory(const File& root, const FactoryInventory& inventory,
-                                 const std::function<bool()>& stop,
-                                 const std::function<void(int)>& progress) {
-    if (inventory.files.empty())
-      return Result::fail("Could not read the Factory file list from GitHub. Try again.");
-    if (root.createDirectory().failed())
-      return Result::fail("Could not create the AURIXON data folder. Check write access.");
-    const auto installed = root.getChildFile("Factory");
-    if (isFactoryLink(installed))
-      return Result::fail("Factory points to another folder. Choose a local Factory folder.");
-    const auto staging = root.getChildFile(".factory-staging-" + Uuid().toString());
-    if (staging.createDirectory().failed())
-      return Result::fail("Could not prepare the Factory folder. Check write access and free space.");
-    for (const auto& file : inventory.files) {
-      if (staging.getChildFile(file.path).getParentDirectory().createDirectory().failed()) {
-        staging.deleteRecursively();
-        return Result::fail("Could not prepare the Factory folder. Check write access and free space.");
-      }
+  Result fetchFactoryArchive(const File& path, const std::function<bool()>& stop,
+                             const std::function<void(int)>& progress) {
+    constexpr int64 kMaxArchiveSize = 256ll * 1024 * 1024;
+    FileOutputStream output(path);
+    if (!output.openedOk())
+      return Result::fail("Could not open a temporary file for Factory. Check available space.");
+#if AURIXON_PORTABLE_FACTORY && JUCE_MAC
+    if (!fetchMacUpdate(kFactoryArchive, nullptr, 12000, output, kMaxArchiveSize, stop, 240000))
+      return Result::fail("Could not download the Factory archive from GitHub.");
+#else
+    WebInputStream response(URL(kFactoryArchive), false);
+    response.withConnectionTimeout(15000).withExtraHeaders("User-Agent: AURIXON/3\r\n");
+    if (response.getStatusCode() != 200)
+      return Result::fail("Could not download the Factory archive from GitHub.");
+    const auto expected = response.getTotalLength();
+    if (expected > kMaxArchiveSize)
+      return Result::fail("The Factory archive exceeds its size limit.");
+    char buffer[64 * 1024];
+    int64 total = 0;
+    int count;
+    while (!stop() && (count = response.read(buffer, sizeof(buffer))) > 0) {
+      total += count;
+      if (total > kMaxArchiveSize || !output.write(buffer, size_t(count)))
+        return Result::fail("Could not save the Factory archive. Check available space.");
+      if (expected > 0)
+        progress(int(total * 45 / expected));
     }
+    if (stop() || total <= 0 || (expected > 0 && total != expected))
+      return Result::fail("The Factory archive download was incomplete.");
+#endif
+    output.flush();
+    return output.getStatus();
+  }
+
+  FactoryInventory readFactoryArchive(const ZipFile& archive) {
+    FactoryInventory inventory;
+    const String prefix = "AURIXON-main/factory/";
+    int64 total = 0;
+    std::set<String> paths;
+    bool presets = false, wavetables = false;
+    for (int i = 0; i < archive.getNumEntries(); ++i) {
+      const auto* entry = archive.getEntry(i);
+      if (!entry->filename.startsWith(prefix) || entry->filename.endsWithChar('/'))
+        continue;
+      const auto path = entry->filename.substring(prefix.length());
+      if (path == "manifest.json" || path.equalsIgnoreCase("Presets/default.aurixon"))
+        continue;
+      if (entry->isSymbolicLink || !isSafeFactoryPath(path) || entry->uncompressedSize < 0 ||
+          entry->uncompressedSize > kAurixonMaxInstallerBytes || !paths.insert(path.toLowerCase()).second)
+        return {};
+      total += entry->uncompressedSize;
+      if (total > 1024ll * 1024 * 1024)
+        return {};
+      inventory.files.push_back({ path, {}, entry->uncompressedSize, i });
+      presets |= path.startsWith("Presets/") && path.endsWithIgnoreCase(".aurixon");
+      wavetables |= path.startsWith("Wavetables/") && path.endsWithIgnoreCase(".aurixontable");
+    }
+    return presets && wavetables ? std::move(inventory) : FactoryInventory {};
+  }
+
+  Result stageFactoryArchive(ZipFile& archive, const FactoryInventory& inventory, const File& staging,
+                             const std::function<bool()>& stop, const std::function<void(int)>& progress) {
+    char buffer[64 * 1024];
+    size_t done = 0;
+    for (const auto& item : inventory.files) {
+      std::unique_ptr<InputStream> input(archive.createStreamForEntry(item.archive_entry));
+      FileOutputStream output(staging.getChildFile(item.path));
+      if (!input || !output.openedOk())
+        return Result::fail("Could not open a Factory file in the archive.");
+      int64 size = 0;
+      int count;
+      while (!stop() && (count = input->read(buffer, sizeof(buffer))) > 0) {
+        size += count;
+        if (size > item.bytes || !output.write(buffer, size_t(count)))
+          return Result::fail("Could not unpack Factory. Check available space.");
+      }
+      output.flush();
+      if (stop() || size != item.bytes || output.getStatus().failed())
+        return Result::fail("A file in the Factory archive could not be fully unpacked.");
+      progress(45 + int(++done * 50 / inventory.files.size()));
+    }
+    return Result::ok();
+  }
+
+  Result stageFactoryFiles(const FactoryInventory& inventory, const File& installed, const File& staging,
+                           const std::function<bool()>& stop, const std::function<void(int)>& progress) {
     std::atomic<size_t> next { 0 }, done { 0 }, failed_file { inventory.files.size() };
     std::atomic<bool> failed { false };
     const auto cancelled = [&] { return failed.load() || stop(); };
@@ -450,15 +536,41 @@ namespace {
       try { worker.get(); }
       catch (...) { failed.store(true); }
     }
-    if (cancelled() || !factoryMatches(staging, inventory, stop)) {
+    if (!cancelled())
+      return Result::ok();
+    if (stop())
+      return Result::fail("Factory installation was cancelled.");
+    const auto index = failed_file.load();
+    if (index < inventory.files.size())
+      return Result::fail("Could not transfer or verify " +
+                          inventory.files[index].path.fromLastOccurrenceOf("/", false, false) + ".");
+    return Result::fail("Could not complete the Factory downloads. Try again.");
+  }
+
+  Result installFactoryInventory(const File& root, const FactoryInventory& inventory,
+                                 const std::function<bool()>& stop,
+                                 const std::function<void(int)>& progress, ZipFile* archive = nullptr) {
+    if (inventory.files.empty())
+      return Result::fail("Could not read the Factory file list from GitHub. Try again.");
+    if (root.createDirectory().failed())
+      return Result::fail("Could not create the AURIXON data folder. Check write access.");
+    const auto installed = root.getChildFile("Factory");
+    if (isFactoryLink(installed))
+      return Result::fail("Factory points to another folder. Choose a local Factory folder.");
+    const auto staging = root.getChildFile(".factory-staging-" + Uuid().toString());
+    if (staging.createDirectory().failed())
+      return Result::fail("Could not prepare the Factory folder. Check write access and free space.");
+    for (const auto& file : inventory.files) {
+      if (staging.getChildFile(file.path).getParentDirectory().createDirectory().failed()) {
+        staging.deleteRecursively();
+        return Result::fail("Could not prepare the Factory folder. Check write access and free space.");
+      }
+    }
+    const auto staged = archive ? stageFactoryArchive(*archive, inventory, staging, stop, progress) :
+                                  stageFactoryFiles(inventory, installed, staging, stop, progress);
+    if (staged.failed() || !factoryMatches(staging, inventory, stop)) {
       staging.deleteRecursively();
-      if (stop())
-        return Result::fail("Factory installation was cancelled.");
-      const auto index = failed_file.load();
-      if (index < inventory.files.size())
-        return Result::fail("Could not transfer or verify " +
-                            inventory.files[index].path.fromLastOccurrenceOf("/", false, false) + ".");
-      return Result::fail("Could not verify the downloaded Factory library. Try again.");
+      return staged.failed() ? staged : Result::fail("Could not verify the downloaded Factory library. Try again.");
     }
 
     InterProcessLock factory_lock("AURIXON Factory Installation");
@@ -466,7 +578,7 @@ namespace {
       staging.deleteRecursively();
       return Result::fail("AURIXON is already installing Factory content. Try again shortly.");
     }
-    if (cancelled() || isFactoryLink(installed)) {
+    if (stop() || isFactoryLink(installed)) {
       factory_lock.exit();
       staging.deleteRecursively();
       return Result::fail("The Factory folder changed during installation. Try again.");
@@ -506,6 +618,25 @@ namespace {
     if (!restored)
       return Result::fail("Could not restore Factory. The previous library is in " + previous.getFileName() + ".");
     return Result::fail("Could not replace Factory. Check that the folder is writable and try again.");
+  }
+
+  Result restoreFactory(const File& root, const std::function<bool()>& stop,
+                        const std::function<void(int)>& progress, bool archive_only = false) {
+    if (!archive_only) {
+      const auto inventory = readFactoryInventory();
+      if (!inventory.files.empty()) {
+        if (factoryMatches(root.getChildFile("Factory"), inventory, stop))
+          return Result::ok();
+        return installFactoryInventory(root, inventory, stop, progress);
+      }
+    }
+
+    TemporaryFile temporary(".zip");
+    const auto download = fetchFactoryArchive(temporary.getFile(), stop, progress);
+    if (download.failed())
+      return download;
+    ZipFile archive(temporary.getFile());
+    return installFactoryInventory(root, readFactoryArchive(archive), stop, progress, &archive);
   }
 
 #endif
@@ -603,21 +734,33 @@ void UpdateCheckSection::report(State state, String detail) {
 }
 
 #if JUCE_WINDOWS || AURIXON_PORTABLE_FACTORY
-bool aurixonInstallFactoryContent(const juce::File& root) {
-  const auto inventory = readFactoryInventory();
-  const auto stop = [] { return false; };
-  return !inventory.files.empty() &&
-         (factoryMatches(root.getChildFile("Factory"), inventory, stop) ||
-          installFactoryInventory(root, inventory, stop, [](int) {}).wasOk());
+bool aurixonInstallFactoryContent(const juce::File& root, bool archive_only) {
+  const auto result = restoreFactory(root, [] { return false; }, [](int) {}, archive_only);
+  if (result.failed()) {
+    std::fprintf(stderr, "%s\n", result.getErrorMessage().toRawUTF8());
+    std::fflush(stderr);
+  }
+  return result.wasOk();
 }
 #endif
 
 void UpdateCheckSection::findRelease() {
   repairing_factory_.store(false);
+  const auto report_unavailable = [this](const String& message) {
+#if JUCE_WINDOWS || AURIXON_PORTABLE_FACTORY
+    if (!threadShouldExit() && (manual_.load() ||
+        !LoadSave::getDataDirectory().getChildFile("Factory/Presets").isDirectory())) {
+      repairing_factory_.store(true);
+      report(State::available, "Could not check for changes. Restore Factory from GitHub?");
+      return;
+    }
+#endif
+    report(State::error, message);
+  };
 #if AURIXON_PORTABLE_FACTORY && JUCE_MAC
   const auto release = factoryGitHubJson("releases/latest");
   if (release.isVoid()) {
-    report(State::error, "Could not check GitHub Releases.");
+    report_unavailable("Could not check GitHub Releases.");
     return;
   }
 #else
@@ -625,7 +768,7 @@ void UpdateCheckSection::findRelease() {
   response.withConnectionTimeout(6000).withExtraHeaders(
       "Accept: application/vnd.github+json\r\nUser-Agent: AURIXON/2\r\n");
   if (response.getStatusCode() != 200) {
-    report(State::error, "Could not check GitHub Releases.");
+    report_unavailable("Could not check GitHub Releases.");
     return;
   }
   MemoryBlock payload;
@@ -635,7 +778,7 @@ void UpdateCheckSection::findRelease() {
   const auto tag = release.getProperty("tag_name", "").toString();
   auto version = tag.startsWithChar('v') ? tag.substring(1) : tag;
   if (!isAurixonReleaseVersion(version)) {
-    report(State::error, "The release version could not be read.");
+    report_unavailable("The release version could not be read.");
     return;
   }
   const int installed_comparison = LoadSave::compareVersionStrings(aurixonReleaseVersion(), version);
@@ -643,7 +786,7 @@ void UpdateCheckSection::findRelease() {
   if (installed_comparison >= 0 && !threadShouldExit()) {
     const auto inventory = checkFactoryInventory(manual_.load());
     if (inventory.files.empty()) {
-      report(State::error, "Could not check Factory content on GitHub.");
+      report_unavailable("Could not check Factory content on GitHub.");
       return;
     }
     const auto installed = LoadSave::getDataDirectory().getChildFile("Factory");
@@ -692,8 +835,7 @@ void UpdateCheckSection::findRelease() {
 void UpdateCheckSection::downloadRelease() {
 #if JUCE_WINDOWS || AURIXON_PORTABLE_FACTORY
   if (repairing_factory_.load()) {
-    const auto inventory = readFactoryInventory();
-    const auto installed = installFactoryInventory(LoadSave::getDataDirectory(), inventory,
+    const auto installed = restoreFactory(LoadSave::getDataDirectory(),
         [this] { return threadShouldExit(); }, [this](int percent) {
           if (progress_.exchange(percent) != percent)
             triggerAsyncUpdate();
