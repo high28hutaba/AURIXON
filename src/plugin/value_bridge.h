@@ -17,6 +17,7 @@
 #pragma once
 
 #include "JuceHeader.h"
+#include "rust_dsp.h"
 #include "value.h"
 #include "synth_parameters.h"
 
@@ -108,26 +109,13 @@ class ValueBridge : public AudioProcessorParameter {
 
     // Converts internal value to value from 0.0 to 1.0.
     float convertToPluginValue(vital::mono_float synth_value) const {
-      if (is_wave_drive_shape_) {
-        // Preserve the normalized values 0, 0.5 and 1 for the three original shapes.
-        static constexpr int slots[] = { 0, 3, 6, 1, 2, 4, 5 };
-        return slots[juce::jlimit(0, 6, int(std::round(synth_value)))] / 6.0f;
-      }
-      return (synth_value - details_.min) / span_;
+      return aurixon_host_parameter_normalize(synth_value, details_.min, span_, is_wave_drive_shape_);
     }
 
     // Converts from value from 0.0 to 1.0 to internal engine value.
     float convertToEngineValue(vital::mono_float plugin_value) const {
-      float value = plugin_value * span_ + details_.min;
-
-      if (is_wave_drive_shape_) {
-        static constexpr int shapes[] = { 0, 3, 4, 1, 5, 6, 2 };
-        return shapes[juce::jlimit(0, 6, int(std::round(value)))];
-      }
-      if (details_.value_scale == vital::ValueDetails::kIndexed)
-        return std::round(value);
-
-      return value;
+      const bool indexed = details_.value_scale == vital::ValueDetails::kIndexed;
+      return aurixon_host_parameter_denormalize(plugin_value, details_.min, span_, indexed, is_wave_drive_shape_);
     }
 
     void setValueNotifyHost(float new_value) {

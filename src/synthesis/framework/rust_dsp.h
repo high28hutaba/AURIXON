@@ -115,4 +115,7 @@ extern "C" {
   float aurixon_dsp_sample_detect_root(const float* samples, std::size_t length, std::uint32_t rate) noexcept;
   void aurixon_dsp_oscillator_render(const AurixonOscBlock* block, const AurixonOscMix* mix,
                                      float* output) noexcept;
+  float aurixon_host_parameter_normalize(float value, float min, float span, bool wave_drive) noexcept;
+  float aurixon_host_parameter_denormalize(float normalized, float min, float span, bool indexed,
+                                          bool wave_drive) noexcept;
 }

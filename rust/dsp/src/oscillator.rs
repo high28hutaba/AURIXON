@@ -4,6 +4,9 @@
 use crate::{cubic_sum, cubic_weights};
 use std::slice;
 
+#[cfg(target_arch = "x86_64")]
+mod sse;
+
 const WIDTH: usize = 4;
 const TABLE_BITS: u32 = 11;
 const TABLE_LEN: usize = (1 << TABLE_BITS) + 3;
@@ -352,6 +355,17 @@ pub unsafe extern "C" fn aurixon_dsp_oscillator_render(
         return;
     }
     let packed = unsafe { slice::from_raw_parts_mut(output.cast(), block.frames as usize) };
+    #[cfg(target_arch = "x86_64")]
+    if block.warp == 0 && block.mode != 2 {
+        return unsafe {
+            match (mix.is_null(), block.mode) {
+                (true, 0) => sse::render::<false, false>(block, mix, packed),
+                (true, _) => sse::render::<false, true>(block, mix, packed),
+                (false, 0) => sse::render::<true, false>(block, mix, packed),
+                (false, _) => sse::render::<true, true>(block, mix, packed),
+            }
+        };
+    }
     macro_rules! mode {
         ($mode:literal) => {
             if mix.is_null() {
@@ -429,5 +443,54 @@ mod tests {
             [0.375 + 0.1, 0.5 + 0.1, 0.625 + 0.1, 0.75 + 0.1]
         );
         assert_eq!(phase, [-1_073_741_824; WIDTH]);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn sse_matches_the_reference_with_distinct_phases_and_levels() {
+        let table: [f32; TABLE_LEN] = std::array::from_fn(|i| 0.3 * (0.13 * i as f32).sin());
+        let next: [f32; TABLE_LEN] = std::array::from_fn(|i| 0.8 * (0.06 * i as f32).cos());
+        let tables = [table.as_ptr(), next.as_ptr(), next.as_ptr(), table.as_ptr()];
+        let next_tables = [next.as_ptr(), table.as_ptr(), table.as_ptr(), next.as_ptr()];
+        let increments = [[7_831_234.0_f32, 140_001.0, -150_091.0, 260_033.0]; 9];
+        let offsets = [[-3_612_095_i32, 20_664, 23_990, 7_004_460]; 9];
+        let initial = [-1_127_891_i32, 393_004, 2_093_805_981, -1_345_963];
+        let mut phase = initial;
+        let fade = [1, 5, 3, 0];
+        let zero = [0_i32; WIDTH];
+        let ones = [1.0; WIDTH];
+        let mut simd = [[0.1_f32, -0.2, 0.23, 0.5]; 9];
+        let mut reference = simd;
+        let block = OscBlock {
+            from: tables.as_ptr(),
+            to: next_tables.as_ptr(),
+            increments: increments.as_ptr().cast(),
+            offsets: offsets.as_ptr().cast(),
+            phase: phase.as_mut_ptr(),
+            to_multiplier: ones.as_ptr(),
+            from_multiplier: ones.as_ptr(),
+            fade_position: fade.as_ptr(),
+            double_mask: zero.as_ptr(),
+            half_mask: zero.as_ptr(),
+            from_distortion_phase: zero.as_ptr(),
+            to_distortion_phase: zero.as_ptr(),
+            from_distortion: ones.as_ptr(),
+            to_distortion: ones.as_ptr(),
+            modulation: std::ptr::null(),
+            frames: 9,
+            start: 3,
+            total: 12,
+            fade_samples: 13,
+            mode: 1,
+            warp: 0,
+        };
+        unsafe { render::<false, 1, false>(&block, std::ptr::null(), &mut reference) };
+        let expected_phase = phase;
+        phase.copy_from_slice(&initial);
+        unsafe {
+            aurixon_dsp_oscillator_render(&block, std::ptr::null(), simd.as_mut_ptr().cast())
+        };
+        assert_eq!(simd, reference);
+        assert_eq!(phase, expected_phase);
     }
 }

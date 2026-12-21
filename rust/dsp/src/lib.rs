@@ -3,6 +3,7 @@
 use std::slice;
 
 mod color;
+mod host_value;
 mod notes;
 mod oscillator;
 mod sampler;
