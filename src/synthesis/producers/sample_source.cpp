@@ -294,60 +294,10 @@ namespace vital {
   }
 
   float Sample::detectRootNote() {
-    const int rate = sampleRate();
-    const int stride = std::max(1, rate / 12000);
-    const float decimated_rate = float(rate) / stride;
-    const int min_lag = std::max(2, int(decimated_rate / 1600.0f));
-    const int max_lag = std::min(int(decimated_rate / 42.0f), originalLength() / (3 * stride));
-    if (max_lag <= min_lag + 2)
-      return -1.0f;
-
     const auto* samples = data_->left_buffers[kUpsampleTimes].get() + kBufferSamples;
-    const int scan_length = std::min(originalLength() / stride, int(decimated_rate * 0.65f));
-    const int window = std::min(scan_length - max_lag, 3 * max_lag);
-    int start = 0;
-    float energy = 0.0f;
-    for (int candidate = 0; candidate + window + max_lag <= scan_length; candidate += std::max(1, window / 3)) {
-      float next_energy = 0.0f;
-      for (int i = 0; i < window; ++i) {
-        const float sample = samples[(candidate + i) * stride];
-        next_energy += sample * sample;
-      }
-      if (next_energy > energy) {
-        start = candidate;
-        energy = next_energy;
-      }
-    }
-    if (energy < 1e-6f * window)
-      return -1.0f;
-
-    std::vector<float> difference(max_lag + 1, 1.0f);
-    float running_sum = 0.0f;
-    for (int lag = 1; lag <= max_lag; ++lag) {
-      float squared_difference = 0.0f;
-      for (int i = 0; i < window; ++i) {
-        const float delta = samples[(start + i) * stride] - samples[(start + i + lag) * stride];
-        squared_difference += delta * delta;
-      }
-      running_sum += squared_difference;
-      if (running_sum > 1e-9f)
-        difference[lag] = squared_difference * lag / running_sum;
-    }
-
-    int lag = min_lag;
-    while (lag < max_lag - 1 && difference[lag] >= 0.16f)
-      ++lag;
-    while (lag < max_lag - 1 && difference[lag + 1] < difference[lag])
-      ++lag;
-    if (difference[lag] >= 0.16f)
-      return -1.0f;
-    const float left = difference[lag - 1];
-    const float mid = difference[lag];
-    const float right = difference[lag + 1];
-    const float curvature = left + right - 2.0f * mid;
-    const float correction = curvature > 1e-7f ? utils::clamp(0.5f * (left - right) / curvature, -0.5f, 0.5f) : 0.0f;
-    const float root = 69.0f + 12.0f * std::log2(decimated_rate / ((lag + correction) * 440.0f));
-    data_->root_midi.store(root);
+    const float root = aurixon_dsp_sample_detect_root(samples, data_->length, data_->sample_rate);
+    if (root != -1.0f)
+      data_->root_midi.store(root);
     return root;
   }
 

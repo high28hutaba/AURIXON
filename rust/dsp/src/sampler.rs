@@ -12,6 +12,94 @@ const WAS_SCANNING: u32 = 1 << 4;
 const WAS_FORMANT: u32 = 1 << 5;
 const ROOT_KNOWN: u32 = 1 << 6;
 
+fn detect_root(samples: &[f32], sample_rate: u32) -> Option<f32> {
+    let stride = (sample_rate / 12000).max(1) as usize;
+    let rate = sample_rate as f32 / stride as f32;
+    let first_lag = ((rate / 1600.0) as usize).max(2);
+    let last_lag = ((rate / 42.0) as usize).min(samples.len() / (3 * stride));
+    if last_lag <= first_lag + 2 {
+        return None;
+    }
+
+    let search_len = (samples.len() / stride).min((rate * 0.65) as usize);
+    let window = search_len.checked_sub(last_lag)?.min(3 * last_lag);
+    if window == 0 {
+        return None;
+    }
+    let signal: Vec<_> = samples
+        .iter()
+        .step_by(stride)
+        .take(search_len)
+        .copied()
+        .collect();
+    let mut best_start = 0;
+    let mut best_energy = 0.0;
+    for start in (0..=search_len - window - last_lag).step_by((window / 3).max(1)) {
+        let energy = signal[start..start + window]
+            .iter()
+            .fold(0.0, |total, sample| total + sample * sample);
+        if energy > best_energy {
+            best_start = start;
+            best_energy = energy;
+        }
+    }
+    if best_energy < 1.0e-6 * window as f32 {
+        return None;
+    }
+
+    let baseline = &signal[best_start..best_start + window];
+    let mut difference = vec![1.0; last_lag + 1];
+    let mut running_sum = 0.0;
+    for (lag, score) in difference.iter_mut().enumerate().skip(1) {
+        let shifted = &signal[best_start + lag..][..window];
+        let squared_difference = baseline
+            .iter()
+            .zip(shifted)
+            .fold(0.0, |sum, (left, right)| {
+                let delta = left - right;
+                sum + delta * delta
+            });
+        running_sum += squared_difference;
+        if running_sum > 1.0e-9 {
+            *score = squared_difference * lag as f32 / running_sum;
+        }
+    }
+    let mut lag = first_lag;
+    while lag < last_lag - 1 && difference[lag] >= 0.16 {
+        lag += 1;
+    }
+    while lag < last_lag - 1 && difference[lag + 1] < difference[lag] {
+        lag += 1;
+    }
+    if difference[lag] >= 0.16 {
+        return None;
+    }
+    let left = difference[lag - 1];
+    let middle = difference[lag];
+    let right = difference[lag + 1];
+    let curvature = left + right - 2.0 * middle;
+    let correction = if curvature > 1.0e-7 {
+        (0.5 * (left - right) / curvature).clamp(-0.5, 0.5)
+    } else {
+        0.0
+    };
+    Some(69.0 + 12.0 * (rate / ((lag as f32 + correction) * 440.0)).log2())
+}
+
+/// # Safety
+/// For nonzero length, `samples` must point to `length` readable floats.
+#[no_mangle]
+pub unsafe extern "C" fn aurixon_dsp_sample_detect_root(
+    samples: *const f32,
+    length: usize,
+    rate: u32,
+) -> f32 {
+    if length == 0 {
+        return -1.0;
+    }
+    detect_root(unsafe { slice::from_raw_parts(samples, length) }, rate).unwrap_or(-1.0)
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct SampleLaneState {
@@ -350,6 +438,16 @@ pub unsafe extern "C" fn aurixon_dsp_sample_playback(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_detection_handles_a_musical_tone_and_silence() {
+        let samples: Vec<_> = (0..6000)
+            .map(|frame| (std::f32::consts::TAU * 440.0 * frame as f32 / 48000.0).sin())
+            .collect();
+        assert!((detect_root(&samples, 48000).unwrap() - 69.0).abs() < 0.03);
+        assert_eq!(detect_root(&[0.0; 6000], 48000), None);
+        assert_eq!(detect_root(&[0.5; 3], 48000), None);
+    }
 
     #[test]
     fn sampler_mutes_note_offset_and_reaches_the_end() {

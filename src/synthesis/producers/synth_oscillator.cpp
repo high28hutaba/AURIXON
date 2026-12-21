@@ -254,8 +254,27 @@ namespace vital {
       return utils::interpolate(from, to, buffer_t);
     }
 
+    template<poly_int(*phaseDistort)(poly_int, poly_float, poly_int, const poly_float*, int),
+             poly_float(*window)(poly_int, poly_int, poly_float, const poly_float*, int)>
+    constexpr AurixonOscWarp rustWarpMode() {
+      if (phaseDistort == syncPhase)
+        return window == halfSinWindow ? kAurixonOscFormant : kAurixonOscSync;
+      if (phaseDistort == quantizePhase) return kAurixonOscQuantize;
+      if (phaseDistort == bendPhase) return kAurixonOscBend;
+      if (phaseDistort == squeezePhase) return kAurixonOscSqueeze;
+      if (phaseDistort == pulseWidthPhase) return kAurixonOscPulse;
+      if (phaseDistort == fmPhase) return kAurixonOscFm;
+      if (phaseDistort == fmPhaseLeft) return kAurixonOscFmFirst;
+      if (phaseDistort == fmPhaseRight) return kAurixonOscFmSecond;
+      if (window == rmWindow) return kAurixonOscRm;
+      if (window == rmWindowLeft) return kAurixonOscRmFirst;
+      if (window == rmWindowRight) return kAurixonOscRmSecond;
+      return kAurixonOscNone;
+    }
+
     poly_int renderRustOscillator(const SynthOscillator::VoiceBlock& voice, poly_float* audio,
-                                  bool static_wave, bool shepard_wrap, const AurixonOscMix* mix) {
+                                 bool static_wave, bool shepard_wrap, AurixonOscWarp warp,
+                                 const AurixonOscMix* mix) {
       static_assert(sizeof(poly_float) == sizeof(float) * poly_float::kSize &&
                     sizeof(poly_int) == sizeof(std::int32_t) * poly_float::kSize, "Packed oscillator lanes required");
       static_assert(kWaveformBits == 11 && Wavetable::kExtraValues == 3, "Rust wavetable layout");
@@ -269,8 +288,11 @@ namespace vital {
         reinterpret_cast<const std::int32_t*>(&voice.shepard_double_mask),
         reinterpret_cast<const std::int32_t*>(&voice.shepard_half_mask),
         reinterpret_cast<const std::int32_t*>(&voice.last_distortion_phase),
-        reinterpret_cast<const std::int32_t*>(&voice.distortion_phase), voice.end_sample - start, start,
-        voice.total_samples, voice.num_buffer_samples, static_wave ? 0 : (shepard_wrap ? 2 : 1),
+        reinterpret_cast<const std::int32_t*>(&voice.distortion_phase),
+        reinterpret_cast<const float*>(&voice.last_distortion), reinterpret_cast<const float*>(&voice.distortion),
+        warp >= kAurixonOscFm ? reinterpret_cast<const float*>(voice.modulation_buffer + start) : nullptr,
+        voice.end_sample - start, start, voice.total_samples, voice.num_buffer_samples,
+        static_wave ? 0 : (shepard_wrap ? 2 : 1), warp,
       };
       aurixon_dsp_oscillator_render(&block, mix, reinterpret_cast<float*>(audio));
       return phase;
@@ -362,8 +384,9 @@ namespace vital {
       const bool static_wave = voice_block.isStatic();
       const bool shepard_wrap = !static_wave &&
           (voice_block.shepard_double_mask.anyMask() || voice_block.shepard_half_mask.anyMask());
-      if (poly_float::kSize == 4 && ((phaseDistort == passThroughPhase && window == passThroughWindow) || shepard_wrap))
-        return renderRustOscillator(voice_block, audio_out, static_wave, shepard_wrap, nullptr);
+      if (poly_float::kSize == 4)
+        return renderRustOscillator(voice_block, audio_out, static_wave, shepard_wrap,
+                                    rustWarpMode<phaseDistort, window>(), nullptr);
       if (static_wave)
         return processDetuned<phaseDistort, window, interpolateBuffers>(voice_block, audio_out);
       if (shepard_wrap)
@@ -476,12 +499,13 @@ namespace vital {
       const bool static_wave = voice_block.isStatic();
       const bool shepard_wrap = !static_wave &&
           (voice_block.shepard_double_mask.anyMask() || voice_block.shepard_half_mask.anyMask());
-      if (poly_float::kSize == 4 && ((phaseDistort == passThroughPhase && window == passThroughWindow) || shepard_wrap)) {
+      if (poly_float::kSize == 4) {
         const AurixonOscMix mix { reinterpret_cast<const float*>(&current_center_amplitude),
           reinterpret_cast<const float*>(&delta_center_amplitude),
           reinterpret_cast<const float*>(&current_detuned_amplitude),
           reinterpret_cast<const float*>(&delta_detuned_amplitude) };
-        return renderRustOscillator(voice_block, audio_out, static_wave, shepard_wrap, &mix);
+        return renderRustOscillator(voice_block, audio_out, static_wave, shepard_wrap,
+                                    rustWarpMode<phaseDistort, window>(), &mix);
       }
       if (static_wave) {
         return processCenter<phaseDistort, window, interpolateBuffers>(

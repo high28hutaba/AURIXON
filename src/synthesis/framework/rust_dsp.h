@@ -58,7 +58,17 @@ struct AurixonOscBlock {
   const std::int32_t* half_mask;
   const std::int32_t* from_distortion_phase;
   const std::int32_t* to_distortion_phase;
-  std::int32_t frames, start, total, fade_samples, mode;
+  const float* from_distortion;
+  const float* to_distortion;
+  const float* modulation;
+  std::int32_t frames, start, total, fade_samples, mode, warp;
+};
+
+enum AurixonOscWarp : std::int32_t {
+  kAurixonOscNone, kAurixonOscSync, kAurixonOscFormant, kAurixonOscQuantize,
+  kAurixonOscBend, kAurixonOscSqueeze, kAurixonOscPulse,
+  kAurixonOscFm, kAurixonOscFmFirst, kAurixonOscFmSecond,
+  kAurixonOscRm, kAurixonOscRmFirst, kAurixonOscRmSecond,
 };
 
 struct AurixonOscMix {
@@ -102,6 +112,7 @@ extern "C" {
   void aurixon_dsp_sample_playback(AurixonSampleLaneState* states, const AurixonSampleLane* lanes,
                                    AurixonSampleBlock block, const float* level, float* raw,
                                    float* output, float* phases) noexcept;
+  float aurixon_dsp_sample_detect_root(const float* samples, std::size_t length, std::uint32_t rate) noexcept;
   void aurixon_dsp_oscillator_render(const AurixonOscBlock* block, const AurixonOscMix* mix,
                                      float* output) noexcept;
 }

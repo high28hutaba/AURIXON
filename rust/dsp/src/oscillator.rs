@@ -24,11 +24,15 @@ pub struct OscBlock {
     half_mask: *const i32,
     from_distortion_phase: *const i32,
     to_distortion_phase: *const i32,
+    from_distortion: *const f32,
+    to_distortion: *const f32,
+    modulation: *const f32,
     frames: i32,
     start: i32,
     total: i32,
     fade_samples: i32,
     mode: i32,
+    warp: i32,
 }
 
 #[repr(C)]
@@ -90,6 +94,74 @@ fn phase_fraction(phase: u32) -> f32 {
     (phase & FRACTION_MASK) as f32 * (1.0 / (1 << FRACTION_BITS) as f32)
 }
 
+const PHASE_RANGE: f32 = 4_294_967_296.0;
+const WARP_RM: i32 = 10;
+
+#[inline]
+fn phase_int(value: f32) -> i32 {
+    phase_integer([value, 0.0, 0.0, 0.0])[0]
+}
+
+#[inline]
+fn warp_phase(kind: i32, phase: i32, shift: i32, depth: f32, modulation: f32) -> i32 {
+    match kind {
+        1 | 2 => phase_int(phase.wrapping_add(i32::MIN) as f32 * depth)
+            .wrapping_mul(16)
+            .wrapping_add(i32::MIN),
+        3 => {
+            let normalized = phase as f32 * depth * (1.0 / PHASE_RANGE);
+            let adjustment = shift as f32 * (1.0 / PHASE_RANGE);
+            let step = phase_int(normalized + adjustment) as f32 - adjustment;
+            phase_int(step / depth * PHASE_RANGE).wrapping_sub(shift)
+        }
+        4 => {
+            let position = phase.wrapping_sub(shift) as f32 * (1.0 / PHASE_RANGE) + 0.5;
+            let offset = (depth - depth * depth) * 2.0;
+            let square = position * position;
+            let cube = position * square;
+            let scale = depth * 3.0;
+            let middle1 = (scale + offset) * (square - cube);
+            let middle2 = (scale - offset) * (position - square * 2.0 + cube);
+            phase_int((cube + middle1 + middle2 - 0.5) * PHASE_RANGE)
+        }
+        5 => {
+            let original = phase.wrapping_sub(shift) as f32;
+            let position = original.abs();
+            let limit = PHASE_RANGE / 2.0;
+            let stretched = if position > depth * (PHASE_RANGE / 4.0) {
+                limit - (limit - position) / (2.0 - depth)
+            } else {
+                position / depth
+            };
+            phase_int(if original > 0.0 {
+                stretched
+            } else {
+                -stretched
+            })
+        }
+        6 => phase_int((phase as f32 * depth).clamp(i32::MIN as f32, i32::MAX as f32)),
+        7..=9 => {
+            phase.wrapping_add(phase_int(modulation * depth * (PHASE_RANGE / 8.0)).wrapping_mul(48))
+        }
+        _ => phase,
+    }
+}
+
+#[inline]
+fn warp_window(kind: i32, phase: i32, distorted: i32, depth: f32, modulation: f32) -> f32 {
+    match kind {
+        2 => {
+            let normal = phase.wrapping_add(i32::MAX) as f32 * (1.0 / (2.0 * PHASE_RANGE));
+            let position = normal + 0.25;
+            let parabola = position * (8.0 - 16.0 * position.abs());
+            parabola * (0.776 + 0.224 * parabola.abs())
+        }
+        6 if distorted == i32::MIN => 0.0,
+        WARP_RM..=12 => 1.0 + (modulation - 1.0) * depth,
+        _ => 1.0,
+    }
+}
+
 #[inline]
 fn oscillator_sample<const MODE: i32>(
     from: &[f32; TABLE_LEN],
@@ -126,7 +198,7 @@ fn oscillator_sample<const MODE: i32>(
     cubic_sum(cubic_weights(phase_fraction(phase)), points)
 }
 
-unsafe fn render<const CENTER: bool, const MODE: i32>(
+unsafe fn render<const CENTER: bool, const MODE: i32, const WARPED: bool>(
     block: &OscBlock,
     mix: *const OscMix,
     output: &mut [[f32; WIDTH]],
@@ -174,6 +246,23 @@ unsafe fn render<const CENTER: bool, const MODE: i32>(
         )
     };
     let mut phase = integers(block.phase);
+    let mut depth = [0.0; WIDTH];
+    let mut depth_delta = [0.0; WIDTH];
+    let modulation = if WARPED {
+        let from = array(block.from_distortion);
+        let to = array(block.to_distortion);
+        depth_delta = std::array::from_fn(|lane| (to[lane] - from[lane]) * sample_delta);
+        depth = std::array::from_fn(|lane| from[lane] + depth_delta[lane] * block.start as f32);
+        if block.warp >= 7 {
+            Some(unsafe {
+                slice::from_raw_parts::<[f32; WIDTH]>(block.modulation.cast(), output.len())
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let (mut center, center_delta, mut detuned, detuned_delta) = if CENTER {
         let mix = unsafe { &*mix };
         (
@@ -190,7 +279,9 @@ unsafe fn render<const CENTER: bool, const MODE: i32>(
         unsafe { slice::from_raw_parts::<[f32; WIDTH]>(block.increments.cast(), output.len()) };
     let offsets =
         unsafe { slice::from_raw_parts::<[i32; WIDTH]>(block.offsets.cast(), output.len()) };
-    for ((out, increments), offsets) in output.iter_mut().zip(increments).zip(offsets) {
+    for (frame, ((out, increments), offsets)) in
+        output.iter_mut().zip(increments).zip(offsets).enumerate()
+    {
         for lane in 0..WIDTH {
             multiplier[lane] += multiplier_delta[lane];
         }
@@ -200,9 +291,30 @@ unsafe fn render<const CENTER: bool, const MODE: i32>(
         for lane in 0..WIDTH {
             phase[lane] = phase[lane].wrapping_add(step[lane]);
             distortion_phase[lane] = distortion_phase[lane].wrapping_add(distortion_delta[lane]);
-            let look_up = phase[lane]
-                .wrapping_add(offsets[lane])
-                .wrapping_add(distortion_phase[lane]) as u32;
+            let adjusted = phase[lane].wrapping_add(offsets[lane]);
+            let (distorted, window) = if WARPED {
+                depth[lane] += depth_delta[lane];
+                let mod_lane = match block.warp {
+                    8 | 11 => lane % 2,
+                    9 | 12 => lane % 2 + 2,
+                    _ => lane,
+                };
+                let modulation = modulation.map_or(0.0, |modulation| modulation[frame][mod_lane]);
+                let distorted = warp_phase(
+                    block.warp,
+                    adjusted,
+                    distortion_phase[lane],
+                    depth[lane],
+                    modulation,
+                );
+                (
+                    distorted,
+                    warp_window(block.warp, adjusted, distorted, depth[lane], modulation),
+                )
+            } else {
+                (adjusted, 1.0)
+            };
+            let look_up = distorted.wrapping_add(distortion_phase[lane]) as u32;
             let voice = oscillator_sample::<MODE>(
                 from[lane],
                 to[lane],
@@ -214,9 +326,9 @@ unsafe fn render<const CENTER: bool, const MODE: i32>(
             if CENTER {
                 center[lane] += center_delta[lane];
                 detuned[lane] += detuned_delta[lane];
-                out[lane] = center[lane] * voice + detuned[lane] * out[lane];
+                out[lane] = center[lane] * (window * voice) + detuned[lane] * out[lane];
             } else {
-                out[lane] += voice;
+                out[lane] += window * voice;
             }
             fade[lane] += fade_delta;
         }
@@ -243,9 +355,17 @@ pub unsafe extern "C" fn aurixon_dsp_oscillator_render(
     macro_rules! mode {
         ($mode:literal) => {
             if mix.is_null() {
-                render::<false, $mode>(block, mix, packed)
+                if $mode != 2 && block.warp != 0 {
+                    render::<false, $mode, true>(block, mix, packed)
+                } else {
+                    render::<false, $mode, false>(block, mix, packed)
+                }
             } else {
-                render::<true, $mode>(block, mix, packed)
+                if $mode != 2 && block.warp != 0 {
+                    render::<true, $mode, true>(block, mix, packed)
+                } else {
+                    render::<true, $mode, false>(block, mix, packed)
+                }
             }
         };
     }
@@ -287,11 +407,15 @@ mod tests {
             half_mask: zero.as_ptr(),
             from_distortion_phase: zero.as_ptr(),
             to_distortion_phase: zero.as_ptr(),
+            from_distortion: none.as_ptr(),
+            to_distortion: none.as_ptr(),
+            modulation: std::ptr::null(),
             frames: 4,
             start: 0,
             total: 4,
             fade_samples: 4,
             mode: 1,
+            warp: 0,
         };
         let mix = OscMix {
             center: ones.as_ptr(),
