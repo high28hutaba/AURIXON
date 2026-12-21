@@ -21,7 +21,7 @@
 #include "phaser_module.h"
 #include "decimator.h"
 #include "modulation_connection_processor.h"
-#include "scale_lock.h"
+#include "rust_dsp.h"
 #include "synth_constants.h"
 #include "synth_voice_handler.h"
 #include "peak_meter.h"
@@ -83,7 +83,7 @@ namespace vital {
         if (chord) {
           for (const auto& entry : chord_map_) {
             state.addNote(KeyboardNoteState::kChordInput, entry.first % kMaxNotes);
-            for (int note : entry.second.notes)
+            for (int note : entry.second)
               state.addNote(KeyboardNoteState::kChord, note);
           }
         }
@@ -94,10 +94,7 @@ namespace vital {
         if (scale) {
           const int root = std::round(readValue(scale_root, 0.0f));
           const int type = std::round(readValue(scale_type, 1.0f));
-          for (int pitch_class = 0; pitch_class < kNumNotes; ++pitch_class) {
-            if (scale_lock::inScale(pitch_class - root, type))
-              state.scale_pitch_classes |= 1u << pitch_class;
-          }
+          state.scale_pitch_classes = aurixon_dsp_scale_pitch_classes(root, type);
         }
         return state;
       }
@@ -117,31 +114,19 @@ namespace vital {
       }
 
       void noteOn(SynthVoiceHandler* handler, int note, mono_float velocity, int sample, int channel) {
-        std::vector<int> notes;
-        int root_note = quantizeToScale(note);
         keytrack_note_ = note;
-        if (isChordOn()) {
-          // The mask is the whole chord, root included. Bit 0 is the root, so
-          // switching C off really does drop the root instead of forcing it.
-          int mask = noteMask(chord_notes);
-          for (int semi = 0; semi < kNumNotes; ++semi) {
-            if ((mask & (1 << semi)) == 0)
-              continue;
-
-            int chord_note = quantizeToScale(note + semi);
-            if (chord_note < kMaxNotes && std::find(notes.begin(), notes.end(), chord_note) == notes.end())
-              notes.push_back(chord_note);
-          }
-        }
-        else
-          notes.push_back(root_note);
+        const int chord_mask = isChordOn() ? noteMask(chord_notes) : -1;
+        const int root = isScaleOn() ? juce::jlimit(0, 11, int(std::round(readValue(scale_root, 0.0f)))) : -1;
+        const int scale = int(std::round(readValue(scale_type, 1.0f)));
+        std::array<int, kNumNotes> pitches {};
+        const auto count = aurixon_dsp_chord_notes(note, chord_mask, root, scale, pitches.data());
 
         const int key = channel * kMaxNotes + note;
         if (chord_map_.count(key))
           noteOff(handler, note, 0.0f, sample, channel);
         const bool arp = isArpOn();
-        chord_map_[key] = { std::move(notes), arp };
-        const auto& output = chord_map_.at(key).notes;
+        chord_map_[key] = { pitches, count, arp };
+        const auto& output = chord_map_.at(key);
         if (arp) {
           for (int pitch : output) {
             held_notes_.erase(std::remove(held_notes_.begin(), held_notes_.end(), pitch), held_notes_.end());
@@ -167,10 +152,10 @@ namespace vital {
         HeldKey key = std::move(location->second);
         chord_map_.erase(location);
         if (key.arp) {
-          for (int pitch : key.notes) {
+          for (int pitch : key) {
             const bool still_held = std::any_of(chord_map_.begin(), chord_map_.end(), [pitch](const auto& other) {
-              const auto& notes = other.second.notes;
-              return other.second.arp && std::find(notes.begin(), notes.end(), pitch) != notes.end();
+              const auto& notes = other.second;
+              return notes.arp && std::find(notes.begin(), notes.end(), pitch) != notes.end();
             });
             if (!still_held)
               held_notes_.erase(std::remove(held_notes_.begin(), held_notes_.end(), pitch), held_notes_.end());
@@ -179,7 +164,7 @@ namespace vital {
           return;
         }
 
-        for (int pitch : key.notes) {
+        for (int pitch : key) {
           if (pitch < 0 || pitch >= kMaxNotes)
             continue;
           auto& count = direct_note_counts_[channel][pitch];
@@ -290,18 +275,6 @@ namespace vital {
       bool isArpOn() const { return readValue(arp_on, 0.0f) >= 0.5f; }
       bool isScaleOn() const { return readValue(scale_on, 0.0f) >= 0.5f; }
 
-      // Scale lock. A note outside the scale snaps to the nearest degree below
-      // it, and only if there is none within six semitones does it snap up. The
-      // downward tie-break keeps C# on C in C major instead of lifting it to D.
-      int quantizeToScale(int note) const {
-        if (!isScaleOn())
-          return note;
-
-        int root = (int)std::round(readValue(scale_root, 0.0f));
-        int type = (int)std::round(readValue(scale_type, 1.0f));
-        return scale_lock::quantize(note, root, type);
-      }
-
       int stepSamples(int sample_rate) const {
         // Rate follows the LFO tempo selector: free seconds, tempo divisions,
         // dotted and triplet variants of them, or the played key as the clock.
@@ -347,57 +320,14 @@ namespace vital {
       }
 
       void rebuildArp() {
-        arp_sequence_.clear();
-
-        int octaves = (int)std::round(readValue(arp_octaves, 1.0f)) + 1;
-        octaves = std::max(1, std::min(4, octaves));
-
-        int shape = (int)std::round(readValue(arp_shape, 0.0f));
-        bool as_played = shape == 5;
-
-        // With the chord on, the held notes are already the chord tones. Running
-        // them through the arp mask a second time stacked the chord intervals on
-        // top of the chord, so a black key came back as a different pitch.
-        bool chord_active = isChordOn();
-        int mask = chord_active ? 0 : noteMask(arp_notes);
-
-        for (int held : held_notes_) {
-          for (int octave = 0; octave < octaves; ++octave) {
-            if (chord_active) {
-              int note = held + kNumNotes * octave;
-              if (note < kMaxNotes)
-                arp_sequence_.push_back(note);
-              continue;
-            }
-
-            for (int semi = 0; semi < kNumNotes; ++semi) {
-              if ((mask & (1 << semi)) == 0)
-                continue;
-
-              int note = held + semi + kNumNotes * octave;
-              if (note < kMaxNotes)
-                arp_sequence_.push_back(note);
-            }
-          }
-        }
-
-        if (!as_played) {
-          std::sort(arp_sequence_.begin(), arp_sequence_.end());
-          arp_sequence_.erase(std::unique(arp_sequence_.begin(), arp_sequence_.end()), arp_sequence_.end());
-        }
-
-        if (shape == 1 && !as_played)
-          std::reverse(arp_sequence_.begin(), arp_sequence_.end());
-        else if (shape == 2 && arp_sequence_.size() > 2) {
-          std::vector<int> down(arp_sequence_.rbegin() + 1, arp_sequence_.rend() - 1);
-          arp_sequence_.insert(arp_sequence_.end(), down.begin(), down.end());
-        }
-        else if (shape == 3 && arp_sequence_.size() > 2) {
-          std::reverse(arp_sequence_.begin(), arp_sequence_.end());
-          std::vector<int> up(arp_sequence_.rbegin() + 1, arp_sequence_.rend() - 1);
-          arp_sequence_.insert(arp_sequence_.end(), up.begin(), up.end());
-        }
-
+        const int octaves = juce::jlimit(1, 4, int(std::round(readValue(arp_octaves, 1.0f))) + 1);
+        const int shape = int(std::round(readValue(arp_shape, 0.0f)));
+        const int mask = isChordOn() ? -1 : noteMask(arp_notes);
+        const auto max_count = held_notes_.size() * octaves * (mask < 0 ? 1 : kNumNotes);
+        arp_sequence_.resize(max_count * 2);
+        const auto length = aurixon_dsp_arp_sequence(held_notes_.data(), held_notes_.size(), mask, octaves,
+                                                     shape, arp_sequence_.data(), arp_sequence_.size());
+        arp_sequence_.resize(length);
         if (arp_index_ >= (int)arp_sequence_.size())
           arp_index_ = 0;
       }
@@ -433,8 +363,12 @@ namespace vital {
       std::vector<int> held_notes_;
       std::vector<int> arp_sequence_;
       struct HeldKey {
-        std::vector<int> notes;
+        std::array<int, kNumNotes> notes;
+        std::size_t count;
         bool arp;
+
+        const int* begin() const { return notes.data(); }
+        const int* end() const { return notes.data() + count; }
       };
       std::map<int, HeldKey> chord_map_;
       std::array<std::array<int, kMaxNotes>, kNumMidiChannels> direct_note_counts_ {};

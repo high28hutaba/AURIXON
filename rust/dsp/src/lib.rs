@@ -3,6 +3,7 @@
 use std::slice;
 
 mod color;
+mod notes;
 mod tone;
 
 #[cfg(target_arch = "x86")]

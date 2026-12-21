@@ -39,4 +39,10 @@ extern "C" {
   void aurixon_dsp_frequency_shift(AurixonFrequencyShifter* state, const float* input, float* output,
                                     const float* shift, const float* mix, std::size_t frames,
                                     std::size_t lanes, float rate) noexcept;
+  std::int32_t aurixon_dsp_scale_pitch_classes(std::int32_t root, std::int32_t scale) noexcept;
+  std::size_t aurixon_dsp_chord_notes(std::int32_t note, std::int32_t mask, std::int32_t scale_root,
+                                     std::int32_t scale, std::int32_t* notes) noexcept;
+  std::size_t aurixon_dsp_arp_sequence(const std::int32_t* held, std::size_t held_count, std::int32_t mask,
+                                      std::int32_t octaves, std::int32_t shape, std::int32_t* output,
+                                      std::size_t capacity) noexcept;
 }

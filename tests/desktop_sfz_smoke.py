@@ -129,6 +129,40 @@ def check_conversion(plugin):
         print(f"Converted SFZ mappings rendered notes {list(peaks)}.")
 
 
+def check_note_modules(plugin):
+    with TemporaryDirectory(prefix="aurixon-notes-") as temp:
+        root = Path(temp)
+        slots = ((60, 440), (64, 660), (67, 810))
+        for key, frequency in slots:
+            tone(root / f"{key}.wav", frequency)
+        mapping = root / "Notes.sfz"
+        mapping.write_text("".join(f"<region> key={key} sample={key}.wav\n" for key, _ in slots), encoding="ascii")
+
+        def magnitude(audio, frequency):
+            time = np.arange(len(audio)) / RATE
+            return abs(np.dot(audio * np.hanning(len(audio)), np.exp(-2j * np.pi * frequency * time)))
+
+        load_sfz(plugin, mapping, scale_1_on=1, scale_1_type=1, scale_1_root=0)
+        scale = play(plugin, 61)
+        assert magnitude(scale, 440) > 0.1, "SCALE did not snap C# down to C"
+
+        chord_keys = {f"chord_1_note_{i}": int(i in (0, 4, 7)) for i in range(12)}
+        load_sfz(plugin, mapping, chord_1_on=1, **chord_keys)
+        chord = play(plugin, 60)
+        assert all(magnitude(chord, frequency) > 0.1 for _, frequency in slots), "CHORD lost a note"
+
+        arp_keys = {f"arp_1_note_{i}": int(i in (0, 4, 7)) for i in range(12)}
+        load_sfz(plugin, mapping, arp_1_on=1, arp_1_sync=0, arp_1_rate=0.125,
+                 arp_1_shape=0, arp_1_octaves=0, arp_1_gate=0.8, **arp_keys)
+        arp = plugin([([0x90, 60, 112], 0.0)], duration=0.52, sample_rate=RATE, num_channels=2, buffer_size=97)[0]
+        for index, (_, expected) in enumerate(slots):
+            start = 0.15 + 0.125 * index
+            segment = arp[int(start * RATE):int((start + 0.05) * RATE)]
+            magnitudes = [magnitude(segment, frequency) for _, frequency in slots]
+            assert np.argmax(magnitudes) == index and max(magnitudes) > 0.1, (expected, magnitudes)
+        print("SCALE, CHORD, and ARP produced the expected notes through the VST3.")
+
+
 if __name__ == "__main__":
     instrument = load_plugin(str(Path(sys.argv[1]).resolve()))
     if len(sys.argv) > 2:
@@ -138,3 +172,4 @@ if __name__ == "__main__":
         assert peak > 0.001, f"{original.name} did not produce audio ({peak:.6f})"
         print(f"{original.name}: MIDI 60 rendered with peak {peak:.4f}.")
     check_conversion(instrument)
+    check_note_modules(instrument)
