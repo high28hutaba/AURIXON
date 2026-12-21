@@ -70,7 +70,7 @@ fn fast_sin(phase: f32) -> f32 {
 }
 
 #[inline]
-fn fast_log2(value: f32) -> f32 {
+pub(super) fn fast_log2(value: f32) -> f32 {
     let bits = value.to_bits();
     let integer = (bits >> 23) as i32 - 127;
     let t = f32::from_bits((bits & 0x7fffff) | (127 << 23));
@@ -79,7 +79,7 @@ fn fast_log2(value: f32) -> f32 {
 }
 
 #[inline]
-fn fast_exp2(value: f32) -> f32 {
+pub(super) fn fast_exp2(value: f32) -> f32 {
     let integer = (value + 0.5).floor();
     let t = value - integer;
     let integral = f32::from_bits(((integer as i32 + 127) as u32) << 23);

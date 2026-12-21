@@ -20,13 +20,7 @@
 #include "wavetable.h"
 
 namespace vital {
-  static constexpr mono_float kMaxFormantShift = 1.0f;
-  static constexpr mono_float kMaxEvenOddFormantShift = 2.0f;
-  static constexpr mono_float kMaxHarmonicScale = 4.0f;
-  static constexpr mono_float kMaxInharmonicScale = 12.0f;
   static constexpr int kRandomAmplitudeStages = 16;
-  static constexpr mono_float kPhaseDisperseScale = 0.05f;
-  static constexpr mono_float kSkewScale = 16.0f;
 
   static void renderSpectralMorph(const Wavetable::WavetableData* data, int frame, poly_float* dest,
                                   float amount, int last_harmonic,

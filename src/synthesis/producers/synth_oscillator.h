@@ -210,11 +210,6 @@ namespace vital {
                                    const Wavetable::WavetableData* wavetable_data,
                                    int wavetable_index, poly_float* dest,
                                    int random_amplitude_pattern = 0);
-      static vital::poly_int adjustPhase(DistortionType distortion_type, poly_int phase,
-                                         poly_float distortion_amount, poly_int distortion_phase);
-      static vital::poly_float getPhaseWindow(DistortionType distortion_type, poly_int phase,
-                                              poly_int distorted_phase);
-      static poly_float interpolate(const mono_float* buffers, const poly_int indices);
       static bool usesDistortionPhase(DistortionType distortion_type);
 
       SynthOscillator(Wavetable* wavetable);
@@ -250,9 +245,6 @@ namespace vital {
 
       void resetWavetableBuffers();
       void setActiveOscillators(int new_active_oscillators);
-      template<poly_float(*snapTranspose)(poly_float, poly_float, float*)>
-      void setPhaseIncBufferSnap(int num_samples, poly_mask reset_mask,
-                                 poly_int trigger_sample, poly_mask active_mask, float* snap_buffer);
       void setPhaseIncBuffer(int num_samples, poly_mask reset_mask, poly_int trigger_sample, poly_mask active_mask);
       void setPhaseIncMults();
       void setupShepardWrap();

@@ -36,10 +36,8 @@ namespace vital {
     const poly_int kIntermediateMask = (1 << kIntermediateBits) - 1;
 
     constexpr mono_float kPhaseBits = (8 * sizeof(uint32_t));
-    constexpr mono_float kDistortBits = kPhaseBits;
     constexpr mono_float kMaxQuantize = 0.85f;
 
-    constexpr mono_float kMaxSqueezePercent = 0.95f;
     constexpr mono_float kMaxAmplitude = 2.0f;
 
     constexpr mono_float kCenterLowAmplitude = 0.4f;
@@ -169,50 +167,8 @@ namespace vital {
       return utils::interpolate(1.0f, mod, distortion);
     }
 
-    force_inline poly_float noTransposeSnap(poly_float midi, poly_float transpose, float*) {
-      return midi + transpose;
-    }
-
-    force_inline poly_float localTransposeSnap(poly_float midi, poly_float transpose, float* snap_buffer) {
-      static constexpr float kScaleDown = 1.0f / kNotesPerOctave;
-      static constexpr float kScaleUp = kNotesPerOctave;
-
-      poly_float note_offset = utils::mod(transpose * kScaleDown) * kScaleUp;
-      poly_float octave_snap = transpose - note_offset;
-      poly_int int_snap = utils::roundToInt(note_offset);
-      poly_float result;
-      for (int i = 0; i < poly_float::kSize; ++i)
-        result.set(i, snap_buffer[int_snap[i]]);
-
-      return midi + octave_snap + result;
-    }
-
-    force_inline poly_float globalTransposeSnap(poly_float midi, poly_float transpose, float* snap_buffer) {
-      static constexpr float kScaleDown = 1.0f / kNotesPerOctave;
-      static constexpr float kScaleUp = kNotesPerOctave;
-
-      poly_float total = midi + transpose;
-      poly_float note_offset = utils::mod(total * kScaleDown) * kScaleUp;
-      poly_float octave_snap = total - note_offset;
-      poly_int int_snap = utils::roundToInt(note_offset);
-      poly_float result;
-      for (int i = 0; i < poly_float::kSize; ++i)
-        result.set(i, snap_buffer[int_snap[i]]);
-
-      return octave_snap + result;
-    }
-
     force_inline poly_float getInterpolationValues(poly_int indices) {
       return utils::toFloat(indices & kIntermediateMask) * (1.0f / kIntermediateMult);
-    }
-
-    force_inline poly_float linearlyInterpolateBuffer(const mono_float* buffer, const poly_int indices) {
-      poly_int start_indices = utils::shiftRight<kIntermediateBits>(indices);
-      poly_float t = getInterpolationValues(indices);
-      matrix interpolation_matrix = utils::getLinearInterpolationMatrix(t);
-      matrix value_matrix = utils::getValueMatrix(buffer, start_indices);
-      value_matrix.transpose();
-      return interpolation_matrix.multiplyAndSumRows(value_matrix);
     }
 
     force_inline poly_float interpolateBuffers(const mono_float* const* buffers, const poly_int indices) {
@@ -549,17 +505,6 @@ namespace vital {
       dest[(index + 3) % poly_float::kSize] = position2[index + 1];
     }
 
-    void setPowerDistortionValues(poly_float* values, int num_values, float exponent, bool spread) {
-      if (spread) {
-        for (int i = 0; i < num_values; ++i)
-          values[i] = futils::pow(2.0f, (values[i] - 0.5f) * 2.0f * exponent);
-      }
-      else {
-        poly_float value = futils::pow(2.0f, (values[0] - 0.5f) * 2.0f * exponent);
-        for (int i = 0; i < num_values; ++i)
-          values[i] = value;
-      }
-    }
   }
 
   const mono_float SynthOscillator::kStackMultipliers[kNumUnisonStackTypes][kNumPolyPhase] = {
@@ -1003,158 +948,43 @@ namespace vital {
   }
 
   void SynthOscillator::setSpectralMorphValues(SpectralMorph spectral_morph) {
-    static constexpr float kModMult = 0.99f;
-    poly_float spectral_morph_amount = input(kSpectralMorphAmount)->at(0);
-    poly_float morph_spread = input(kUnisonSpectralMorphSpread)->at(0);
-    int num_phase_updates = active_oscillators_ / 2;
-
-    for (int v = 0; v < kNumPolyPhase; ++v) {
-      poly_float t = (v / (utils::imax(2, num_phase_updates) - 1.0f)) * 2.0f;
-      last_spectral_morph_values_[v] = spectral_morph_values_[v];
-      spectral_morph_values_[v] = spectral_morph_amount + t * morph_spread;
-    }
-    
-    if (spectral_morph == kShepardTone) {
-      for (int v = 0; v < kNumPolyPhase; ++v)
-        spectral_morph_values_[v] = utils::mod(spectral_morph_values_[v] * kModMult) * (1.0f / kModMult);
-    }
-    else {
-      for (int v = 0; v < kNumPolyPhase; ++v)
-        spectral_morph_values_[v] = utils::clamp(spectral_morph_values_[v], 0.0f, 1.0f);
-    }
-
-    bool is_spread = poly_float::notEqual(morph_spread, 0.0f).anyMask() != 0;
-    setSpectralMorphValues(spectral_morph, spectral_morph_values_, kNumPolyPhase, is_spread);
+    const poly_float amount = input(kSpectralMorphAmount)->at(0);
+    const poly_float spread = input(kUnisonSpectralMorphSpread)->at(0);
+    float ratio = 1.0f;
     if (spectral_morph == kVocode) {
       static constexpr float kDefaultSampleRate = 88200;
-      float sample_rate = wavetable_->getActiveSampleRate();
-      if (sample_rate <= 0.0f)
-        sample_rate = kDefaultSampleRate;
-      float sample_rate_ratio = getSampleRate() / sample_rate;
-      float frequency_ratio = sample_rate_ratio * wavetable_->getActiveFrequencyRatio();
-
-      for (int i = 0; i < kNumPolyPhase; ++i)
-        spectral_morph_values_[i] *= frequency_ratio;
+      const float table_rate = wavetable_->getActiveSampleRate();
+      const float sample_rate_ratio = getSampleRate() / (table_rate <= 0.0f ? kDefaultSampleRate : table_rate);
+      ratio = sample_rate_ratio * wavetable_->getActiveFrequencyRatio();
     }
+
+    aurixon_osc_prepare_control_track(reinterpret_cast<float*>(spectral_morph_values_),
+        reinterpret_cast<float*>(last_spectral_morph_values_), reinterpret_cast<const float*>(&amount),
+        reinterpret_cast<const float*>(&spread), kNumPolyPhase, poly_float::kSize, active_oscillators_ / 2,
+        spectral_morph, true, ratio);
   }
 
   void SynthOscillator::setDistortionValues(DistortionType distortion_type) {
-    poly_float distortion_amount = input(kDistortionAmount)->at(0);
-    poly_float distortion_spread = input(kUnisonDistortionSpread)->at(0);
-    int num_phase_updates = active_oscillators_ / 2;
-    for (int v = 0; v < kNumPolyPhase; ++v) {
-      poly_float t = (v / (utils::imax(2, num_phase_updates) - 1.0f) * 2.0f);
-      last_distortion_values_[v] = distortion_values_[v];
-      distortion_values_[v] = utils::clamp(distortion_amount + t * distortion_spread, 0.0f, 1.0f);
-    }
-
-    if (distortion_type == kQuantize) {
-      for (int i = 0; i < kNumPolyPhase; ++i)
-        last_distortion_values_[i] = utils::max(1.5f, last_distortion_values_[i]);
-    }
-
-    bool is_spread = poly_float::notEqual(distortion_spread, 0.0f).anyMask() != 0;
-    setDistortionValues(distortion_type, distortion_values_, kNumPolyPhase, is_spread);
+    const poly_float amount = input(kDistortionAmount)->at(0);
+    const poly_float spread = input(kUnisonDistortionSpread)->at(0);
+    aurixon_osc_prepare_control_track(reinterpret_cast<float*>(distortion_values_),
+        reinterpret_cast<float*>(last_distortion_values_), reinterpret_cast<const float*>(&amount),
+        reinterpret_cast<const float*>(&spread), kNumPolyPhase, poly_float::kSize, active_oscillators_ / 2,
+        distortion_type, false, 1.0f);
   }
 
   void SynthOscillator::setDistortionValues(DistortionType distortion_type,
                                             poly_float* values, int num_values, bool spread) {
-    switch (distortion_type) {
-      case kFmOscillatorA:
-      case kFmOscillatorB:
-      case kFmSample:
-        for (int i = 0; i < num_values; ++i)
-          values[i] *= values[i];
-        break;
-      case kSync:
-      case kFormant:
-        setPowerDistortionValues(values, num_values, kMaxSyncPower, spread);
-        for (int i = 0; i < num_values; ++i)
-          values[i] *= (1.0f / kMaxSync);
-        break;
-      case kQuantize:
-        if (spread) {
-          for (int i = 0; i < num_values; ++i) {
-            poly_float distortion = poly_float(1.0f) - values[i];
-            distortion *= distortion * distortion;
-            distortion = distortion * kMaxQuantize;
-            values[i] = futils::pow(2.0f, distortion * kDistortBits + 1.0f);
-          }
-        }
-        else {
-          poly_float distortion = poly_float(1.0f) - values[0];
-          distortion *= distortion * distortion;
-          distortion = distortion * kMaxQuantize;
-          distortion = futils::pow(2.0f, distortion * kDistortBits + 1.0f);
-          for (int i = 0; i < num_values; ++i)
-            values[i] = distortion;
-        }
-        break;
-      case kSqueeze:
-        for (int i = 0; i < num_values; ++i)
-          values[i] = values[i] * 2.0f * kMaxSqueezePercent + (1.0f - kMaxSqueezePercent);
-        break;
-      case kPulseWidth:
-        if (spread) {
-          for (int i = 0; i < num_values; ++i) {
-            poly_float distortion = utils::max(poly_float(1.0f) - values[i], 1.0f / UINT_MAX);
-            values[i] = poly_float(1.0f) / distortion;
-          }
-        }
-        else {
-          poly_float distortion = utils::max(poly_float(1.0f) - values[0], 1.0f / UINT_MAX);
-          distortion = poly_float(1.0f) / distortion;
-          for (int i = 0; i < num_values; ++i)
-            values[i] = distortion;
-        }
-        break;
-      default:
-        break;
-    }
+    aurixon_osc_scale_control(reinterpret_cast<float*>(values), num_values, poly_float::kSize,
+                             distortion_type, false, spread);
   }
 
   void SynthOscillator::setSpectralMorphValues(SpectralMorph spectral_morph,
                                                poly_float* values, int num_values, bool spread) {
-    switch (spectral_morph) {
-      case kVocode:
-        setPowerDistortionValues(values, num_values, -kMaxFormantShift, spread);
-        break;
-      case kFormScale:
-        setPowerDistortionValues(values, num_values, -kMaxEvenOddFormantShift, spread);
-        break;
-      case kHarmonicScale:
-        setPowerDistortionValues(values, num_values, kMaxHarmonicScale, spread);
-        break;
-      case kInharmonicScale:
-        setPowerDistortionValues(values, num_values, kMaxInharmonicScale, spread);
-        break;
-      case kSmear:
-        for (int i = 0; i < num_values; ++i) {
-          poly_float invert = poly_float(1.0f) - values[i];
-          values[i] = poly_float(1.0f) - invert * invert * invert;
-        }
-        break;
-      case kRandomAmplitudes:
-        for (int i = 0; i < num_values; ++i)
-          values[i] = values[i] * (kRandomAmplitudeStages - 1);
-        break;
-      case kPhaseDisperse:
-        for (int i = 0; i < num_values; ++i)
-          values[i] = -(values[i] * 2.0f - 1.0f) * kPhaseDisperseScale;
-        break;
-      case kSkew:
-        for (int i = 0; i < num_values; ++i)
-          values[i] = values[i] * values[i] * kSkewScale;
-        break;
-      case kShepardTone:
-        for (int i = 0; i < num_values; ++i)
-          values[i] = poly_float(1.0f) - values[i];
-        break;
-      default:
-        break;
-    }
+    aurixon_osc_scale_control(reinterpret_cast<float*>(values), num_values, poly_float::kSize,
+                             spectral_morph, true, spread);
   }
-  
+
   void SynthOscillator::runSpectralMorph(SpectralMorph morph_type, float morph_amount,
                                          const Wavetable::WavetableData* wavetable_data,
                                          int wavetable_index, poly_float* dest,
@@ -1163,41 +993,6 @@ namespace vital {
                          RandomValues::instance()->buffer(random_amplitude_pattern) : nullptr;
     renderSpectralMorph(wavetable_data, wavetable_index, dest, morph_amount,
                         Wavetable::kNumHarmonics, random, morph_type);
-  }
-
-  poly_int SynthOscillator::adjustPhase(DistortionType distortion_type, poly_int phase,
-                                        poly_float distortion_amount, poly_int distortion_phase) {
-    switch (distortion_type) {
-      case kSync:
-      case kFormant:
-        return syncPhase(phase, distortion_amount, distortion_phase, nullptr, 0);
-      case kQuantize:
-        return quantizePhase(phase, distortion_amount, distortion_phase, nullptr, 0);
-      case kBend:
-        return bendPhase(phase, distortion_amount, distortion_phase, nullptr, 0);
-      case kSqueeze:
-        return squeezePhase(phase, distortion_amount, distortion_phase, nullptr, 0);
-      case kPulseWidth:
-        return pulseWidthPhase(phase, distortion_amount, distortion_phase, nullptr, 0);
-      default:
-        return phase;
-    }
-  }
-
-  poly_float SynthOscillator::getPhaseWindow(DistortionType distortion_type, poly_int phase,
-                                             poly_int distorted_phase) {
-    switch (distortion_type) {
-      case kFormant:
-        return halfSinWindow(phase, distorted_phase, 0.0f, nullptr, 0);
-      case kPulseWidth:
-        return pulseWidthWindow(phase, distorted_phase, 0.0f, nullptr, 0);
-      default:
-        return 1.0f;
-    }
-  }
-
-  poly_float SynthOscillator::interpolate(const mono_float* buffer, const poly_int indices) {
-    return linearlyInterpolateBuffer(buffer, indices);
   }
 
   bool SynthOscillator::usesDistortionPhase(DistortionType distortion_type) {
@@ -1299,63 +1094,38 @@ namespace vital {
     active_oscillators_ = new_active_oscillators;
   }
 
-  template<poly_float(*snapTranspose)(poly_float, poly_float, float*)>
-  void SynthOscillator::setPhaseIncBufferSnap(int num_samples, poly_mask reset_mask,
-                                              poly_int trigger_sample, poly_mask active_mask, float* snap_buffer) {
-    bool midi_track = poly_float::notEqual(input(kMidiTrack)->at(0), 0.0f).anyMask();
+  void SynthOscillator::setPhaseIncBuffer(int num_samples, poly_mask reset_mask,
+                                          poly_int trigger_sample, poly_mask active_mask) {
+    const bool midi_track = poly_float::notEqual(input(kMidiTrack)->at(0), 0.0f).anyMask();
     poly_float current_midi = midi_note_;
-    midi_note_ = kNoMidiTrackDefault;
-    if (midi_track)
-      midi_note_ = input(kMidiNote)->at(0);
-
-    float sample_inc = 1.0f / num_samples;
+    midi_note_ = midi_track ? input(kMidiNote)->at(0) : poly_float(kNoMidiTrackDefault);
+    const float sample_inc = 1.0f / num_samples;
     current_midi = utils::maskLoad(current_midi, midi_note_, reset_mask);
     poly_float delta_midi = (midi_note_ - current_midi) * sample_inc;
     current_midi = utils::maskLoad(utils::swapVoices(current_midi), current_midi, active_mask);
     delta_midi = utils::maskLoad(utils::swapVoices(delta_midi), delta_midi, active_mask);
 
-    const poly_float* transpose_buffer = input(kTranspose)->source->buffer;
-    const poly_float* tune_buffer = input(kTune)->source->buffer;
-    const poly_float* phase_buffer = input(kPhase)->source->buffer;
-
-    poly_float base_midi = current_midi + transpose_buffer[0] + tune_buffer[0];
-    poly_float base_frequency = utils::midiNoteToFrequency(base_midi);
-
-    poly_float sample_rate_scale = kPhaseMult / getSampleRate();
-    poly_float phase_scale = kPhaseMult;
-
-    poly_float* inc_dest = phase_inc_buffer_->buffer;
-    poly_int* phase_dest = phase_buffer_->buffer;
-
-    for (int i = 0; i < num_samples; ++i) {
-      poly_float shift_phase = utils::mod(phase_buffer[i]) - 0.5f;
-      poly_int phase = utils::toInt(shift_phase * phase_scale);
-      phase_dest[i] = utils::maskLoad(utils::swapVoices(phase), phase, active_mask);
-
-      current_midi += delta_midi;
-
-      poly_float midi = snapTranspose(current_midi, transpose_buffer[i], snap_buffer) + tune_buffer[i];
-      poly_float frequency = base_frequency * futils::midiOffsetToRatio(midi - base_midi);
-      poly_mask zero_mask = poly_int::lessThan(i, trigger_sample) & reset_mask;
-      poly_float result = (frequency * sample_rate_scale) & ~zero_mask;
-      inc_dest[i] = utils::maskLoad(utils::swapVoices(result), result, active_mask);
-    }
-  }
-
-  void SynthOscillator::setPhaseIncBuffer(int num_samples, poly_mask reset_mask, 
-                                          poly_int trigger_sample, poly_mask active_mask) {
-    int transpose_quantize = static_cast<int>(input(kTransposeQuantize)->at(0)[0]);
-    if (!utils::isTransposeSnapping(transpose_quantize)) {
-      setPhaseIncBufferSnap<noTransposeSnap>(num_samples, reset_mask, trigger_sample, active_mask, nullptr);
-      return;
-    }
-
+    const auto* transpose = input(kTranspose)->source->buffer;
+    const auto* tune = input(kTune)->source->buffer;
+    const poly_float base_midi = current_midi + transpose[0] + tune[0];
+    const poly_float base_frequency = utils::midiNoteToFrequency(base_midi);
+    const int quantize = static_cast<int>(input(kTransposeQuantize)->at(0)[0]);
+    const bool snapping = utils::isTransposeSnapping(quantize);
     float snap_buffer[kNotesPerOctave + 1];
-    utils::fillSnapBuffer(transpose_quantize, snap_buffer);
-    if (utils::isTransposeQuantizeGlobal(transpose_quantize))
-      setPhaseIncBufferSnap<globalTransposeSnap>(num_samples, reset_mask, trigger_sample, active_mask, snap_buffer);
-    else
-      setPhaseIncBufferSnap<localTransposeSnap>(num_samples, reset_mask, trigger_sample, active_mask, snap_buffer);
+    if (snapping)
+      utils::fillSnapBuffer(quantize, snap_buffer);
+    const int snap_mode = !snapping ? 0 : utils::isTransposeQuantizeGlobal(quantize) ? 2 : 1;
+    const AurixonOscPitchBlock block {
+      reinterpret_cast<const float*>(&current_midi), reinterpret_cast<const float*>(&delta_midi),
+      reinterpret_cast<const float*>(&base_midi), reinterpret_cast<const float*>(&base_frequency),
+      reinterpret_cast<const float*>(transpose), reinterpret_cast<const float*>(tune),
+      reinterpret_cast<const float*>(input(kPhase)->source->buffer),
+      reinterpret_cast<const std::int32_t*>(&active_mask), reinterpret_cast<const std::int32_t*>(&reset_mask),
+      reinterpret_cast<const std::int32_t*>(&trigger_sample), snapping ? snap_buffer : nullptr,
+      size_t(num_samples), poly_float::kSize, kPhaseMult / getSampleRate(), snap_mode,
+    };
+    aurixon_osc_pitch_buffer(&block, reinterpret_cast<float*>(phase_inc_buffer_->buffer),
+                             reinterpret_cast<std::int32_t*>(phase_buffer_->buffer));
   }
 
   template<poly_int(*phaseDistort)(poly_int, poly_float, poly_int, const poly_float*, int),

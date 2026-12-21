@@ -919,24 +919,7 @@ void Wavetable3d::warpSpectrumToWave(int index) {
 }
 
 void Wavetable3d::warpPhase(int index) {
-  float distortion = distortion_value_[index];
-  vital::SynthOscillator::DistortionType distortion_type = (vital::SynthOscillator::DistortionType)distortion_type_;
-
-  vital::poly_float spread(1.0f, 2.0f, 3.0f, 4.0f);
-  float delta = 1.0f / size_;
-  float* buffer = (float*)(process_wave_data_ + 1);
-  float* time_domain = process_frame_.time_domain;
-  for (int i = 0; i < size_ - vital::poly_float::kSize + 1; i += vital::poly_float::kSize) {
-    vital::poly_float t = (spread + i) * delta;
-    vital::poly_int original_phase = vital::utils::toInt(t * UINT_MAX - INT_MAX) + INT_MAX;
-    vital::poly_int adjusted_phase = vital::SynthOscillator::adjustPhase(distortion_type, original_phase,
-                                                                         distortion, distortion_phase_);
-    
-    vital::poly_float window = vital::SynthOscillator::getPhaseWindow(distortion_type, original_phase, adjusted_phase);
-    adjusted_phase += distortion_phase_;
-    
-    vital::poly_float value = window * vital::SynthOscillator::interpolate(buffer, adjusted_phase);
-    for (int v = 0; v < vital::poly_float::kSize; ++v)
-      time_domain[i + v] = value[v];
-  }
+  aurixon_osc_preview_warp(reinterpret_cast<const float*>(process_wave_data_ + 1),
+      reinterpret_cast<const std::int32_t*>(&distortion_phase_), process_frame_.time_domain,
+      size_, vital::poly_float::kSize, distortion_type_, distortion_value_[index]);
 }

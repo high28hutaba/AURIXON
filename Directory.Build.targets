@@ -15,7 +15,7 @@
   </ItemDefinitionGroup>
   <Target Name="AurixonBuildRust" BeforeTargets="ClCompile;Link"
           Condition="'$(MSBuildProjectExtension)' == '.vcxproj'"
-          Inputs="$(AurixonRustCrate)\src\lib.rs;$(AurixonRustCrate)\src\color.rs;$(AurixonRustCrate)\src\fft.rs;$(AurixonRustCrate)\src\host_value.rs;$(AurixonRustCrate)\src\notes.rs;$(AurixonRustCrate)\src\oscillator.rs;$(AurixonRustCrate)\src\oscillator\sse.rs;$(AurixonRustCrate)\src\oscillator\spectral.rs;$(AurixonRustCrate)\src\sampler.rs;$(AurixonRustCrate)\src\sampler\buffers.rs;$(AurixonRustCrate)\src\spectrum_display.rs;$(AurixonRustCrate)\src\tone.rs;$(AurixonRustCrate)\Cargo.toml;$(AurixonRustCrate)\Cargo.lock;$(MSBuildThisFileDirectory)rust-toolchain.toml"
+          Inputs="$(AurixonRustCrate)\src\lib.rs;$(AurixonRustCrate)\src\color.rs;$(AurixonRustCrate)\src\fft.rs;$(AurixonRustCrate)\src\host_value.rs;$(AurixonRustCrate)\src\notes.rs;$(AurixonRustCrate)\src\oscillator.rs;$(AurixonRustCrate)\src\oscillator\controls.rs;$(AurixonRustCrate)\src\oscillator\sse.rs;$(AurixonRustCrate)\src\oscillator\spectral.rs;$(AurixonRustCrate)\src\sampler.rs;$(AurixonRustCrate)\src\sampler\buffers.rs;$(AurixonRustCrate)\src\spectrum_display.rs;$(AurixonRustCrate)\src\tone.rs;$(AurixonRustCrate)\Cargo.toml;$(AurixonRustCrate)\Cargo.lock;$(MSBuildThisFileDirectory)rust-toolchain.toml"
           Outputs="$(AurixonRustLibrary)">
     <Error Condition="'$(AurixonRustTarget)' == ''" Text="Unsupported Rust DSP platform: $(Platform)" />
     <Exec Command="&quot;$(AurixonCargo)&quot; build --release --locked --manifest-path &quot;$(AurixonRustCrate)\Cargo.toml&quot; --target-dir &quot;$(AurixonRustTargetDir)&quot; --target $(AurixonRustTarget)"

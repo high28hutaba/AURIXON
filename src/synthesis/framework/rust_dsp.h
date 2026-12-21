@@ -94,6 +94,23 @@ struct AurixonSpectralJob {
   float amount;
 };
 
+struct AurixonOscPitchBlock {
+  const float* current;
+  const float* delta;
+  const float* base_pitch;
+  const float* base_frequency;
+  const float* transpose;
+  const float* tune;
+  const float* phase;
+  const std::int32_t* active;
+  const std::int32_t* reset;
+  const std::int32_t* trigger;
+  const float* snap_table;
+  std::size_t frames, lanes;
+  float rate_scale;
+  std::int32_t snap_mode;
+};
+
 extern "C" {
   void aurixon_dsp_accumulate_voice(float* destination, const float* source, std::size_t length,
                                   bool first) noexcept;
@@ -137,6 +154,14 @@ extern "C" {
                                      float* output) noexcept;
   void aurixon_osc_prepare_spectral_fft() noexcept;
   void aurixon_osc_render_spectrum(const AurixonSpectralJob* job, float* destination, std::size_t size) noexcept;
+  void aurixon_osc_scale_control(float* values, std::size_t groups, std::size_t lanes,
+                                std::int32_t kind, bool spectral, bool spread) noexcept;
+  void aurixon_osc_prepare_control_track(float* current, float* previous, const float* amount, const float* spread,
+                                       std::size_t groups, std::size_t lanes, std::size_t phase_updates,
+                                       std::int32_t kind, bool spectral, float ratio) noexcept;
+  void aurixon_osc_pitch_buffer(const AurixonOscPitchBlock* block, float* frequency, std::int32_t* phase) noexcept;
+  void aurixon_osc_preview_warp(const float* wave, const std::int32_t* offset, float* output,
+                               std::size_t frames, std::size_t lanes, std::int32_t kind, float depth) noexcept;
   void aurixon_wave_frame_forward(const float* samples, float* spectrum) noexcept;
   void aurixon_wave_frame_inverse(const float* spectrum, float* samples) noexcept;
   AurixonSpectrumDisplay* aurixon_spectrum_display_create() noexcept;
