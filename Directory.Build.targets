@@ -15,7 +15,7 @@
   </ItemDefinitionGroup>
   <Target Name="AurixonBuildRust" BeforeTargets="ClCompile;Link"
           Condition="'$(MSBuildProjectExtension)' == '.vcxproj'"
-          Inputs="$(AurixonRustCrate)\src\lib.rs;$(AurixonRustCrate)\src\color.rs;$(AurixonRustCrate)\Cargo.toml;$(AurixonRustCrate)\Cargo.lock;$(MSBuildThisFileDirectory)rust-toolchain.toml"
+          Inputs="$(AurixonRustCrate)\src\lib.rs;$(AurixonRustCrate)\src\color.rs;$(AurixonRustCrate)\src\tone.rs;$(AurixonRustCrate)\Cargo.toml;$(AurixonRustCrate)\Cargo.lock;$(MSBuildThisFileDirectory)rust-toolchain.toml"
           Outputs="$(AurixonRustLibrary)">
     <Error Condition="'$(AurixonRustTarget)' == ''" Text="Unsupported Rust DSP platform: $(Platform)" />
     <Exec Command="&quot;$(AurixonCargo)&quot; build --release --locked --manifest-path &quot;$(AurixonRustCrate)\Cargo.toml&quot; --target-dir &quot;$(AurixonRustTargetDir)&quot; --target $(AurixonRustTarget)"

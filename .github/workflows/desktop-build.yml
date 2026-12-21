@@ -86,6 +86,7 @@ jobs:
           cp -R build-desktop/artifacts/. "dist/$name/"
           cp LICENSE "dist/$name/"
           cp third_party/SFZero/LICENSE "dist/$name/Licenses/SFZero.txt"
+          cp rust/dsp/THIRD-PARTY-MIT.txt "dist/$name/Licenses/Rust-DSP.txt"
           if [ "$RUNNER_OS" = macOS ]; then
             cp README-macOS.md "dist/$name/"
             ditto -c -k --sequesterRsrc --keepParent "dist/$name" "dist/$name.zip"
@@ -200,6 +201,7 @@ jobs:
           Copy-Item -LiteralPath "$source/Standalone Plugin/AURIXON.exe" -Destination $stage.FullName
           Copy-Item -LiteralPath LICENSE -Destination $stage.FullName
           Copy-Item -LiteralPath third_party/SFZero/LICENSE -Destination "$($licenses.FullName)/SFZero.txt"
+          Copy-Item -LiteralPath rust/dsp/THIRD-PARTY-MIT.txt -Destination "$($licenses.FullName)/Rust-DSP.txt"
           Compress-Archive -LiteralPath $stage.FullName -DestinationPath 'AURIXON-Windows-x64-dev.zip'
       - uses: actions/upload-artifact@v4
         with:

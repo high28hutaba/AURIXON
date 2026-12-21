@@ -4,21 +4,15 @@
 #include <cstddef>
 #include <cstdint>
 
-struct AurixonColorPartial {
-  float source_phase[2] { 1.0f }, target_phase[2] { 1.0f };
-  float source_step[2] { 1.0f }, target_step[2] { 1.0f };
-  float i1[8] {}, q1[8] {}, i2[8] {}, q2[8] {};
-  float coefficient = 0.0f;
-  float level = 0.0f;
-  float goal = 0.0f;
-  float frequency = 0.0f;
-  std::uint8_t active = 0, assigned = 0;
+struct AurixonColorRetuner;
+struct AurixonFrequencyShifter;
+struct AurixonColorSettings {
+  float rate;
+  float low;
+  float high;
+  float fine;
+  std::int32_t mask;
 };
-
-static_assert(offsetof(AurixonColorPartial, i1) == 32 &&
-              offsetof(AurixonColorPartial, coefficient) == 160 &&
-              offsetof(AurixonColorPartial, active) == 176 &&
-              sizeof(AurixonColorPartial) == 180, "Rust COLOR state layout");
 
 extern "C" {
   void aurixon_dsp_accumulate_voice(float* destination, const float* source, std::size_t length,
@@ -26,7 +20,23 @@ extern "C" {
   void aurixon_dsp_fold_voices(float* buffer, std::size_t length) noexcept;
   void aurixon_dsp_limit(const float* input, float* output, std::size_t frames, std::size_t lanes,
                         float drive, float ceiling, float release, float* gain_state) noexcept;
-  void aurixon_dsp_render_color(const float* input, float* output, const float* amount,
-                                std::size_t frames, std::size_t lanes, AurixonColorPartial* partials,
-                                std::size_t partial_count, float fade) noexcept;
+  AurixonColorRetuner* aurixon_dsp_color_create() noexcept;
+  void aurixon_dsp_color_destroy(AurixonColorRetuner* effect) noexcept;
+  void aurixon_dsp_color_reset(AurixonColorRetuner* effect) noexcept;
+  void aurixon_dsp_color_process(AurixonColorRetuner* effect, const float* input, float* output,
+                                 const float* amount, std::size_t frames, std::size_t lanes,
+                                 AurixonColorSettings settings) noexcept;
+  std::int32_t aurixon_dsp_color_pitch_classes(std::int32_t root, std::int32_t scale, std::int32_t custom) noexcept;
+  float aurixon_dsp_color_target_frequency(float frequency, std::int32_t mask, float fine) noexcept;
+  void aurixon_dsp_gain_pan(const float* input, float* output, const float* volume, const float* pan,
+                            std::size_t frames, std::size_t lanes) noexcept;
+  float aurixon_dsp_wave_drive_shape(std::int32_t mode, float input) noexcept;
+  void aurixon_dsp_wave_drive(const float* input, float* output, const float* drive, const float* mix,
+                              std::size_t frames, std::size_t lanes, std::int32_t mode, float rate, float* dc) noexcept;
+  AurixonFrequencyShifter* aurixon_dsp_frequency_shift_create() noexcept;
+  void aurixon_dsp_frequency_shift_destroy(AurixonFrequencyShifter* state) noexcept;
+  void aurixon_dsp_frequency_shift_reset(AurixonFrequencyShifter* state) noexcept;
+  void aurixon_dsp_frequency_shift(AurixonFrequencyShifter* state, const float* input, float* output,
+                                    const float* shift, const float* mix, std::size_t frames,
+                                    std::size_t lanes, float rate) noexcept;
 }

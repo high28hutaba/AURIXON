@@ -23,9 +23,9 @@
 #include "equalizer_module.h"
 #include "flanger_module.h"
 #include "filter_module.h"
+#include "futils.h"
 #include "phaser_module.h"
 #include "reverb_module.h"
-#include "color_retuner.h"
 #include "rack_tone.h"
 #include "rust_dsp.h"
 #include "synth_strings.h"
@@ -73,11 +73,12 @@ namespace vital {
       void init() override {
         switch (type_) {
           case constants::kFrequencyShift:
+            shifter_.reset(aurixon_dsp_frequency_shift_create());
             first_ = createMonoModControl("shiftfx_shift", true, true);
             mix_ = createMonoModControl("shiftfx_mix", true, true);
             break;
           case constants::kColor:
-            color_ = std::make_unique<ColorRetuner>();
+            color_.reset(aurixon_dsp_color_create());
             mix_ = createMonoModControl("colorfx_mix", true, true);
             color_note_ = createMonoModControl("colorfx_note");
             color_scale_ = createMonoModControl("colorfx_scale");
@@ -106,26 +107,29 @@ namespace vital {
       }
 
       void hardReset() override {
-        history_.fill(poly_float(0.0f));
         dc_state_ = poly_float(0.0f);
-        phase_ = 0.0f;
-        write_ = 0;
         limiter_gain_ = 1.0f;
         if (color_)
-          color_->reset();
+          aurixon_dsp_color_reset(color_.get());
+        if (shifter_)
+          aurixon_dsp_frequency_shift_reset(shifter_.get());
       }
 
       void processWithInput(const poly_float* audio, int samples) override {
         SynthModule::process(samples);
-        auto* out = output()->buffer;
+        static_assert(sizeof(poly_float) == sizeof(float) * poly_float::kSize, "Packed DSP lanes required");
+        const auto* input = reinterpret_cast<const float*>(audio);
+        auto* out = reinterpret_cast<float*>(output()->buffer);
+        const auto* first = first_ ? reinterpret_cast<const float*>(first_->buffer) : nullptr;
+        const auto* mix = mix_ ? reinterpret_cast<const float*>(mix_->buffer) : nullptr;
         if (type_ == constants::kFrequencyShift) {
-          shift(audio, out, samples);
+          aurixon_dsp_frequency_shift(shifter_.get(), input, out, first, mix, samples, poly_float::kSize,
+                                     getSampleRate());
           return;
         }
         if (type_ == constants::kGainPan) {
-          for (int i = 0; i < samples; ++i)
-            out[i] = audio[i] * futils::dbToMagnitude(utils::clamp(first_->buffer[i], -60.0f, 18.0f)) *
-                     futils::panAmplitude(utils::clamp(second_->buffer[i], -1.0f, 1.0f));
+          aurixon_dsp_gain_pan(input, out, first, reinterpret_cast<const float*>(second_->buffer),
+                               samples, poly_float::kSize);
           return;
         }
         if (type_ == constants::kLimiter) {
@@ -133,9 +137,7 @@ namespace vital {
           const float ceiling = futils::dbToMagnitude(juce::jlimit(-24.0f, 0.0f, second_->buffer[0][0]));
           const float release_ms = juce::jlimit(5.0f, 1000.0f, limiter_release_->buffer[0][0]);
           const float release = -std::expm1(-1000.0f / (getSampleRate() * release_ms));
-          static_assert(sizeof(poly_float) == sizeof(float) * poly_float::kSize, "Packed DSP lanes required");
-          aurixon_dsp_limit(reinterpret_cast<const float*>(audio), reinterpret_cast<float*>(out),
-                            samples, poly_float::kSize, drive, ceiling, release, &limiter_gain_);
+          aurixon_dsp_limit(input, out, samples, poly_float::kSize, drive, ceiling, release, &limiter_gain_);
           return;
         }
         if (color_) {
@@ -145,67 +147,28 @@ namespace vital {
           const float low = juce::jlimit(20.0f, 20000.0f, color_low_->buffer[0][0]);
           const float high = juce::jlimit(20.0f, 20000.0f, color_high_->buffer[0][0]);
           const float fine = juce::jlimit(-50.0f, 50.0f, color_fine_->buffer[0][0]);
-          color_->process(audio, out, samples, getSampleRate(), colorPitchClasses(note, scale, keys),
-                          std::min(low, high), std::max(low, high), fine, mix_->buffer);
+          const AurixonColorSettings settings { float(getSampleRate()), std::min(low, high), std::max(low, high),
+                                               fine, colorPitchClasses(note, scale, keys) };
+          aurixon_dsp_color_process(color_.get(), input, out, mix, samples, poly_float::kSize, settings);
           return;
         }
-        const int mode = int(mode_->value());
-        const float dc_rate = -std::expm1(-2.0f * kPi * 12.0f / getSampleRate());
-        for (int i = 0; i < samples; ++i) {
-          const auto input = audio[i];
-          const auto wet = waveDriveShape(mode, input * futils::dbToMagnitude(first_->buffer[i]));
-          dc_state_ += (wet - dc_state_) * dc_rate;
-          out[i] = utils::interpolate(input, wet - dc_state_, utils::clamp(mix_->buffer[i], 0.0f, 1.0f));
-        }
+        aurixon_dsp_wave_drive(input, out, first, mix, samples, poly_float::kSize, int(mode_->value()),
+                               getSampleRate(), reinterpret_cast<float*>(&dc_state_));
       }
 
     private:
-      static constexpr int kDelay = 64;
-      static constexpr int kHistory = 2 * kDelay;
-
-      void shift(const poly_float* audio, poly_float* out, int samples) {
-        // Only odd offsets of the antisymmetric Hilbert FIR are nonzero.
-        static const auto coefficients = [] {
-          std::array<float, kDelay / 2> values {};
-          for (int tap = 0; tap < int(values.size()); ++tap) {
-            const int distance = 2 * tap + 1;
-            const float angle = kPi * distance / kDelay;
-            values[tap] = 2.0f * (0.42f + 0.5f * std::cos(angle) + 0.08f * std::cos(2.0f * angle)) /
-                          (kPi * distance);
-          }
-          return values;
-        }();
-        const float phase_scale = 1.0f / getSampleRate();
-        for (int i = 0; i < samples; ++i) {
-          history_[write_] = audio[i];
-          const int center = write_ + kHistory - kDelay;
-          poly_float quadrature = 0.0f;
-          for (int tap = 0; tap < int(coefficients.size()); ++tap) {
-            const int distance = 2 * tap + 1;
-            quadrature += (history_[(center - distance) & (kHistory - 1)] -
-                           history_[(center + distance) & (kHistory - 1)]) * coefficients[tap];
-          }
-          phase_ += juce::jlimit(-2000.0f, 2000.0f, first_->buffer[i][0]) * phase_scale;
-          phase_ -= std::floor(phase_);
-          const float angle = 2.0f * kPi * phase_;
-          const auto wet = history_[center & (kHistory - 1)] * std::cos(angle) - quadrature * std::sin(angle);
-          out[i] = utils::interpolate(audio[i], wet, utils::clamp(mix_->buffer[i], 0.0f, 1.0f));
-          write_ = (write_ + 1) & (kHistory - 1);
-        }
-      }
-
       const int type_;
       Value* mode_ = nullptr;
       Output* first_ = nullptr;
       Output* second_ = nullptr;
       Output* mix_ = nullptr;
       Output* limiter_release_ = nullptr;
-      std::array<poly_float, kHistory> history_;
-      float phase_ = 0.0f;
-      int write_ = 0;
       float limiter_gain_ = 1.0f;
       poly_float dc_state_;
-      std::unique_ptr<ColorRetuner> color_;
+      std::unique_ptr<AurixonFrequencyShifter, decltype(&aurixon_dsp_frequency_shift_destroy)>
+          shifter_ { nullptr, aurixon_dsp_frequency_shift_destroy };
+      std::unique_ptr<AurixonColorRetuner, decltype(&aurixon_dsp_color_destroy)>
+          color_ { nullptr, aurixon_dsp_color_destroy };
       Output *color_note_ = nullptr, *color_scale_ = nullptr;
       Output *color_low_ = nullptr, *color_high_ = nullptr, *color_fine_ = nullptr;
       Value* color_keys_ = nullptr;

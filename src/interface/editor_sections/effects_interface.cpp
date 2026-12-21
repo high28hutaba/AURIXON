@@ -132,7 +132,7 @@ class RackToneGraph : public OpenGlLineRenderer {
           default: {
             const float in = t * 2.0f - 1.0f;
             const float driven = in * std::pow(10.0f, second / 20.0f);
-            const float wet = vital::waveDriveShape(int(first), vital::poly_float(driven))[0];
+            const float wet = vital::waveDriveShape(int(first), driven);
             return 0.5f + 0.4f * (in + (wet - in) * third);
           }
         }
