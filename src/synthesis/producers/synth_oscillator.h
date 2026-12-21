@@ -24,7 +24,6 @@
 
 namespace vital {
 
-  class FourierTransform;
   class Wavetable;
 
   struct PhaseBuffer {
@@ -209,7 +208,7 @@ namespace vital {
                                          poly_float* values, int num_values, bool spread);
       static void runSpectralMorph(SpectralMorph morph_type, float morph_amount,
                                    const Wavetable::WavetableData* wavetable_data,
-                                   int wavetable_index, poly_float* dest, FourierTransform* transform,
+                                   int wavetable_index, poly_float* dest,
                                    int random_amplitude_pattern = 0);
       static vital::poly_int adjustPhase(DistortionType distortion_type, poly_int phase,
                                          poly_float distortion_amount, poly_int distortion_phase);
@@ -261,13 +260,9 @@ namespace vital {
       void doShepardWrap(poly_mask new_buffer_mask, int quantize);
       void setAmplitude();
       void setWaveBuffers(poly_float phase_inc, int index);
-      template<void(*spectralMorph)(const Wavetable::WavetableData*, int, poly_float*,
-                                    FourierTransform*, float, int, const poly_float*)>
       void computeSpectralWaveBufferPair(int phase_update, int index, bool formant_shift,
                                          float phase_adjustment, poly_int wave_index,
                                          poly_float voice_increment, poly_float morph_amount);
-      template<void(*spectralMorph)(const Wavetable::WavetableData*, int, poly_float*,
-                                    FourierTransform*, float, int, const poly_float*)>
       void setFourierWaveBuffers(poly_float phase_inc, int index, bool formant_shift);
       void stereoBlend(poly_float* audio_out, int num_samples, poly_mask reset_mask);
       void levelOutput(poly_float* audio_out, const poly_float* raw_out, int buffer_size, poly_mask reset_mask);
@@ -323,7 +318,6 @@ namespace vital {
     
       poly_float fourier_frames1_[kNumBuffers + 1][kSpectralBufferSize];
       poly_float fourier_frames2_[kNumBuffers + 1][kSpectralBufferSize];
-      std::shared_ptr<FourierTransform> fourier_transform_;
       std::shared_ptr<Output> phase_inc_buffer_;
       std::shared_ptr<PhaseBuffer> phase_buffer_;
 

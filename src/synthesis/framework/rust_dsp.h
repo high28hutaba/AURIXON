@@ -134,7 +134,8 @@ extern "C" {
   void aurixon_sample_buffers_destroy(AurixonSampleBuffers* buffers) noexcept;
   void aurixon_dsp_oscillator_render(const AurixonOscBlock* block, const AurixonOscMix* mix,
                                      float* output) noexcept;
-  void aurixon_osc_spectral_bins(const AurixonSpectralJob* job, float* destination, std::size_t size) noexcept;
+  void aurixon_osc_prepare_spectral_fft() noexcept;
+  void aurixon_osc_render_spectrum(const AurixonSpectralJob* job, float* destination, std::size_t size) noexcept;
   float aurixon_host_parameter_normalize(float value, float min, float span, bool wave_drive) noexcept;
   float aurixon_host_parameter_denormalize(float normalized, float min, float span, bool indexed,
                                           bool wave_drive) noexcept;

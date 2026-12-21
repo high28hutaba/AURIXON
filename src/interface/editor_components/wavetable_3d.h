@@ -212,7 +212,6 @@ class Wavetable3d : public OpenGlComponent, public AudioFileDropSource {
     Point<int> last_edit_position_;
     WavetableCreator::AudioFileLoadStyle drag_load_style_;
     vital::WaveFrame process_frame_;
-    vital::FourierTransform transform_;
     vital::poly_float process_wave_data_[vital::SynthOscillator::kSpectralBufferSize];
     const vital::Wavetable::WavetableData* current_wavetable_data_;
     int wavetable_index_;

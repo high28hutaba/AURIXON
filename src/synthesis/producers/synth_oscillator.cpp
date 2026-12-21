@@ -16,7 +16,6 @@
 
 #include "synth_oscillator.h"
 
-#include "fourier_transform.h"
 #include "futils.h"
 #include "matrix.h"
 #include "rust_dsp.h"
@@ -623,7 +622,7 @@ namespace vital {
 
     resetWavetableBuffers();
 
-    fourier_transform_ = std::make_shared<FourierTransform>(kWaveformBits);
+    aurixon_osc_prepare_spectral_fft();
     phase_inc_buffer_ = std::make_shared<Output>();
     phase_buffer_ = std::make_shared<PhaseBuffer>();
     voice_block_.phase_inc_buffer = phase_inc_buffer_->buffer;
@@ -797,37 +796,12 @@ namespace vital {
   }
 
   void SynthOscillator::setWaveBuffers(poly_float phase_inc, int index) {
-    if (voice_block_.spectral_morph == kShepardTone)
-      setFourierWaveBuffers<rustSpectralMorph<kShepardTone>>(phase_inc, index, false);
-    else if (voice_block_.spectral_morph == kVocode)
-      setFourierWaveBuffers<rustSpectralMorph<kFormScale>>(phase_inc, index, true);
-    else if (voice_block_.spectral_morph == kFormScale)
-      setFourierWaveBuffers<rustSpectralMorph<kFormScale>>(phase_inc, index, false);
-    else if (voice_block_.spectral_morph == kHarmonicScale)
-      setFourierWaveBuffers<rustSpectralMorph<kHarmonicScale>>(phase_inc, index, false);
-    else if (voice_block_.spectral_morph == kInharmonicScale)
-      setFourierWaveBuffers<rustSpectralMorph<kInharmonicScale>>(phase_inc, index, false);
-    else if (voice_block_.spectral_morph == kSmear)
-      setFourierWaveBuffers<rustSpectralMorph<kSmear>>(phase_inc, index, false);
-    else if (voice_block_.spectral_morph == kRandomAmplitudes)
-      setFourierWaveBuffers<rustSpectralMorph<kRandomAmplitudes>>(phase_inc, index, false);
-    else if (voice_block_.spectral_morph == kLowPass)
-      setFourierWaveBuffers<rustSpectralMorph<kLowPass>>(phase_inc, index, false);
-    else if (voice_block_.spectral_morph == kHighPass)
-      setFourierWaveBuffers<rustSpectralMorph<kHighPass>>(phase_inc, index, false);
-    else if (voice_block_.spectral_morph == kPhaseDisperse)
-      setFourierWaveBuffers<rustSpectralMorph<kPhaseDisperse>>(phase_inc, index, false);
-    else if (voice_block_.spectral_morph == kSkew)
-      setFourierWaveBuffers<rustSpectralMorph<kSkew>>(phase_inc, index, false);
-    else
-      setFourierWaveBuffers<rustSpectralMorph<kNoSpectralMorph>>(phase_inc, index, false);
+    setFourierWaveBuffers(phase_inc, index, voice_block_.spectral_morph == kVocode);
 
     voice_block_.current_buffer_sample.set(index, 0);
     voice_block_.current_buffer_sample.set(index + 1, 0);
   }
 
-  template<void(*spectralMorph)(const Wavetable::WavetableData*, int, poly_float*,
-                                FourierTransform*, float, int, const poly_float*)>
   void SynthOscillator::computeSpectralWaveBufferPair(int phase_update, int index, bool formant_shift,
                                                       float phase_adjustment, poly_int wave_index,
                                                       poly_float voice_increment, poly_float morph_amount) {
@@ -855,8 +829,8 @@ namespace vital {
 
       const auto* random_values = voice_block_.spectral_morph == kRandomAmplitudes ?
                                   RandomValues::instance()->buffer(voice_block_.random_amplitude_pattern) : nullptr;
-      spectralMorph(wavetable_data, table_index, fourier_buffer,
-                    fourier_transform_.get(), shift, last_harmonic, random_values);
+      renderSpectralMorph(wavetable_data, table_index, fourier_buffer, shift, last_harmonic,
+                          random_values, voice_block_.spectral_morph);
       wave_buffers_[buffer_index] = ((mono_float*)fourier_buffer) + poly_float::kSize - 1;
 
       if (i == index && morph_amount[i] == morph_amount[i + 1] && wave_index[i] == wave_index[i + 1]) {
@@ -867,8 +841,6 @@ namespace vital {
     }
   }
   
-  template<void(*spectralMorph)(const Wavetable::WavetableData*, int, poly_float*,
-                                FourierTransform*, float, int, const poly_float*)>
   void SynthOscillator::setFourierWaveBuffers(poly_float phase_inc, int index, bool formant_shift) {
     poly_float wave_frame = input(kWaveFrame)->at(0);
     poly_float frame_spread = input(kUnisonFrameSpread)->at(0);
@@ -903,7 +875,7 @@ namespace vital {
         poly_float frame = wave_frame + t * frame_spread;
         poly_int wave_index = utils::toInt(utils::clamp(frame, 0.0f, kNumOscillatorWaveFrames - 1));
 
-        computeSpectralWaveBufferPair<spectralMorph>(v, index, formant_shift, phase_inc_adjustment,
+        computeSpectralWaveBufferPair(v, index, formant_shift, phase_inc_adjustment,
                                                      wave_index, voice_increment, morph_amount);
       }
     }
@@ -915,7 +887,7 @@ namespace vital {
       poly_float voice_increment = phase_inc * detunings_[0] * frequency_mult;
       poly_int wave_index = utils::toInt(utils::clamp(wave_frame, 0.0f, kNumOscillatorWaveFrames - 1));
 
-      computeSpectralWaveBufferPair<spectralMorph>(0, index, formant_shift, phase_inc_adjustment,
+      computeSpectralWaveBufferPair(0, index, formant_shift, phase_inc_adjustment,
                                                    wave_index, voice_increment, morph_amount);
 
       for (int v = 1; v < num_phase_updates; ++v) {
@@ -1185,11 +1157,11 @@ namespace vital {
   
   void SynthOscillator::runSpectralMorph(SpectralMorph morph_type, float morph_amount,
                                          const Wavetable::WavetableData* wavetable_data,
-                                         int wavetable_index, poly_float* dest, FourierTransform* transform,
+                                         int wavetable_index, poly_float* dest,
                                          int random_amplitude_pattern) {
     const auto* random = morph_type == kRandomAmplitudes ?
                          RandomValues::instance()->buffer(random_amplitude_pattern) : nullptr;
-    renderSpectralMorph(wavetable_data, wavetable_index, dest, transform, morph_amount,
+    renderSpectralMorph(wavetable_data, wavetable_index, dest, morph_amount,
                         Wavetable::kNumHarmonics, random, morph_type);
   }
 

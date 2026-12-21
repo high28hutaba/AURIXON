@@ -17,7 +17,6 @@
 #include "wavetable_3d.h"
 
 #include "default_look_and_feel.h"
-#include "fourier_transform.h"
 #include "full_interface.h"
 #include "fonts.h"
 #include "skin.h"
@@ -126,8 +125,9 @@ Wavetable3d::Wavetable3d(int index, const vital::output_map& mono_modulations,
                                     const vital::output_map& poly_modulations) :
     left_line_renderer_(kResolution + 2), right_line_renderer_(kResolution + 2),
     end_caps_(2, Shaders::kRingFragment),
-    import_overlay_(Shaders::kColorFragment), drag_load_style_(WavetableCreator::kNone), transform_(kNumBits),
+    import_overlay_(Shaders::kColorFragment), drag_load_style_(WavetableCreator::kNone),
     size_(kResolution), index_(index), wavetable_(nullptr) {
+  aurixon_osc_prepare_spectral_fft();
   wavetable_index_ = 0;
   std::string number = std::to_string(index_ + 1);
   std::string wave_frame_name = "osc_" + number + "_wave_frame";
@@ -915,7 +915,7 @@ void Wavetable3d::warpSpectrumToWave(int index) {
 
   memset(process_wave_data_, 0, vital::SynthOscillator::kSpectralBufferSize * sizeof(vital::poly_float));
   vital::SynthOscillator::runSpectralMorph(morph_type, morph, current_wavetable_data_, wavetable_index_,
-                                           process_wave_data_, &transform_, random_amplitude_pattern_);
+                                           process_wave_data_, random_amplitude_pattern_);
 }
 
 void Wavetable3d::warpPhase(int index) {

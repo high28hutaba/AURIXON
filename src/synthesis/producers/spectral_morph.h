@@ -15,7 +15,6 @@
  */
 
 #include "synth_constants.h"
-#include "fourier_transform.h"
 #include "futils.h"
 #include "rust_dsp.h"
 #include "wavetable.h"
@@ -30,7 +29,7 @@ namespace vital {
   static constexpr mono_float kSkewScale = 16.0f;
 
   static void renderSpectralMorph(const Wavetable::WavetableData* data, int frame, poly_float* dest,
-                                  FourierTransform* transform, float amount, int last_harmonic,
+                                  float amount, int last_harmonic,
                                   const poly_float* random, int shape) {
     constexpr auto kWidth = poly_float::kSize;
     static_assert(kWidth == 4 || kWidth == 8, "Packed spectral lanes required");
@@ -44,8 +43,7 @@ namespace vital {
       size_t(data->num_frames), kWidth * Wavetable::kPolyFrequencySize, size_t(frame), kWidth,
       size_t(last_harmonic), shape, amount,
     };
-    aurixon_osc_spectral_bins(&job, spectrum, kWaveformFloats);
-    transform->transformRealInverse(spectrum);
+    aurixon_osc_render_spectrum(&job, spectrum, kWaveformFloats);
 
     auto* buffer = reinterpret_cast<mono_float*>(dest);
     for (size_t i = 0; i < kWidth; ++i) {
@@ -59,10 +57,4 @@ namespace vital {
 #endif
   }
 
-  template<int Shape>
-  static void rustSpectralMorph(const Wavetable::WavetableData* data, int frame, poly_float* dest,
-                                FourierTransform* transform, float amount, int last_harmonic,
-                                const poly_float* random) {
-    renderSpectralMorph(data, frame, dest, transform, amount, last_harmonic, random, Shape);
-  }
 } // namespace vital

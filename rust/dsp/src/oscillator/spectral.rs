@@ -1,12 +1,51 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Spectral morph algorithms ported from spectral_morph.h (Copyright 2013-2019 Matt Tytel).
 
-use std::slice;
+use realfft::{num_complex::Complex32, ComplexToReal, RealFftPlanner};
+use std::{
+    slice,
+    sync::{Arc, OnceLock},
+};
 
 const SIZE: usize = 2048;
 const HARMONICS: usize = SIZE / 2 + 1;
 const RAND_STAGES: usize = 16;
 const LAST_FRAME: f32 = 256.0;
+const COMPLEX_FLOATS: usize = 2 * HARMONICS;
+const INVERSE_SCRATCH: usize = SIZE / 2;
+
+fn inverse_plan() -> &'static dyn ComplexToReal<f32> {
+    static PLAN: OnceLock<Arc<dyn ComplexToReal<f32>>> = OnceLock::new();
+    PLAN.get_or_init(|| {
+        let inverse = RealFftPlanner::new().plan_fft_inverse(SIZE);
+        assert!(inverse.get_scratch_len() <= INVERSE_SCRATCH);
+        inverse
+    })
+    .as_ref()
+}
+
+#[no_mangle]
+extern "C" fn aurixon_osc_prepare_spectral_fft() {
+    // Build the shared, immutable plan before processing any audio.
+    inverse_plan();
+}
+
+fn inverse_waveform(work: &mut [f32], plan: &dyn ComplexToReal<f32>) {
+    let (interleaved, following) = work.split_at_mut(COMPLEX_FLOATS);
+    let waveform = &mut following[..SIZE];
+    let bins = unsafe {
+        slice::from_raw_parts_mut(interleaved.as_mut_ptr().cast::<Complex32>(), HARMONICS)
+    };
+    bins[0].im = 0.0;
+    bins[HARMONICS - 1].im = 0.0;
+    let mut scratch = [Complex32::new(0.0, 0.0); INVERSE_SCRATCH];
+    plan.process_with_scratch(bins, waveform, &mut scratch)
+        .expect("oscillator FFT work buffers");
+    for (out, &sample) in interleaved[..SIZE].iter_mut().zip(waveform.iter()) {
+        *out = sample * (1.0 / SIZE as f32);
+    }
+    interleaved[SIZE..].fill(0.0);
+}
 
 #[repr(C)]
 struct SpectralJob {
@@ -379,9 +418,38 @@ unsafe extern "C" fn aurixon_osc_spectral_bins(job: *const SpectralJob, to: *mut
     });
 }
 
+/// # Safety
+/// The buffers follow `aurixon_osc_spectral_bins` and `size` includes inverse-FFT work space.
+#[no_mangle]
+unsafe extern "C" fn aurixon_osc_render_spectrum(
+    job: *const SpectralJob,
+    to: *mut f32,
+    size: usize,
+) {
+    unsafe { aurixon_osc_spectral_bins(job, to, size) };
+    inverse_waveform(
+        unsafe { slice::from_raw_parts_mut(to, size) },
+        inverse_plan(),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inverse_fft_reconstructs_dc_fundamental_and_nyquist_with_the_original_gain() {
+        let mut work = [0.0; 2 * SIZE + 12];
+        work[0] = 0.25 * SIZE as f32;
+        work[3] = -0.5 * SIZE as f32 * 0.5;
+        work[SIZE] = 0.125 * SIZE as f32;
+        inverse_waveform(&mut work, inverse_plan());
+        for (i, &sample) in work[..SIZE].iter().enumerate() {
+            let phase = std::f32::consts::TAU * i as f32 / SIZE as f32;
+            let nyquist = if i % 2 == 0 { 0.125 } else { -0.125 };
+            assert!((sample - (0.25 + 0.5 * phase.sin() + nyquist)).abs() < 1.0e-6);
+        }
+    }
 
     #[test]
     fn harmonic_scaling_moves_bins_and_preserves_their_complex_amplitude() {
