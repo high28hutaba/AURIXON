@@ -73,8 +73,6 @@ class SynthPlugin : public SynthBase, public AudioProcessor, public ValueBridge:
     ValueBridge* bypass_parameter_;
     double last_seconds_time_;
 
-    AudioPlayHead::CurrentPositionInfo position_info_;
-
     std::map<std::string, ValueBridge*> bridge_lookup_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SynthPlugin)

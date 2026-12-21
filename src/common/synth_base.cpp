@@ -22,11 +22,14 @@
 #include "load_save.h"
 #include "memory.h"
 #include "modulation_connection_processor.h"
+#include "rust_dsp.h"
 #include "startup.h"
 #include "synth_gui_interface.h"
 #include "synth_parameters.h"
 #include "synth_strings.h"
 #include "utils.h"
+
+#include <algorithm>
 
 SynthBase::SynthBase(bool load_factory_defaults) : expired_(false) {
   expired_ = LoadSave::isExpired();
@@ -767,10 +770,8 @@ void SynthBase::writeAudio(AudioSampleBuffer* buffer, int channels, int samples,
   for (int channel = 0; channel < channels; ++channel) {
     float* channel_data = buffer->getWritePointer(channel, offset);
 
-    for (int i = 0; i < samples; ++i) {
-      channel_data[i] = engine_output[vital::poly_float::kSize * i + channel];
-      VITAL_ASSERT(std::isfinite(channel_data[i]));
-    }
+    aurixon_host_copy_channel(engine_output, channel_data, samples, vital::poly_float::kSize, channel);
+    VITAL_ASSERT(std::all_of(channel_data, channel_data + samples, [](float sample) { return std::isfinite(sample); }));
   }
 
   if (engine_->isVisualizationActive())

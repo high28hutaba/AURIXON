@@ -9,6 +9,7 @@ set(aurixon_rust_inputs
     "${aurixon_rust_crate}/src/color.rs"
     "${aurixon_rust_crate}/src/fft.rs"
     "${aurixon_rust_crate}/src/host_value.rs"
+    "${aurixon_rust_crate}/src/host_process.rs"
     "${aurixon_rust_crate}/src/notes.rs"
     "${aurixon_rust_crate}/src/oscillator.rs"
     "${aurixon_rust_crate}/src/oscillator/controls.rs"
@@ -20,6 +21,7 @@ set(aurixon_rust_inputs
     "${aurixon_rust_crate}/src/tone.rs"
     "${aurixon_rust_crate}/src/allpass.rs"
     "${aurixon_rust_crate}/src/starin.rs"
+    "${aurixon_rust_crate}/src/ui_layout.rs"
     "${PROJECT_SOURCE_DIR}/rust-toolchain.toml")
 
 function(aurixon_add_rust_archive out rust_target)

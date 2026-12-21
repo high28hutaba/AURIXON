@@ -123,7 +123,38 @@ struct AurixonOscPitchBlock {
   std::int32_t snap_mode;
 };
 
+struct AurixonHostTransport {
+  double tempo, quarter_notes, sample_rate;
+  std::int32_t frames, engine_block_size, has_position, is_playing;
+};
+
+struct AurixonEditorRect {
+  std::int32_t x, y, width, height;
+};
+
+struct AurixonEditorFrame {
+  AurixonEditorRect viewport, content;
+  float scale;
+};
+
+struct AurixonEditorMetrics {
+  std::int32_t padding, voice_padding, modulation_button_width, knob_section_height;
+};
+
+struct AurixonEditorPanels {
+  AurixonEditorRect header, voice_rack, effects, modulation, voices, portamento;
+  AurixonEditorRect wheels, macros, keyboard, browser;
+};
+
 extern "C" {
+  void aurixon_host_process_block(double* clock, AurixonHostTransport input, void* context,
+                                  void (*begin)(void*, double, std::int32_t),
+                                  void (*render)(void*, double, std::int32_t, std::int32_t)) noexcept;
+  void aurixon_host_copy_channel(const float* engine_output, float* host_output, std::size_t frames,
+                                 std::size_t lanes, std::size_t channel) noexcept;
+  AurixonEditorFrame aurixon_editor_fit(std::int32_t width, std::int32_t height, float display_scale,
+                                      std::int32_t reference_width, std::int32_t reference_height) noexcept;
+  AurixonEditorPanels aurixon_editor_panels(const AurixonEditorFrame* frame, AurixonEditorMetrics metrics) noexcept;
   void aurixon_dsp_accumulate_voice(float* destination, const float* source, std::size_t length,
                                   bool first) noexcept;
   void aurixon_dsp_fold_voices(float* buffer, std::size_t length) noexcept;

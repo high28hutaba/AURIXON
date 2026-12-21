@@ -5,6 +5,7 @@ use std::slice;
 mod allpass;
 mod color;
 mod fft;
+mod host_process;
 mod host_value;
 mod notes;
 mod oscillator;
@@ -12,6 +13,7 @@ mod sampler;
 mod spectrum_display;
 mod starin;
 mod tone;
+mod ui_layout;
 
 // Match the engine's four-coefficient interpolation and accumulation order.
 #[inline]

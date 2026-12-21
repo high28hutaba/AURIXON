@@ -15,6 +15,7 @@
  */
 
 #include "full_interface.h"
+#include "rust_dsp.h"
 #include "soundfont_module.h"
 
 #include "about_section.h"
@@ -548,32 +549,16 @@ void FullInterface::resized() {
   resized_width_ = width_;
 
   ScopedLock lock(open_gl_critical_section_);
-  static constexpr int kTopHeight = 48;
-
   if (effects_interface_ == nullptr)
     return;
 
-  int left = 0;
-  int top = 0;
-  int width = std::ceil(getWidth() * display_scale_);
-  int height = std::ceil(getHeight() * display_scale_);
-  Rectangle<int> bounds(0, 0, width, height);
-
-  float width_ratio = getWidth() / (1.0f * vital::kDefaultWindowWidth);
-  float ratio = width_ratio * display_scale_;
-  float height_ratio = getHeight() / (1.0f * vital::kDefaultWindowHeight);
-  if (width_ratio > height_ratio + 1.0f / vital::kDefaultWindowHeight) {
-    ratio = height_ratio;
-    width = height_ratio * vital::kDefaultWindowWidth * display_scale_;
-    left = (getWidth() - width) / 2;
-  }
-  if (height_ratio > width_ratio + 1.0f / vital::kDefaultWindowHeight) {
-    ratio = width_ratio;
-    height = ratio * vital::kDefaultWindowHeight * display_scale_;
-    top = (getHeight() - height) / 2;
-  }
-
-  setSizeRatio(ratio);
+  const auto frame = aurixon_editor_fit(getWidth(), getHeight(), display_scale_,
+                                        vital::kDefaultWindowWidth, vital::kDefaultWindowHeight);
+  const auto rectangle = [](const AurixonEditorRect& rect) {
+    return Rectangle<int>(rect.x, rect.y, rect.width, rect.height);
+  };
+  const auto bounds = rectangle(frame.viewport);
+  setSizeRatio(frame.scale);
 
   if (expired_section_)
     expired_section_->setBounds(bounds);
@@ -584,68 +569,24 @@ void FullInterface::resized() {
   popup_browser_->setBounds(bounds);
   preset_menu_->setBounds(bounds);
 
-  int padding = getPadding();
-  int voice_padding = findValue(Skin::kLargePadding);
-  int mod_button_width = findValue(Skin::kModulationButtonWidth);
-  // Each macro row is two plates: the knob and its caption on the left, the
-  // modulation drop target on the right, split by a thin gutter. The reference
-  // layout splits its column 56.3 / 4.5 / 39.2, and the left plate keeps the
-  // 89 px it already measures here, which puts the column at 158 px -- 2.08x
-  // the scaled modulation button width (76 px). The wheel strip below shares
-  // this width.
-  int extra_mod_width = (int)(mod_button_width * 2.079f);
-  int main_x = left + extra_mod_width + 2 * voice_padding;
-  int top_height = kTopHeight * ratio;
-
-  int knob_section_height = getKnobSectionHeight();
-  int keyboard_section_height = knob_section_height * 0.7f;
-  int voice_height = height - top_height - keyboard_section_height;
-
-  int section_one_width = 350 * ratio;
-  int section_two_width = section_one_width;
-  int audio_width = section_one_width + section_two_width + padding;
-  int modulation_width = width - audio_width - extra_mod_width - 4 * voice_padding;
-
-  // The badge is gone, so the tab strip starts at the window's own margin
-  // instead of after a logo that no longer exists. Vital's tabs begin a padding
-  // in from the edge; with the logo removed the old offset left a dead gutter
-  // the width of a macro button.
-  header_->setTabOffset(voice_padding);
-  header_->setBounds(left, top, width, top_height);
-  Rectangle<int> main_bounds(main_x, top + top_height, audio_width, voice_height);
-
+  const AurixonEditorMetrics metrics {
+    int(getPadding()), int(findValue(Skin::kLargePadding)), int(findValue(Skin::kModulationButtonWidth)),
+    int(getKnobSectionHeight()),
+  };
+  const auto panels = aurixon_editor_panels(&frame, metrics);
+  const auto main_bounds = rectangle(panels.voice_rack);
+  header_->setTabOffset(metrics.voice_padding);
+  header_->setBounds(rectangle(panels.header));
   if (synthesis_interface_)
     synthesis_interface_->setBounds(main_bounds);
-  effects_interface_->setBounds(main_bounds.withRight(main_bounds.getRight() + voice_padding));
+  effects_interface_->setBounds(rectangle(panels.effects));
   modulation_matrix_->setBounds(main_bounds);
-  int modulation_height = voice_height - knob_section_height - padding;
-  modulation_interface_->setBounds(main_bounds.getRight() + voice_padding,
-                                   main_bounds.getY(), modulation_width, modulation_height);
-
-  int voice_y = top + height - knob_section_height - keyboard_section_height;
-
-  int portamento_width = 4 * (int)findValue(Skin::kModulationButtonWidth);
-  int portamento_x = modulation_interface_->getRight() - portamento_width;
-  portamento_section_->setBounds(portamento_x, voice_y, portamento_width, knob_section_height);
-
-  int voice_width = modulation_interface_->getWidth() - portamento_width - padding;
-  voice_section_->setBounds(modulation_interface_->getX(), voice_y, voice_width, knob_section_height);
-
-  bend_section_->setBounds(left + voice_padding, top + height - knob_section_height - padding,
-                           extra_mod_width, knob_section_height);
-
-  int extra_mod_height = height - top_height - knob_section_height - padding - 1;
-  extra_mod_section_->setBounds(left + voice_padding, top + top_height, extra_mod_width, extra_mod_height);
-
-  int keyboard_height = keyboard_section_height - voice_padding - padding;
-  // The keys start at the right edge of the wheel panel, not under it. Vital
-  // 1.6.4 does run them underneath because its panel is part of the cached
-  // background image, which sits behind every OpenGL layer -- but this build
-  // draws the keys in OpenGL too, so a key that reaches into the panel punches
-  // through it. One black key was showing in the gutter between the two wheels.
-  int keyboard_x = left + voice_padding + extra_mod_width;
-  int keyboard_width = modulation_interface_->getRight() - keyboard_x;
-  keyboard_interface_->setBounds(keyboard_x, top + height - keyboard_height - padding, keyboard_width, keyboard_height);
+  modulation_interface_->setBounds(rectangle(panels.modulation));
+  portamento_section_->setBounds(rectangle(panels.portamento));
+  voice_section_->setBounds(rectangle(panels.voices));
+  bend_section_->setBounds(rectangle(panels.wheels));
+  extra_mod_section_->setBounds(rectangle(panels.macros));
+  keyboard_interface_->setBounds(rectangle(panels.keyboard));
 
   about_section_->setBounds(bounds);
   rack_card_selector_->setBounds(bounds);
@@ -654,8 +595,7 @@ void FullInterface::resized() {
   delete_section_->setBounds(bounds);
   download_section_->setBounds(bounds);
 
-  Rectangle<int> browse_bounds(main_bounds.getX(), main_bounds.getY(),
-                               width - main_bounds.getX(), main_bounds.getHeight());
+  const auto browse_bounds = rectangle(panels.browser);
   preset_browser_->setBounds(browse_bounds);
   preset_browser_legacy_->setBounds(browse_bounds);
   bank_exporter_->setBounds(browse_bounds);
@@ -665,7 +605,7 @@ void FullInterface::resized() {
   
   for (int i = 0; i < vital::kNumOscillators; ++i) {
     if (wavetable_edits_[i])
-      wavetable_edits_[i]->setBounds(left, 0, width, height);
+      wavetable_edits_[i]->setBounds(frame.content.x, 0, frame.content.width, frame.content.height);
   }
 
   if (synthesis_interface_) {

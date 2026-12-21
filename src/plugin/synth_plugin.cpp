@@ -152,42 +152,53 @@ void SynthPlugin::releaseResources() {
 }
 
 void SynthPlugin::processBlock(AudioSampleBuffer& buffer, MidiBuffer& midi_messages) {
-  static constexpr double kSecondsPerMinute = 60.0f;
-
   if (bypass_parameter_->getValue()) {
     processBlockBypassed(buffer, midi_messages);
     return;
   }
 
-  int total_samples = buffer.getNumSamples();
-  int num_channels = getTotalNumOutputChannels();
+  AudioPlayHead::CurrentPositionInfo position {};
   AudioPlayHead* play_head = getPlayHead();
-  if (play_head) {
-    play_head->getCurrentPosition(position_info_);
-    if (position_info_.bpm)
-      engine_->setBpm(position_info_.bpm);
+  const bool position_valid = play_head && play_head->getCurrentPosition(position);
+  const AurixonHostTransport transport {
+    position.bpm, position.ppqPosition, AudioProcessor::getSampleRate(),
+    buffer.getNumSamples(), vital::kMaxBufferSize, position_valid, position.isPlaying,
+  };
 
-    if (position_info_.isPlaying) {
-      double bps = position_info_.bpm / kSecondsPerMinute;
-      last_seconds_time_ = position_info_.ppqPosition / bps;
-    }
-  }
+  struct RenderContext {
+    SynthPlugin& plugin;
+    AudioSampleBuffer& audio;
+    MidiBuffer& midi;
+    int channels;
+    MidiBufferIterator next, end;
+  } context { *this, buffer, midi_messages, getTotalNumOutputChannels(), {}, {} };
 
-  processModulationChanges();
-  if (total_samples)
-    processKeyboardEvents(midi_messages, total_samples);
-
-  double sample_time = 1.0 / AudioProcessor::getSampleRate();
-  for (int sample_offset = 0; sample_offset < total_samples;) {
-    int num_samples = std::min<int>(total_samples - sample_offset, vital::kMaxBufferSize);
-
-    engine_->correctToTime(last_seconds_time_);
-    processMidi(midi_messages, sample_offset, sample_offset + num_samples);
-    processAudio(&buffer, num_channels, num_samples, sample_offset);
-
-    last_seconds_time_ += num_samples * sample_time;
-    sample_offset += num_samples;
-  }
+  aurixon_host_process_block(&last_seconds_time_, transport, &context,
+    [](void* data, double tempo, std::int32_t frames) {
+      auto& context = *static_cast<RenderContext*>(data);
+      if (tempo > 0.0)
+        context.plugin.engine_->setBpm(tempo);
+      context.plugin.processModulationChanges();
+      if (frames)
+        context.plugin.processKeyboardEvents(context.midi, frames);
+      context.next = context.midi.begin();
+      context.end = context.midi.end();
+    },
+    [](void* data, double seconds, std::int32_t offset, std::int32_t count) {
+      auto& context = *static_cast<RenderContext*>(data);
+      auto& plugin = context.plugin;
+      plugin.engine_->correctToTime(seconds);
+      const int end = offset + count;
+      while (context.next != context.end) {
+        const auto event = *context.next;
+        if (event.samplePosition >= end)
+          break;
+        if (event.samplePosition >= offset)
+          plugin.midi_manager_->processMidiMessage(event.getMessage(), event.samplePosition - offset);
+        ++context.next;
+      }
+      plugin.processAudio(&context.audio, context.channels, count, offset);
+    });
 }
 
 bool SynthPlugin::hasEditor() const {
