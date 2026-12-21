@@ -480,6 +480,7 @@ void SoundFontSection::buttonClicked(Button* button) {
   }
   else if (button == &fixed_) {
     PopupItems choices;
+    choices.preview_first_child = false;
     choices.addItem(128, "Follow Keyboard", fixed_key_ < 0);
     choices.addItem(-1, "");
     for (int octave = 0; octave <= 10; ++octave) {

@@ -1432,6 +1432,14 @@ void DualPopupSelector::newSelection(PopupList* list, int id, int index) {
     if (right_items.size() == 0) {
       callback_(id);
       right_list_->setSelections(right_items);
+      if (!preview_first_child_)
+        setVisible(false);
+      return;
+    }
+
+    if (!preview_first_child_) {
+      right_list_->setSelected(-1);
+      right_list_->setSelections(std::move(right_items));
       return;
     }
 
@@ -1444,8 +1452,11 @@ void DualPopupSelector::newSelection(PopupList* list, int id, int index) {
     right_list_->setSelections(right_items);
     right_list_->select(right_selection);
   }
-  else
+  else {
     callback_(id);
+    if (!preview_first_child_)
+      setVisible(false);
+  }
 }
 
 PopupBrowser::PopupBrowser() : SynthSection("Popup Browser"),

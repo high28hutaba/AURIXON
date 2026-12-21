@@ -170,6 +170,7 @@ struct OscPitchBlock {
 }
 
 #[inline]
+#[cfg(any(test, not(target_arch = "x86_64")))]
 fn transpose<const MODE: i32>(midi: f32, transpose: f32, snap: &[f32]) -> f32 {
     if MODE == 0 {
         return midi + transpose;
@@ -189,6 +190,7 @@ fn transpose<const MODE: i32>(midi: f32, transpose: f32, snap: &[f32]) -> f32 {
     }
 }
 
+#[cfg(any(test, not(target_arch = "x86_64")))]
 unsafe fn render_pitch<const LANES: usize, const MODE: i32>(
     block: &OscPitchBlock,
     frequency: *mut f32,
@@ -241,6 +243,121 @@ unsafe fn render_pitch<const LANES: usize, const MODE: i32>(
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+mod x86 {
+    use super::{OscPitchBlock, PHASE_RANGE};
+    use std::arch::x86_64::*;
+
+    #[inline]
+    unsafe fn floor(value: __m128) -> __m128 {
+        let integer = _mm_cvtepi32_ps(_mm_cvttps_epi32(value));
+        _mm_sub_ps(
+            integer,
+            _mm_and_ps(_mm_cmpgt_ps(integer, value), _mm_set1_ps(1.0)),
+        )
+    }
+
+    #[inline]
+    unsafe fn exp2(value: __m128) -> __m128 {
+        let integer = floor(_mm_add_ps(value, _mm_set1_ps(0.5)));
+        let t = _mm_sub_ps(value, integer);
+        let exponent = _mm_add_epi32(_mm_cvttps_epi32(integer), _mm_set1_epi32(127));
+        let integral = _mm_castsi128_ps(_mm_slli_epi32::<23>(exponent));
+        let cubic = _mm_add_ps(
+            _mm_mul_ps(t, _mm_set1_ps(32.0 / 24483.0)),
+            _mm_set1_ps(80.0 / 8161.0),
+        );
+        let cubic = _mm_add_ps(_mm_mul_ps(t, cubic), _mm_set1_ps(1360.0 / 24483.0));
+        let cubic = _mm_add_ps(_mm_mul_ps(t, cubic), _mm_set1_ps(1960.0 / 8161.0));
+        let interpolate = _mm_add_ps(_mm_mul_ps(t, cubic), _mm_set1_ps(16970.0 / 24483.0));
+        _mm_mul_ps(
+            integral,
+            _mm_add_ps(_mm_mul_ps(t, interpolate), _mm_set1_ps(1.0)),
+        )
+    }
+
+    #[inline]
+    unsafe fn snap<const MODE: i32>(midi: __m128, transpose: __m128, table: &[f32]) -> __m128 {
+        let total = if MODE == 2 {
+            _mm_add_ps(midi, transpose)
+        } else {
+            transpose
+        };
+        let octave_fraction = _mm_mul_ps(total, _mm_set1_ps(1.0 / 12.0));
+        let note = _mm_mul_ps(
+            _mm_sub_ps(octave_fraction, floor(octave_fraction)),
+            _mm_set1_ps(12.0),
+        );
+        let octave = _mm_sub_ps(total, note);
+        let indices = _mm_cvttps_epi32(_mm_add_ps(note, _mm_set1_ps(0.5)));
+        let mut keys = [0i32; 4];
+        _mm_storeu_si128(keys.as_mut_ptr().cast(), indices);
+        let tuned = keys.map(|key| table[(key as usize).min(12)]);
+        let base = if MODE == 2 {
+            octave
+        } else {
+            _mm_add_ps(midi, octave)
+        };
+        _mm_add_ps(base, _mm_loadu_ps(tuned.as_ptr()))
+    }
+
+    #[inline]
+    unsafe fn mirror_inactive(value: __m128, active: __m128) -> __m128 {
+        let other = _mm_shuffle_ps::<0x4e>(value, value);
+        _mm_or_ps(_mm_and_ps(active, value), _mm_andnot_ps(active, other))
+    }
+
+    pub(super) unsafe fn render<const LANES: usize, const MODE: i32>(
+        block: &OscPitchBlock,
+        frequency: *mut f32,
+        phase: *mut i32,
+    ) {
+        let snap_table = if MODE == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(block.snap_table, 13)
+        };
+        let scale = _mm_set1_ps(block.rate_scale);
+        let range = _mm_set1_ps(PHASE_RANGE);
+        let half = _mm_set1_ps(0.5);
+        let semitones = _mm_set1_ps(1.0 / 12.0);
+        for group in (0..LANES).step_by(4) {
+            let mut midi = _mm_loadu_ps(block.current.add(group));
+            let delta = _mm_loadu_ps(block.delta.add(group));
+            let base_pitch = _mm_loadu_ps(block.base_pitch.add(group));
+            let base_frequency = _mm_loadu_ps(block.base_frequency.add(group));
+            let active = _mm_castsi128_ps(_mm_loadu_si128(block.active.add(group).cast()));
+            let reset = _mm_loadu_si128(block.reset.add(group).cast());
+            let trigger = _mm_loadu_si128(block.trigger.add(group).cast());
+
+            for index in 0..block.frames {
+                let offset = index * LANES + group;
+                let transpose = _mm_loadu_ps(block.transpose.add(offset));
+                let tune = _mm_loadu_ps(block.tune.add(offset));
+                let phases = _mm_loadu_ps(block.phase.add(offset));
+                let shifts = _mm_sub_ps(_mm_sub_ps(phases, floor(phases)), half);
+                let phase_values = _mm_cvtps_epi32(_mm_mul_ps(shifts, range));
+                let phase_values = mirror_inactive(_mm_castsi128_ps(phase_values), active);
+                _mm_storeu_si128(phase.add(offset).cast(), _mm_castps_si128(phase_values));
+
+                midi = _mm_add_ps(midi, delta);
+                let tuned = if MODE == 0 {
+                    _mm_add_ps(midi, transpose)
+                } else {
+                    snap::<MODE>(midi, transpose, snap_table)
+                };
+                let exponent =
+                    _mm_mul_ps(_mm_sub_ps(_mm_add_ps(tuned, tune), base_pitch), semitones);
+                let increment = _mm_mul_ps(_mm_mul_ps(base_frequency, exp2(exponent)), scale);
+                let before_note = _mm_cmpgt_epi32(trigger, _mm_set1_epi32(index as i32));
+                let gate = _mm_castsi128_ps(_mm_and_si128(before_note, reset));
+                let increment = mirror_inactive(_mm_andnot_ps(gate, increment), active);
+                _mm_storeu_ps(frequency.add(offset), increment);
+            }
+        }
+    }
+}
+
 /// # Safety
 /// All pointers follow the packed frame shape documented by `OscPitchBlock`.
 /// Both output buffers are disjoint and have room for `frames * lanes` elements.
@@ -254,6 +371,8 @@ unsafe extern "C" fn aurixon_osc_pitch_buffer(
     if block.frames == 0 {
         return;
     }
+    #[cfg(target_arch = "x86_64")]
+    use x86::render as render_pitch;
     macro_rules! render {
         ($lanes:literal) => {
             match block.snap_mode {
@@ -348,6 +467,68 @@ mod tests {
         };
         assert_eq!(increments, [[0.0; 4], [329.0; 4], [329.0; 4]]);
         assert_eq!(offsets, [[-1_073_741_824; 4]; 3]);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn packed_pitch_matches_the_scalar_path_for_two_groups() {
+        let initial = [60.0, 60.0, 73.0, 73.0, 33.0, 33.0, 49.0, 49.0];
+        let delta = [0.07, 0.07, -0.12, -0.12, 0.16, 0.16, -0.08, -0.08];
+        let base_hz = [261.6, 261.6, 554.4, 554.4, 55.0, 55.0, 138.59, 138.59];
+        let transposes = [[0.5_f32, -0.25, -12.4, 11.6, -0.5, 0.25, 12.4, -11.6]; 4];
+        let fine = [[0.02_f32, -0.12, 0.15, 0.2, 0.12, 0.38, -0.1, -0.16]; 4];
+        let phases = [[0.0_f32, 0.6, -0.25, 1.7, 0.777, 0.25, 0.5, 0.25]; 4];
+        let active = [-1_i32, -1, 0, 0, -1, -1, -1, -1];
+        let reset = [-1_i32, -1, 0, 0, -1, -1, 0, 0];
+        let trigger = [0_i32, 1, 0, 0, 2, 2, 0, 0];
+        let table = [
+            0.0, 0.0, 2.0, 2.0, 4.0, 4.0, 7.0, 7.0, 7.0, 9.0, 9.0, 12.0, 12.0,
+        ];
+        for mode in 0..=2 {
+            let block = OscPitchBlock {
+                current: initial.as_ptr(),
+                delta: delta.as_ptr(),
+                base_pitch: initial.as_ptr(),
+                base_frequency: base_hz.as_ptr(),
+                transpose: transposes.as_ptr().cast(),
+                tune: fine.as_ptr().cast(),
+                phase: phases.as_ptr().cast(),
+                active: active.as_ptr(),
+                reset: reset.as_ptr(),
+                trigger: trigger.as_ptr(),
+                snap_table: table.as_ptr(),
+                frames: 4,
+                lanes: 8,
+                rate_scale: PHASE_RANGE / 48000.0,
+                snap_mode: mode,
+            };
+            let mut expected = [0.0; 32];
+            let mut expected_phase = [0; 32];
+            let mut actual = [0.0; 32];
+            let mut actual_phase = [0; 32];
+            unsafe {
+                match mode {
+                    0 => render_pitch::<8, 0>(
+                        &block,
+                        expected.as_mut_ptr(),
+                        expected_phase.as_mut_ptr(),
+                    ),
+                    1 => render_pitch::<8, 1>(
+                        &block,
+                        expected.as_mut_ptr(),
+                        expected_phase.as_mut_ptr(),
+                    ),
+                    _ => render_pitch::<8, 2>(
+                        &block,
+                        expected.as_mut_ptr(),
+                        expected_phase.as_mut_ptr(),
+                    ),
+                }
+                aurixon_osc_pitch_buffer(&block, actual.as_mut_ptr(), actual_phase.as_mut_ptr());
+            }
+            assert_eq!(actual, expected);
+            assert_eq!(actual_phase, expected_phase);
+        }
     }
 
     #[test]

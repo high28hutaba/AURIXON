@@ -350,6 +350,7 @@ class DualPopupSelector : public SynthSection, public PopupList::Listener {
     void setCallback(std::function<void(int)> callback) { callback_ = std::move(callback); }
 
     void showSelections(const PopupItems& selections) {
+      preview_first_child_ = selections.preview_first_child;
       left_list_->setSelected(-1);
       left_list_->setSelections(selections);
       const auto selected = left_list_->getSelected();
@@ -361,6 +362,7 @@ class DualPopupSelector : public SynthSection, public PopupList::Listener {
     OpenGlQuad body_;
     OpenGlQuad border_;
     OpenGlQuad divider_;
+    bool preview_first_child_ = true;
 
     std::function<void(int)> callback_;
     std::unique_ptr<PopupList> left_list_;

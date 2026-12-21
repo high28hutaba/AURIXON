@@ -40,6 +40,7 @@ struct PopupItems {
   int id;
   std::string name;
   bool selected;
+  bool preview_first_child = true;
   std::vector<PopupItems> items;
 
   PopupItems() : id(0), selected(false) { }
