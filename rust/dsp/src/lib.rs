@@ -111,8 +111,8 @@ pub unsafe extern "C" fn aurixon_dsp_fold_voices(buffer: *mut f32, length: usize
 /// Processes interleaved audio using a shared peak envelope and no lookahead.
 ///
 /// # Safety
-/// Input and output must be disjoint buffers of `frames * lanes` floats. The
-/// gain state must be writable and disjoint from both buffers. Lanes must be nonzero.
+/// Input and output must be valid for `frames * lanes` floats and may be the
+/// same buffer. Gain state must be disjoint from them. Lanes must be nonzero.
 #[no_mangle]
 pub unsafe extern "C" fn aurixon_dsp_limit(
     input: *const f32,
@@ -127,18 +127,25 @@ pub unsafe extern "C" fn aurixon_dsp_limit(
     if frames == 0 {
         return;
     }
-    let input = unsafe { slice::from_raw_parts(input, frames * lanes) };
+    let input = if input == output.cast_const() {
+        None
+    } else {
+        Some(unsafe { slice::from_raw_parts(input, frames * lanes) })
+    };
     let output = unsafe { slice::from_raw_parts_mut(output, frames * lanes) };
     let gain_state = unsafe { &mut *gain_state };
     let mut gain = *gain_state;
     let threshold = ceiling / drive;
-    for (input_frame, output_frame) in input.chunks_exact(lanes).zip(output.chunks_exact_mut(lanes)) {
-        let peak = input_frame.iter().fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+    for (index, output_frame) in output.chunks_exact_mut(lanes).enumerate() {
+        let input_frame = input.map(|input| &input[index * lanes..][..lanes]);
+        let peak = input_frame.unwrap_or(output_frame).iter()
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
         let target = if peak > threshold { threshold / peak } else { 1.0 };
         gain = (gain + (1.0 - gain) * release).min(target);
         let applied = drive * gain;
-        for (destination, sample) in output_frame.iter_mut().zip(input_frame) {
-            *destination = (*sample * applied).max(-ceiling).min(ceiling);
+        for (lane, destination) in output_frame.iter_mut().enumerate() {
+            let sample = input_frame.map_or(*destination, |input| input[lane]);
+            *destination = (sample * applied).max(-ceiling).min(ceiling);
         }
     }
     *gain_state = gain;
@@ -183,5 +190,12 @@ mod tests {
         assert_eq!(&output[..2], &[0.8, 0.2]);
         assert!(output[4] > output[2] && output[4] < input[4]);
         assert_eq!(output[4], 2.0 * output[5]);
+
+        let mut in_place = input;
+        let buffer = in_place.as_mut_ptr();
+        let mut in_place_gain = 1.0;
+        unsafe { aurixon_dsp_limit(buffer, buffer, 3, 2, 1.0, 0.8, 0.1, &mut in_place_gain) };
+        assert_eq!(output, in_place);
+        assert_eq!(gain, in_place_gain);
     }
 }
