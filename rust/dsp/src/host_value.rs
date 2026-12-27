@@ -85,7 +85,7 @@ unsafe extern "C" fn aurixon_host_parameter_kind(
 // Values correspond to ValueDetails::ValueScale. Host text conversion has
 // historically treated square-root text input as linear.
 #[no_mangle]
-extern "C" fn aurixon_host_scale_value(
+pub extern "C" fn aurixon_host_scale_value(
     value: f32,
     scale: i32,
     invert: bool,

@@ -3,6 +3,7 @@
 VTune\ Profiler\ Results
 cmake-build*
 /rust/dsp/target/
+/rust/native/target/
 *.swp
 *.Trashes
 xcuserdata

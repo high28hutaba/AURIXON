@@ -1,0 +1,388 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use super::{
+    params::{key, Values},
+    sources::{Sample, Table},
+};
+use serde_json::Value;
+use std::array::from_fn;
+
+#[derive(Default, Clone, Copy)]
+struct Voice {
+    active: bool,
+    key: i16,
+    channel: i16,
+    id: i32,
+    velocity: f32,
+    held: bool,
+    age: f64,
+    level: f32,
+    release: Option<(f64, f32)>,
+    phases: [f32; 5],
+    positions: [f64; 5],
+}
+impl Voice {
+    fn release(&mut self) {
+        self.held = false;
+        self.release.get_or_insert((self.age, self.level));
+    }
+    fn envelope(&mut self, e: &Envelope) {
+        let t = self.age as f32 - e.delay;
+        if let Some((start, from)) = self.release {
+            let dt = (self.age - start) as f32;
+            if dt >= e.release {
+                self.level = 0.;
+                self.active = false;
+            } else {
+                self.level = from * (1. - curve(dt / e.release, e.rp));
+            }
+        } else if t < 0. {
+            self.level = 0.
+        } else if t < e.attack {
+            self.level = curve(t / e.attack, e.ap);
+        } else if t < e.attack + e.hold {
+            self.level = 1.
+        } else if t < e.attack + e.hold + e.decay {
+            self.level = 1. - (1. - e.sustain) * curve((t - e.attack - e.hold) / e.decay, e.dp);
+        } else {
+            self.level = e.sustain;
+        }
+    }
+}
+fn curve(t: f32, p: f32) -> f32 {
+    if p.abs() < 1e-4 {
+        t
+    } else {
+        (t * p).exp_m1() / p.exp_m1()
+    }
+}
+struct Envelope {
+    delay: f32,
+    attack: f32,
+    hold: f32,
+    decay: f32,
+    sustain: f32,
+    release: f32,
+    ap: f32,
+    dp: f32,
+    rp: f32,
+}
+struct Channel {
+    on: usize,
+    level: usize,
+    pan: usize,
+    transpose: usize,
+    tune: usize,
+    track: usize,
+    random: usize,
+}
+impl Channel {
+    fn new(prefix: &str, track: &str) -> Self {
+        let id = |s: &str| key(&format!("{prefix}_{s}"));
+        Self {
+            on: id("on"),
+            level: id("level"),
+            pan: id("pan"),
+            transpose: id("transpose"),
+            tune: id("tune"),
+            track: id(track),
+            random: id("random_phase"),
+        }
+    }
+    fn gains(&self, v: &Values) -> [f32; 2] {
+        if v.get(self.on) < 0.5 {
+            return [0.; 2];
+        }
+        let theta = (v.get(self.pan) + 1.) * std::f32::consts::FRAC_PI_4;
+        let gain = v.get(self.level).powi(2) * std::f32::consts::SQRT_2;
+        [theta.cos() * gain, theta.sin() * gain]
+    }
+    fn pitch(&self, v: &Values, key: f32, root: f32) -> f32 {
+        let base = if v.get(self.track) > 0.5 { key } else { root };
+        base + v.get(self.transpose) + v.get(self.tune)
+    }
+}
+struct Osc {
+    c: Channel,
+    frame: usize,
+    phase: usize,
+    table: Table,
+}
+struct Sampler {
+    c: Channel,
+    position: usize,
+    repeat: usize,
+    bounce: usize,
+    sample: Sample,
+}
+struct Keys {
+    env: [usize; 9],
+    poly: usize,
+    volume: usize,
+    tune: usize,
+    transpose: usize,
+    bend: usize,
+    wheel: usize,
+    velocity: usize,
+    amplitude: usize,
+    bypass: usize,
+}
+impl Default for Keys {
+    fn default() -> Self {
+        Self {
+            env: [
+                "delay",
+                "attack",
+                "hold",
+                "decay",
+                "sustain",
+                "release",
+                "attack_power",
+                "decay_power",
+                "release_power",
+            ]
+            .map(|s| key(&format!("env_1_{s}"))),
+            poly: key("polyphony"),
+            volume: key("volume"),
+            tune: key("voice_tune"),
+            transpose: key("voice_transpose"),
+            bend: key("pitch_bend_range"),
+            wheel: key("pitch_wheel"),
+            velocity: key("velocity_track"),
+            amplitude: key("voice_amplitude"),
+            bypass: key("bypass"),
+        }
+    }
+}
+pub struct Engine {
+    pub rate: f32,
+    osc: [Osc; 5],
+    smp: [Sampler; 5],
+    keys: Keys,
+    voices: [Voice; 64],
+    pedal: [bool; 16],
+    bend: [f32; 16],
+    seed: u32,
+}
+impl Default for Engine {
+    fn default() -> Self {
+        Self::from_settings(&Value::Null)
+    }
+}
+impl Engine {
+    pub fn from_settings(doc: &Value) -> Self {
+        let mut planner = realfft::RealFftPlanner::new();
+        Self {
+            rate: 44100.,
+            keys: Keys::default(),
+            voices: [Voice::default(); 64],
+            pedal: [false; 16],
+            bend: [0.; 16],
+            seed: 123456,
+            osc: from_fn(|i| {
+                let p = format!("osc_{}", i + 1);
+                Osc {
+                    c: Channel::new(&p, "midi_track"),
+                    frame: key(&format!("{p}_wave_frame")),
+                    phase: key(&format!("{p}_phase")),
+                    table: Table::load(&doc["wavetables"][i], &mut planner),
+                }
+            }),
+            smp: from_fn(|i| {
+                let p = if i == 0 {
+                    "sample".to_owned()
+                } else {
+                    format!("sample_{}", i + 1)
+                };
+                Sampler {
+                    c: Channel::new(&p, "keytrack"),
+                    position: key(&format!("{p}_position")),
+                    repeat: key(&format!("{p}_loop")),
+                    bounce: key(&format!("{p}_bounce")),
+                    sample: Sample::load(if i == 0 {
+                        &doc["sample"]
+                    } else {
+                        &doc["additional_samples"][i - 1]
+                    }),
+                }
+            }),
+        }
+    }
+    pub fn reset(&mut self) {
+        self.voices.fill(Voice::default());
+        self.pedal.fill(false);
+        self.bend.fill(0.);
+    }
+    pub fn note_on(&mut self, v: &Values, ch: i16, k: i16, id: i32, vel: f32) {
+        if !(0..16).contains(&ch) || !(0..128).contains(&k) {
+            return;
+        }
+        let mut random = || {
+            self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (self.seed >> 8) as f32 / 16777216.
+        };
+        let voices = &mut self.voices[..(v.get(self.keys.poly) as usize).clamp(1, 64)];
+        let target = voices
+            .iter_mut()
+            .min_by(|a, b| {
+                a.active
+                    .cmp(&b.active)
+                    .then(a.held.cmp(&b.held))
+                    .then(b.age.total_cmp(&a.age))
+            })
+            .unwrap();
+        *target = Voice {
+            active: true,
+            key: k,
+            channel: ch,
+            id,
+            velocity: vel,
+            held: true,
+            phases: from_fn(|i| {
+                (v.get(self.osc[i].phase) + v.get(self.osc[i].c.random) * random()).fract()
+            }),
+            positions: from_fn(|i| {
+                let s = &self.smp[i];
+                let p = v.get(s.position);
+                (p + (1. - p) * v.get(s.c.random) * random()) as f64 * s.sample.length()
+            }),
+            ..Voice::default()
+        };
+    }
+    pub fn note_off(&mut self, ch: i16, k: i16, id: i32) {
+        if let Some(v) = self
+            .voices
+            .iter_mut()
+            .filter(|v| {
+                v.active
+                    && v.held
+                    && v.channel == ch
+                    && if id >= 0 { v.id == id } else { v.key == k }
+            })
+            .max_by(|a, b| a.age.total_cmp(&b.age))
+        {
+            v.held = false;
+            if !self.pedal[ch as usize] {
+                v.release()
+            }
+        }
+    }
+    pub fn control(&mut self, ch: usize, cc: usize, n: f32) {
+        match cc {
+            129 => self.bend[ch] = 2. * n - 1.,
+            64 => self.pedal[ch] = n >= 0.5,
+            121 => {
+                self.bend[ch] = 0.;
+                self.pedal[ch] = false;
+            }
+            _ => {}
+        }
+        for v in self
+            .voices
+            .iter_mut()
+            .filter(|v| v.active && v.channel as usize == ch)
+        {
+            match cc {
+                120 => v.active = false,
+                123 => v.release(),
+                64 | 121 if !self.pedal[ch] && !v.held => v.release(),
+                _ => {}
+            }
+        }
+    }
+    pub fn render(&mut self, v: &Values, l: &mut [f32], r: &mut [f32]) {
+        let keys = &self.keys;
+        if v.get(keys.bypass) >= 0.5 {
+            self.voices.fill(Voice::default());
+            return;
+        }
+        let [delay, attack, hold, decay, sustain, release, ap, dp, rp] = keys.env.map(|i| v.get(i));
+        let env = Envelope {
+            delay: delay.powi(4),
+            attack: attack.powi(4),
+            hold: hold.powi(4),
+            decay: decay.powi(4),
+            sustain,
+            release: release.powi(4),
+            ap,
+            dp,
+            rp,
+        };
+        let volume = 10f32.powf((v.get(keys.volume).sqrt() - 80.) / 20.) * v.get(keys.amplitude);
+        let transpose = v.get(keys.transpose) + v.get(keys.tune);
+        let osc_gains = self.osc.each_ref().map(|s| s.c.gains(v));
+        let sample_gains = self.smp.each_ref().map(|s| s.c.gains(v));
+        for voice in self.voices.iter_mut().filter(|x| x.active) {
+            let pitch = voice.key as f32
+                + transpose
+                + (self.bend[voice.channel as usize] + v.get(keys.wheel)) * v.get(keys.bend);
+            let velocity = 1. + (voice.velocity - 1.) * v.get(keys.velocity);
+            let steps = self.osc.each_ref().map(|s| {
+                let step = 440. * ((s.c.pitch(v, pitch, 60.) - 69.) / 12.).exp2() / self.rate;
+                (
+                    step,
+                    ((step * 2048.).log2().ceil().clamp(0., 9.)) as usize,
+                    v.get(s.frame),
+                )
+            });
+            let playback = self.smp.each_ref().map(|s| {
+                let step =
+                    s.sample.rate * ((s.c.pitch(v, pitch, 60.) - 60.) / 12.).exp2() / self.rate;
+                (step as f64, v.get(s.repeat) > 0.5, v.get(s.bounce) > 0.5)
+            });
+            for (left, right) in l.iter_mut().zip(r.iter_mut()) {
+                voice.envelope(&env);
+                if !voice.active {
+                    break;
+                }
+                let mut pair = [0.; 2];
+                for i in 0..5 {
+                    if osc_gains[i] != [0.; 2] {
+                        let (step, level, frame) = steps[i];
+                        if step < 0.5 {
+                            let x = self.osc[i].table.sample(frame, voice.phases[i], level);
+                            pair[0] += x * osc_gains[i][0];
+                            pair[1] += x * osc_gains[i][1];
+                        }
+                        voice.phases[i] = (voice.phases[i] + step).fract();
+                    }
+                    if sample_gains[i] != [0.; 2] {
+                        let (step, repeat, bounce) = playback[i];
+                        let x =
+                            self.smp[i]
+                                .sample
+                                .next(&mut voice.positions[i], step, repeat, bounce);
+                        pair[0] += x[0] * sample_gains[i][0];
+                        pair[1] += x[1] * sample_gains[i][1];
+                    }
+                }
+                let amp = volume * voice.level * velocity;
+                *left += pair[0] * amp;
+                *right += pair[1] * amp;
+                voice.age += 1. / self.rate as f64;
+            }
+        }
+        for x in l.iter_mut().chain(r) {
+            *x = x.clamp(-1., 1.)
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pedal_releases_only_its_channel() {
+        let v = Values::default();
+        let mut audio = Engine::default();
+        for ch in 0..2 {
+            audio.note_on(&v, ch, 60, ch as i32, 0.8);
+        }
+        audio.control(1, 64, 1.);
+        for ch in 0..2 {
+            audio.note_off(ch, 60, ch as i32)
+        }
+        assert!(audio.voices[0].release.is_some());
+        assert!(audio.voices[1].release.is_none());
+        audio.control(1, 64, 0.);
+        assert!(audio.voices[1].release.is_some());
+    }
+}

@@ -9,7 +9,7 @@ license = "GPL-3.0-or-later"
 realfft = "3.5.0"
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["staticlib", "rlib"]
 
 [profile.release]
 panic = "abort"

@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use super::*;
+use engine::Engine;
+use params::{index, Values, MIDI};
+use state::Patch;
+
+pub struct Processor {
+    values: Values,
+    patch: Mutex<Patch>,
+    audio: Mutex<Runtime>,
+}
+#[derive(Clone, Copy)]
+enum Command {
+    Param(usize, f64),
+    Control(usize, usize, f32),
+    Key(i16, i16, i32, f32),
+    Off(i16, i16, i32),
+}
+struct Runtime {
+    engine: Engine,
+    commands: Vec<(i32, usize, Command)>,
+}
+impl Processor {
+    pub const CID: TUID = uid(0xABCDEF01, 0x9182FAEB, 0x41757278, 0x41757278);
+    pub fn new() -> Self {
+        Self {
+            values: Values::default(),
+            patch: Mutex::new(Patch::default()),
+            audio: Mutex::new(Runtime {
+                engine: Engine::default(),
+                commands: Vec::with_capacity(16384),
+            }),
+        }
+    }
+}
+impl Class for Processor {
+    type Interfaces = (IComponent, IAudioProcessor, IConnectionPoint);
+}
+impl IComponentTrait for Processor {
+    unsafe fn getControllerClassId(&self, id: *mut TUID) -> tresult {
+        if id.is_null() {
+            return kInvalidArgument;
+        }
+        *id = Controller::CID;
+        kResultOk
+    }
+    unsafe fn setIoMode(&self, _: IoMode) -> tresult {
+        kResultOk
+    }
+    unsafe fn getBusCount(&self, m: MediaType, d: BusDirection) -> i32 {
+        i32::from(
+            (m == MediaTypes_::kEvent as i32 && d == BusDirections_::kInput as i32)
+                || (m == MediaTypes_::kAudio as i32 && d == BusDirections_::kOutput as i32),
+        )
+    }
+    unsafe fn getBusInfo(&self, m: MediaType, d: BusDirection, i: i32, b: *mut BusInfo) -> tresult {
+        if i != 0 || self.getBusCount(m, d) == 0 || b.is_null() {
+            return kInvalidArgument;
+        }
+        let b = &mut *b;
+        let midi = m == MediaTypes_::kEvent as i32;
+        b.mediaType = m;
+        b.direction = d;
+        b.channelCount = if midi { 16 } else { 2 };
+        b.busType = BusTypes_::kMain as i32;
+        b.flags = BusInfo_::BusFlags_::kDefaultActive as u32;
+        copy_wstring(if midi { "MIDI" } else { "Output" }, &mut b.name);
+        kResultOk
+    }
+    unsafe fn getRoutingInfo(&self, _: *mut RoutingInfo, _: *mut RoutingInfo) -> tresult {
+        kNotImplemented
+    }
+    unsafe fn activateBus(&self, m: MediaType, d: BusDirection, i: i32, _: TBool) -> tresult {
+        if i == 0 && self.getBusCount(m, d) == 1 {
+            kResultOk
+        } else {
+            kInvalidArgument
+        }
+    }
+    unsafe fn setActive(&self, on: TBool) -> tresult {
+        if on == 0 {
+            if let Ok(mut audio) = self.audio.lock() {
+                audio.engine.reset()
+            }
+        }
+        kResultOk
+    }
+    unsafe fn setState(&self, stream: *mut IBStream) -> tresult {
+        let Some(patch) = Patch::read(stream) else {
+            return kResultFalse;
+        };
+        let settings = &patch.document["settings"];
+        let mut engine = Engine::from_settings(settings);
+        let Ok(mut current) = self.patch.lock() else {
+            return kResultFalse;
+        };
+        let Ok(mut audio) = self.audio.lock() else {
+            return kResultFalse;
+        };
+        engine.rate = audio.engine.rate;
+        self.values.restore(settings);
+        std::mem::swap(&mut audio.engine, &mut engine);
+        drop(audio);
+        *current = patch;
+        kResultOk
+    }
+    unsafe fn getState(&self, stream: *mut IBStream) -> tresult {
+        let Ok(doc) = self.patch.lock() else {
+            return kResultFalse;
+        };
+        doc.write(&self.values, stream)
+    }
+}
+impl IAudioProcessorTrait for Processor {
+    unsafe fn setBusArrangements(
+        &self,
+        _: *mut SpeakerArrangement,
+        ni: i32,
+        outs: *mut SpeakerArrangement,
+        no: i32,
+    ) -> tresult {
+        if ni == 0 && no == 1 && !outs.is_null() && *outs == SpeakerArr::kStereo {
+            kResultOk
+        } else {
+            kResultFalse
+        }
+    }
+    unsafe fn getBusArrangement(
+        &self,
+        d: BusDirection,
+        i: i32,
+        a: *mut SpeakerArrangement,
+    ) -> tresult {
+        if d != BusDirections_::kOutput as i32 || i != 0 || a.is_null() {
+            return kInvalidArgument;
+        }
+        *a = SpeakerArr::kStereo;
+        kResultOk
+    }
+    unsafe fn canProcessSampleSize(&self, s: i32) -> tresult {
+        if s == SymbolicSampleSizes_::kSample32 as i32 {
+            kResultOk
+        } else {
+            kResultFalse
+        }
+    }
+    unsafe fn getLatencySamples(&self) -> u32 {
+        0
+    }
+    unsafe fn getTailSamples(&self) -> u32 {
+        0
+    }
+    unsafe fn setupProcessing(&self, s: *mut ProcessSetup) -> tresult {
+        let Some(s) = s.as_ref() else {
+            return kInvalidArgument;
+        };
+        if !(1000.0..=1536000.0).contains(&s.sampleRate)
+            || self.canProcessSampleSize(s.symbolicSampleSize) != kResultOk
+        {
+            return kResultFalse;
+        }
+        let Ok(mut audio) = self.audio.lock() else {
+            return kResultFalse;
+        };
+        audio.engine.rate = s.sampleRate as f32;
+        kResultOk
+    }
+    unsafe fn setProcessing(&self, state: TBool) -> tresult {
+        self.setActive(state)
+    }
+    unsafe fn process(&self, d: *mut ProcessData) -> tresult {
+        let Some(data) = d.as_ref() else {
+            return kInvalidArgument;
+        };
+        if data.numSamples < 0 || self.canProcessSampleSize(data.symbolicSampleSize) != kResultOk {
+            return kInvalidArgument;
+        }
+        let mut buffers = None;
+        if data.numOutputs > 0 && data.numSamples > 0 {
+            let Some(bus) = data.outputs.as_mut() else {
+                return kInvalidArgument;
+            };
+            let ptr = bus.__field0.channelBuffers32;
+            if bus.numChannels != 2
+                || ptr.is_null()
+                || (*ptr).is_null()
+                || (*ptr.add(1)).is_null()
+                || *ptr == *ptr.add(1)
+            {
+                return kInvalidArgument;
+            }
+            let left = std::slice::from_raw_parts_mut(*ptr, data.numSamples as usize);
+            let right = std::slice::from_raw_parts_mut(*ptr.add(1), data.numSamples as usize);
+            left.fill(0.);
+            right.fill(0.);
+            bus.silenceFlags = 0;
+            buffers = Some((left, right));
+        }
+        // A program change is prepared away from this callback. Never block the
+        // audio thread, allocate, or retain a host pointer beyond this block.
+        let Ok(mut runtime) = self.audio.try_lock() else {
+            return kResultOk;
+        };
+        let Runtime { engine, commands } = &mut *runtime;
+        commands.clear();
+        let mut overflow = false;
+        let mut push = |offset: i32, cmd: Command| {
+            if commands.len() == commands.capacity() {
+                overflow = true;
+                return;
+            }
+            commands.push((offset.clamp(0, data.numSamples), commands.len(), cmd))
+        };
+        if let Some(changes) = ComRef::from_raw(data.inputParameterChanges) {
+            for q in 0..changes.getParameterCount() {
+                let Some(queue) = ComRef::from_raw(changes.getParameterData(q)) else {
+                    continue;
+                };
+                let id = queue.getParameterId();
+                let Some(i) = index(id) else { continue };
+                for pt in 0..queue.getPointCount() {
+                    let (mut t, mut n) = (0, 0.);
+                    if queue.getPoint(pt, &mut t, &mut n) == kResultOk && n.is_finite() {
+                        if id >= MIDI {
+                            let k = (id - MIDI) as usize;
+                            push(
+                                t,
+                                Command::Control(k / 130, k % 130, n.clamp(0., 1.) as f32),
+                            )
+                        } else {
+                            push(t, Command::Param(i, n))
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(events) = ComRef::from_raw(data.inputEvents) {
+            for i in 0..events.getEventCount() {
+                let mut e: Event = std::mem::zeroed();
+                if events.getEvent(i, &mut e) != kResultOk || e.busIndex != 0 {
+                    continue;
+                }
+                let cmd = match e.r#type as Event_::EventTypes {
+                    Event_::EventTypes_::kNoteOnEvent => {
+                        let n = e.__field0.noteOn;
+                        if !n.velocity.is_finite() {
+                            continue;
+                        }
+                        if n.velocity > 0. {
+                            Command::Key(n.channel, n.pitch, n.noteId, n.velocity.min(1.))
+                        } else {
+                            Command::Off(n.channel, n.pitch, n.noteId)
+                        }
+                    }
+                    Event_::EventTypes_::kNoteOffEvent => {
+                        let n = e.__field0.noteOff;
+                        Command::Off(n.channel, n.pitch, n.noteId)
+                    }
+                    _ => continue,
+                };
+                push(e.sampleOffset, cmd);
+            }
+        }
+        commands.sort_unstable_by_key(|&(time, order, _)| (time, order));
+        let mut start = 0;
+        for &(time, _, cmd) in commands.iter() {
+            let end = time as usize;
+            if start < end {
+                if let Some((l, r)) = buffers.as_mut() {
+                    engine.render(&self.values, &mut l[start..end], &mut r[start..end]);
+                }
+            }
+            match cmd {
+                Command::Param(i, v) => self.values.set(i, v),
+                Command::Control(ch, cc, v) => engine.control(ch, cc, v),
+                Command::Key(ch, key, id, v) => engine.note_on(&self.values, ch, key, id, v),
+                Command::Off(ch, key, id) => engine.note_off(ch, key, id),
+            }
+            start = end;
+        }
+        if let Some((l, r)) = buffers {
+            engine.render(&self.values, &mut l[start..], &mut r[start..]);
+        }
+        if overflow {
+            engine.reset();
+        }
+        kResultOk
+    }
+}

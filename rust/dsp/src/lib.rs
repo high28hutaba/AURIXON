@@ -6,7 +6,7 @@ mod allpass;
 mod color;
 mod fft;
 mod host_process;
-mod host_value;
+pub mod host_value;
 mod midi;
 mod notes;
 mod oscillator;
@@ -30,6 +30,11 @@ fn cubic_weights(t: f32) -> [f32; 4] {
         half_t + half_t2 * 4.0 - three_half_t3,
         half_t3 - half_t2,
     ]
+}
+
+#[inline]
+pub fn interpolate_four(samples: [f32; 4], t: f32) -> f32 {
+    cubic_sum(cubic_weights(t), samples)
 }
 
 #[inline]

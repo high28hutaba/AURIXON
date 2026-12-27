@@ -1,0 +1,76 @@
+name: Rust VST3 compatibility
+on:
+  push:
+    branches: [build/aurixon-native-vst3]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Native VST3 on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test DSP
+        run: cargo test --locked --manifest-path rust/dsp/Cargo.toml
+      - name: Test host ABI and project state
+        run: cargo test --locked --release --manifest-path rust/native/Cargo.toml
+      - name: Build native VST3
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest=rust/native/Cargo.toml
+          out=rust/native/target/release
+          bundle=stage/AURIXON.vst3/Contents
+          case "$RUNNER_OS" in
+            Windows)
+              cargo build --locked --release --manifest-path "$manifest"
+              mkdir -p "$bundle/x86_64-win"
+              cp "$out/aurixon_native.dll" "$bundle/x86_64-win/AURIXON.vst3"
+              ;;
+            Linux)
+              cargo build --locked --release --manifest-path "$manifest"
+              mkdir -p "$bundle/x86_64-linux"
+              cp "$out/libaurixon_native.so" "$bundle/x86_64-linux/AURIXON.so"
+              ;;
+            macOS)
+              mkdir -p "$bundle/MacOS"
+              rustup target add x86_64-apple-darwin aarch64-apple-darwin
+              cargo build --locked --release --manifest-path "$manifest" --target x86_64-apple-darwin --target aarch64-apple-darwin
+              lipo -create rust/native/target/{aarch64,x86_64}-apple-darwin/release/libaurixon_native.dylib -output "$bundle/MacOS/AURIXON"
+              lipo "$bundle/MacOS/AURIXON" -verify_arch x86_64 arm64
+              cp rust/native/Info.plist "$bundle/Info.plist"
+              codesign --force --sign - stage/AURIXON.vst3
+              codesign --verify --strict stage/AURIXON.vst3
+              ;;
+          esac
+      - name: Render MIDI via the host
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install pedalboard==0.9.26
+          plugin=stage/AURIXON.vst3
+          host=()
+          if [[ "$RUNNER_OS" == Windows ]]; then plugin="$plugin/Contents/x86_64-win/AURIXON.vst3"; fi
+          if [[ "$RUNNER_OS" == Linux ]]; then host=(xvfb-run -a); fi
+          "${host[@]}" python tests/desktop_vst3_smoke.py "$plugin"
+      - name: Store isolated test bundle
+        shell: bash
+        run: |
+          cp LICENSE rust/native/{README.md,vst3-LICENSE-MIT.txt} rust/dsp/THIRD-PARTY-MIT.txt stage/
+          tar -C stage -czf native-test-${{ runner.os }}.tar.gz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-test-${{ runner.os }}
+          path: native-test-*.tar.gz
+          retention-days: 7

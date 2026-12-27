@@ -1,0 +1,19 @@
+[package]
+name = "aurixon_native"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-or-later"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+realfft = "3.5"
+vst3 = "0.3"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+base64 = "0.22"
+aurixon_dsp = { path = "../dsp" }
+
+[profile.release]
+panic = "abort"
