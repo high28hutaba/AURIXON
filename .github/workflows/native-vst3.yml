@@ -60,11 +60,11 @@ jobs:
           set -euo pipefail
           python -m pip install pedalboard==0.9.26
           plugin=stage/AURIXON.vst3
-          host=()
+          host=(python)
           if [[ "$RUNNER_OS" == Windows ]]; then plugin="$plugin/Contents/x86_64-win/AURIXON.vst3"; fi
-          if [[ "$RUNNER_OS" == Linux ]]; then host=(xvfb-run -a); fi
-          "${host[@]}" python tests/desktop_vst3_smoke.py "$plugin"
-          "${host[@]}" python tests/native_rack.py "$plugin"
+          if [[ "$RUNNER_OS" == Linux ]]; then host=(xvfb-run -a python); fi
+          "${host[@]}" tests/desktop_vst3_smoke.py "$plugin"
+          "${host[@]}" tests/native_rack.py "$plugin"
       - name: Store isolated test bundle
         shell: bash
         run: |

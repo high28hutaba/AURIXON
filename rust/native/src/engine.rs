@@ -18,7 +18,7 @@ struct Voice {
     age: f64,
     level: f32,
     release: Option<(f64, f32)>,
-    phases: [f32; 5],
+    phases: [[f32; 16]; 5],
     positions: [f64; 5],
 }
 impl Voice {
@@ -74,6 +74,7 @@ struct Channel {
     pan: usize,
     transpose: usize,
     tune: usize,
+    snap: usize,
     track: usize,
     random: usize,
 }
@@ -87,6 +88,7 @@ impl Channel {
             pan: id("pan"),
             transpose: id("transpose"),
             tune: id("tune"),
+            snap: id("transpose_quantize"),
             track: id(track),
             random: id("random_phase"),
         }
@@ -101,10 +103,11 @@ impl Channel {
     }
     fn pitch(&self, v: &Values, key: f32, root: f32) -> f32 {
         let base = if v.get(self.track) > 0.5 { key } else { root };
-        base + v.get(self.transpose) + v.get(self.tune)
+        crate::unison::snap(base, v.get(self.transpose), v.get(self.snap) as u32) + v.get(self.tune)
     }
 }
 struct Osc {
+    unison: crate::unison::Parameters,
     c: Channel,
     frame: usize,
     phase: usize,
@@ -120,6 +123,8 @@ struct Sampler {
 struct Keys {
     env: [usize; 9],
     poly: usize,
+    stereo: usize,
+    rotate: usize,
     volume: usize,
     tune: usize,
     transpose: usize,
@@ -145,6 +150,8 @@ impl Default for Keys {
             ]
             .map(|s| key(&format!("env_1_{s}"))),
             poly: key("polyphony"),
+            stereo: key("stereo_routing"),
+            rotate: key("stereo_mode"),
             volume: key("volume"),
             tune: key("voice_tune"),
             transpose: key("voice_transpose"),
@@ -188,6 +195,7 @@ impl Engine {
             osc: from_fn(|i| {
                 let p = format!("osc_{}", i + 1);
                 Osc {
+                    unison: crate::unison::Parameters::new(&p),
                     c: Channel::new(&p, "midi_track"),
                     frame: key(&format!("{p}_wave_frame")),
                     phase: key(&format!("{p}_phase")),
@@ -246,7 +254,9 @@ impl Engine {
             velocity: vel,
             held: true,
             phases: from_fn(|i| {
-                (v.get(self.osc[i].phase) + v.get(self.osc[i].c.random) * random()).fract()
+                let phase = v.get(self.osc[i].phase);
+                let amount = v.get(self.osc[i].c.random);
+                from_fn(|_| (phase + amount * random()).fract())
             }),
             positions: from_fn(|i| {
                 let s = &self.smp[i];
@@ -329,23 +339,40 @@ impl Engine {
             dp,
             rp,
         };
-        let volume = 10f32.powf((v.get(keys.volume).sqrt() - 80.) / 20.) * v.get(keys.amplitude);
+        let db = v.get(keys.volume).sqrt() - 80.;
+        let volume = if db <= -80. {
+            0.
+        } else {
+            10f32.powf(db / 20.) * v.get(keys.amplitude)
+        };
+        let rotate = v.get(keys.rotate) >= 0.5;
+        let width = v.get(keys.stereo);
+        let phase = if rotate {
+            -width * std::f32::consts::TAU
+        } else {
+            (1. - width) * std::f32::consts::FRAC_PI_4
+        };
+        let (cross, main) = phase.sin_cos();
+        let inverse = if rotate { -cross } else { cross };
         let transpose = v.get(keys.transpose) + v.get(keys.tune);
         let osc_gains = self.osc.each_ref().map(|s| s.c.gains(v));
+        let stacks = self
+            .osc
+            .each_ref()
+            .map(|s| s.unison.prepare(v, v.get(s.frame)));
         let sample_gains = self.smp.each_ref().map(|s| s.c.gains(v));
         for voice in self.voices.iter_mut().filter(|x| x.active) {
             let pitch = voice.key as f32
                 + transpose
                 + (self.bend[voice.channel as usize] + v.get(keys.wheel)) * v.get(keys.bend);
             let velocity = 1. + (voice.velocity - 1.) * v.get(keys.velocity);
-            let steps = self.osc.each_ref().map(|s| {
-                let step = 440. * ((s.c.pitch(v, pitch, 60.) - 69.) / 12.).exp2() / self.rate;
-                (
-                    step,
-                    ((step * 2048.).log2().ceil().clamp(0., 9.)) as usize,
-                    v.get(s.frame),
-                )
-            });
+            let mut steps = stacks;
+            for (i, s) in self.osc.iter().enumerate() {
+                if osc_gains[i] != [0.; 2] {
+                    steps[i]
+                        .tune(440. * ((s.c.pitch(v, pitch, 60.) - 69.) / 12.).exp2() / self.rate);
+                }
+            }
             let playback = self.smp.each_ref().map(|s| {
                 let step =
                     s.sample.rate * ((s.c.pitch(v, pitch, 60.) - 60.) / 12.).exp2() / self.rate;
@@ -359,14 +386,10 @@ impl Engine {
                 let mut bus = [[0.; 2]; 2];
                 for i in 0..5 {
                     if osc_gains[i] != [0.; 2] {
-                        let (step, level, frame) = steps[i];
-                        if step < 0.5 {
-                            let pair = &mut bus[osc_bus[i]];
-                            let x = self.osc[i].table.sample(frame, voice.phases[i], level);
-                            pair[0] += x * osc_gains[i][0];
-                            pair[1] += x * osc_gains[i][1];
-                        }
-                        voice.phases[i] = (voice.phases[i] + step).fract();
+                        let pair = &mut bus[osc_bus[i]];
+                        let x = steps[i].next(&self.osc[i].table, &mut voice.phases[i]);
+                        pair[0] += x[0] * osc_gains[i][0];
+                        pair[1] += x[1] * osc_gains[i][1];
                     }
                     if sample_gains[i] != [0.; 2] {
                         let pair = &mut bus[sample_bus[i]];
@@ -390,8 +413,9 @@ impl Engine {
         }
         self.rack.render(v, l, r, self.rate, self.beats_per_second);
         for ((left, right), dry) in l.iter_mut().zip(r.iter_mut()).zip(&direct) {
-            *left = ((*left + dry[0]) * volume).clamp(-1., 1.);
-            *right = ((*right + dry[1]) * volume).clamp(-1., 1.);
+            let (x, y) = (*left + dry[0], *right + dry[1]);
+            *left = ((x * main + y * cross) * volume).clamp(-2.1, 2.1);
+            *right = ((y * main + x * inverse) * volume).clamp(-2.1, 2.1);
         }
     }
 }

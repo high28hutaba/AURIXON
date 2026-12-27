@@ -17,6 +17,7 @@ mod engine;
 mod params;
 mod process;
 mod state;
+mod unison;
 use controller::Controller;
 use process::Processor;
 
