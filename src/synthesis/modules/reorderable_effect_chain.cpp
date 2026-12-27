@@ -345,41 +345,27 @@ namespace vital {
   }
 
   void ReorderableEffectChain::processWithInput(const poly_float* audio_in, int num_samples) {
-    const poly_float* dry = audio_in;
-    const poly_float* wet = audio_in;
+    float slots[constants::kMaxEffectSlots];
+    const int count = chain_bypass_->value() <= 0.5f ? constants::kMaxEffectSlots : 0;
+    for (int i = 0; i < count; ++i)
+      slots[i] = chain_slots_[i]->value();
 
-    if (chain_bypass_->value() <= 0.5f) {
-      for (int chain_index = 0; chain_index < constants::kMaxEffectSlots; ++chain_index) {
-        int slot_id = (int)std::round(chain_slots_[chain_index]->value());
-        if (slot_id <= 0 || slot_id > constants::kMaxEffectSlots)
-          continue;
-
-        int slot = slot_id - 1;
-        bool on = effects_on_[slot]->value();
-        bool enabled = effects_[slot]->enabled();
-        if (on != enabled)
-          effects_[slot]->enable(on);
-
-        if (on) {
-          effects_[slot]->correctToTime(transport_seconds_);
-          effects_[slot]->processWithInput(wet, num_samples);
-          wet = effects_[slot]->output(0)->buffer;
-        }
-      }
-    }
-
-    // The chain-wide mix sits on top of each effect's own mix. A bypassed chain
-    // hands the dry signal back untouched, so the individual switches keep their
-    // state for when it is released.
-    poly_float mix = chain_mix_->value();
     poly_float* output_buffer = output()->buffer;
-    if (mix[0] >= 1.0f || dry == wet)
-      utils::copyBuffer(output_buffer, wet, num_samples);
-    else {
-      poly_float dry_gain = poly_float(1.0f) - mix;
-      for (int i = 0; i < num_samples; ++i)
-        output_buffer[i] = dry[i] * dry_gain + wet[i] * mix;
-    }
+    aurixon_effect_chain(slots, count, this,
+      [](void* context, std::size_t slot, const float* input, std::int32_t frames) -> const float* {
+        auto* chain = static_cast<ReorderableEffectChain*>(context);
+        auto* effect = chain->effects_[slot];
+        const bool on = chain->effects_on_[slot]->value();
+        if (on != effect->enabled())
+          effect->enable(on);
+        if (!on)
+          return input;
+        effect->correctToTime(chain->transport_seconds_);
+        effect->processWithInput(reinterpret_cast<const poly_float*>(input), frames);
+        return reinterpret_cast<const float*>(effect->output(0)->buffer);
+      },
+      reinterpret_cast<const float*>(audio_in), reinterpret_cast<float*>(output_buffer),
+      num_samples, poly_float::kSize, chain_mix_->value());
 
     VITAL_ASSERT(utils::isFinite(output_buffer, num_samples));
   }

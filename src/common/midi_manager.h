@@ -112,10 +112,8 @@ class MidiManager : public MidiInputCallback {
     midi_map midi_learn_map_;
 
     static_assert(vital::kNumMidiChannels == 16, "MIDI expression state requires 16 channels");
-    AurixonMidiExpression expression_[vital::kNumMidiChannels] {};
+    AurixonMidiState midi_state_;
     bool mpe_enabled_;
-    MPEZoneLayout mpe_zone_layout_;
-    MidiRPNDetector rpn_detector_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MidiManager)
 };

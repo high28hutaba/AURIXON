@@ -30,7 +30,6 @@ MidiManager::MidiManager(SynthBase* synth, MidiKeyboardState* keyboard_state,
   current_preset_ = -1;
   
   mpe_enabled_ = false;
-  mpe_zone_layout_.setLowerZone(vital::kNumMidiChannels - 1);
 }
 
 MidiManager::~MidiManager() {
@@ -100,12 +99,7 @@ void MidiManager::processMidiMessage(const MidiMessage& message, int sample_posi
   const int size = message.getRawDataSize();
   if (size < 2 || (size < 3 && (bytes[0] & 0xf0) != 0xd0))
     return;
-  if (message.isController())
-    mpe_zone_layout_.processNextMidiEvent(message);
-
-  const auto event = aurixon_decode_midi(expression_, bytes[0], bytes[1], size > 2 ? bytes[2] : 0,
-                                         mpe_enabled_, mpe_zone_layout_.getLowerZone().numMemberChannels,
-                                         mpe_zone_layout_.getUpperZone().numMemberChannels);
+  const auto event = aurixon_decode_midi(&midi_state_, bytes[0], bytes[1], size > 2 ? bytes[2] : 0, mpe_enabled_);
   using Action = AurixonMidiAction;
   const int channel = event.channel;
   const bool zoned = event.first >= 0;

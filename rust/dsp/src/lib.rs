@@ -10,6 +10,7 @@ mod host_value;
 mod midi;
 mod notes;
 mod oscillator;
+mod rack;
 mod sampler;
 mod spectrum_display;
 mod starin;

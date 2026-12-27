@@ -127,6 +127,16 @@ struct AurixonMidiExpression {
   std::uint8_t pressure, slide, pressure_fine, slide_fine;
 };
 
+struct AurixonMidiZone {
+  std::uint8_t rpn_msb, rpn_lsb, data_lsb, members;
+};
+
+struct AurixonMidiState {
+  AurixonMidiExpression channels[16] {};
+  AurixonMidiZone lower { 0, 0, 0, 15 };
+  AurixonMidiZone upper {};
+};
+
 enum class AurixonMidiAction : std::int32_t {
   Ignore, NoteOn, NoteOff, PolyPressure, Pressure, Slide, Pitch, MemberPitch,
   ModWheel, Sustain, Sostenuto, AllNotesOff, AllSoundsOff, Bank, Folder,
@@ -141,6 +151,10 @@ struct AurixonMidiEvent {
 
 enum class AurixonParameterKind : std::int32_t {
   Hidden, Reserved, Automatable, WaveDriveShape,
+};
+
+struct AurixonEffect {
+  std::int32_t kind, instance;
 };
 
 struct AurixonHostTransport {
@@ -175,9 +189,13 @@ struct AurixonVoiceRackLayout {
 };
 
 extern "C" {
-  AurixonMidiEvent aurixon_decode_midi(AurixonMidiExpression* channels, std::uint8_t status,
-                                      std::uint8_t key, std::uint8_t data, bool mpe,
-                                      std::int32_t lower, std::int32_t upper) noexcept;
+  std::int32_t aurixon_effect_slot(std::int32_t kind, std::int32_t instance) noexcept;
+  AurixonEffect aurixon_effect_for_slot(std::int32_t slot) noexcept;
+  void aurixon_effect_chain(const float* slots, std::size_t slot_count, void* context,
+                            const float* (*process)(void*, std::size_t, const float*, std::int32_t),
+                            const float* dry, float* output, std::int32_t frames, std::size_t lanes, float mix) noexcept;
+  AurixonMidiEvent aurixon_decode_midi(AurixonMidiState* state, std::uint8_t status,
+                                      std::uint8_t key, std::uint8_t data, bool mpe) noexcept;
   void aurixon_host_process_block(double* clock, AurixonHostTransport input, void* context,
                                   void (*begin)(void*, double, std::int32_t),
                                   void (*render)(void*, double, std::int32_t, std::int32_t)) noexcept;

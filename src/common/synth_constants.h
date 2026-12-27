@@ -17,6 +17,7 @@
 #pragma once
 
 #include "value.h"
+#include "rust_dsp.h"
 
 #include <array>
 #include <string>
@@ -230,9 +231,7 @@ namespace vital {
     // and the chain is a list of stable slot IDs.
     constexpr int kMaxEffectInstances = 8;
     constexpr int kNumLegacyEffects = kFrequencyShift;
-    constexpr int kMaxLegacyEffectSlots = kNumLegacyEffects * kMaxEffectInstances;
     constexpr int kNumExistingRackEffects = kLimiter - kNumLegacyEffects;
-    constexpr int kPreLimiterEffectSlots = kLimiter * kMaxEffectInstances;
     constexpr int kFilter3Destination = kNumSourceDestinations + kNumLegacyEffects;
     constexpr int kFilter4Destination = kFilter3Destination + 1;
     constexpr int kNumVoiceDestinations = kFilter4Destination + 1;
@@ -271,28 +270,16 @@ namespace vital {
 
     constexpr int kMaxEffectSlots = kNumEffects * kMaxEffectInstances;
 
-    // A slot id is 1-based so zero can mean "empty slot" in a stored chain.
+    static_assert(kNumLegacyEffects == 9 && kNumExistingRackEffects == 4 && kMaxEffectInstances == 8,
+                  "Update the Rust rack mapping when changing legacy slot pools");
     inline int effectSlotId(int type, int instance) {
-      if (type < kNumLegacyEffects)
-        return instance * kNumLegacyEffects + type + 1;
-      if (type < kLimiter)
-        return kMaxLegacyEffectSlots + instance * kNumExistingRackEffects + type - kNumLegacyEffects + 1;
-      // Append each newer pool without renumbering any saved slot.
-      return kPreLimiterEffectSlots + (type - kLimiter) * kMaxEffectInstances + instance + 1;
+      return aurixon_effect_slot(type, instance);
     }
     inline int effectSlotType(int slot_id) {
-      if (slot_id <= kMaxLegacyEffectSlots)
-        return (slot_id - 1) % kNumLegacyEffects;
-      if (slot_id <= kPreLimiterEffectSlots)
-        return kNumLegacyEffects + (slot_id - kMaxLegacyEffectSlots - 1) % kNumExistingRackEffects;
-      return kLimiter + (slot_id - kPreLimiterEffectSlots - 1) / kMaxEffectInstances;
+      return aurixon_effect_for_slot(slot_id).kind;
     }
     inline int effectSlotInstance(int slot_id) {
-      if (slot_id <= kMaxLegacyEffectSlots)
-        return (slot_id - 1) / kNumLegacyEffects;
-      if (slot_id <= kPreLimiterEffectSlots)
-        return (slot_id - kMaxLegacyEffectSlots - 1) / kNumExistingRackEffects;
-      return (slot_id - kPreLimiterEffectSlots - 1) % kMaxEffectInstances;
+      return aurixon_effect_for_slot(slot_id).instance;
     }
     inline std::string effectSlotControlName(int index) {
       return "effect_slot_" + std::to_string(index);
