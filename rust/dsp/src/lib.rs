@@ -7,6 +7,7 @@ mod color;
 mod fft;
 mod host_process;
 mod host_value;
+mod midi;
 mod notes;
 mod oscillator;
 mod sampler;

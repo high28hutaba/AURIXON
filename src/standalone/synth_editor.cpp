@@ -23,12 +23,11 @@
 #include "synth_constants.h"
 #include "sound_engine.h"
 #include "load_save.h"
+#include "rust_dsp.h"
 #include "startup.h"
 #include "utils.h"
 
 SynthEditor::SynthEditor(bool use_gui) : SynthGuiInterface(this, use_gui) {
-  static constexpr int kHeightBuffer = 50;
-
   computer_keyboard_ = std::make_unique<SynthComputerKeyboard>(engine_.get(), keyboard_state_.get());
   current_time_ = 0.0;
 
@@ -64,14 +63,11 @@ SynthEditor::SynthEditor(bool use_gui) : SynthGuiInterface(this, use_gui) {
     gui_->setAudioMemory(getAudioMemory());
 
     Rectangle<int> total_bounds = Desktop::getInstance().getDisplays().getTotalBounds(true);
-    total_bounds.removeFromBottom(kHeightBuffer);
 
-    float window_size = LoadSave::loadWindowSize();
-    window_size = std::min(window_size, total_bounds.getWidth() / (1.0f * vital::kDefaultWindowWidth));
-    window_size = std::min(window_size, total_bounds.getHeight() / (1.0f * vital::kDefaultWindowHeight));
-    int width = std::round(window_size * vital::kDefaultWindowWidth);
-    int height = std::round(window_size * vital::kDefaultWindowHeight);
-    setSize(width, height);
+    const auto window = aurixon_editor_window(total_bounds.getWidth(), total_bounds.getHeight(),
+                                              LoadSave::loadWindowSize(), vital::kDefaultWindowWidth,
+                                              vital::kDefaultWindowHeight);
+    setSize(window.width, window.height);
 
     setWantsKeyboardFocus(true);
     addKeyListener(computer_keyboard_.get());

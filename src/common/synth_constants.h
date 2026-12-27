@@ -300,10 +300,6 @@ namespace vital {
     inline std::string effectCollapsedControlName(int index) {
       return "effect_collapsed_" + std::to_string(index);
     }
-    inline bool isStructuralEffectControl(const std::string& name) {
-      return name.compare(0, 12, "effect_slot_") == 0 ||
-             name.compare(0, 17, "effect_collapsed_") == 0;
-    }
 
     enum FilterModel {
       kAnalog,

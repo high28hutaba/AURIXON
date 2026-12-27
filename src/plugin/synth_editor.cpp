@@ -20,11 +20,10 @@
 #include "default_look_and_feel.h"
 #include "synth_plugin.h"
 #include "load_save.h"
+#include "rust_dsp.h"
 
 SynthEditor::SynthEditor(SynthPlugin& synth) :
     AudioProcessorEditor(&synth), SynthGuiInterface(&synth), synth_(synth), was_animating_(true) {
-  static constexpr int kHeightBuffer = 50;
-  
   setLookAndFeel(DefaultLookAndFeel::instance());
 
   Authentication::create();
@@ -40,16 +39,13 @@ SynthEditor::SynthEditor(SynthPlugin& synth) :
   setConstrainer(&constrainer_);
 
   Rectangle<int> total_bounds = Desktop::getInstance().getDisplays().getTotalBounds(true);
-  total_bounds.removeFromBottom(kHeightBuffer);
 
   addAndMakeVisible(gui_.get());
-  float window_size = LoadSave::loadWindowSize();
-  window_size = std::min(window_size, total_bounds.getWidth() / (1.0f * vital::kDefaultWindowWidth));
-  window_size = std::min(window_size, total_bounds.getHeight() / (1.0f * vital::kDefaultWindowHeight));
-  int width = std::round(window_size * vital::kDefaultWindowWidth);
-  int height = std::round(window_size * vital::kDefaultWindowHeight);
+  const auto window = aurixon_editor_window(total_bounds.getWidth(), total_bounds.getHeight(),
+                                            LoadSave::loadWindowSize(), vital::kDefaultWindowWidth,
+                                            vital::kDefaultWindowHeight);
   setResizable(true, true);
-  setSize(width, height);
+  setSize(window.width, window.height);
   synth_.setAudioVisualizationActive(true);
 }
 

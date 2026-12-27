@@ -31,11 +31,11 @@ class ValueBridge : public AudioProcessorParameter {
 
     ValueBridge() = delete;
 
-    ValueBridge(std::string name, vital::Value* value) :
+    ValueBridge(std::string name, vital::Value* value, bool wave_drive_shape) :
         AudioProcessorParameter(), name_(name), value_(value), listener_(nullptr),
         source_changed_(false) {
       details_ = vital::Parameters::getDetails(name);
-      is_wave_drive_shape_ = name_.startsWith("drivefx_") && name_.endsWith("_shape");
+      is_wave_drive_shape_ = wave_drive_shape;
       span_ = details_.max - details_.min;
       if (details_.value_scale == vital::ValueDetails::kIndexed)
         span_ = std::round(span_);
@@ -127,45 +127,12 @@ class ValueBridge : public AudioProcessorParameter {
     }
 
   private:
-    float getSkewedValue() const {
-      return skewValue(value_->value());
-    }
-
     float skewValue(float value) const {
-      switch (details_.value_scale) {
-        case vital::ValueDetails::kQuadratic:
-          return value * value;
-        case vital::ValueDetails::kCubic:
-          return value * value * value;
-        case vital::ValueDetails::kQuartic:
-          value *= value;
-          return value * value;
-        case vital::ValueDetails::kExponential:
-          if (details_.display_invert)
-            return 1.0f / powf(2.0f, value);
-          return powf(2.0f, value);
-        case vital::ValueDetails::kSquareRoot:
-          return sqrtf(value);
-        default:
-          return value;
-      }
+      return aurixon_host_scale_value(value, details_.value_scale, details_.display_invert, false);
     }
 
     float unskewValue(float value) const {
-      switch (details_.value_scale) {
-        case vital::ValueDetails::kQuadratic:
-          return sqrtf(value);
-        case vital::ValueDetails::kCubic:
-          return powf(value, 1.0f / 3.0f);
-        case vital::ValueDetails::kQuartic:
-          return powf(value, 1.0f / 4.0f);
-        case vital::ValueDetails::kExponential:
-          if (details_.display_invert)
-            return log2(1.0f / value);
-          return log2(value);
-        default:
-          return value;
-      }
+      return aurixon_host_scale_value(value, details_.value_scale, details_.display_invert, true);
     }
 
     String name_;

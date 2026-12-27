@@ -18,6 +18,7 @@
 
 #include "JuceHeader.h"
 #include "common.h"
+#include "rust_dsp.h"
 
 #include <string>
 #include <map>
@@ -52,31 +53,6 @@ class MidiManager : public MidiInputCallback {
   public:
     typedef std::map<int, std::map<std::string, const vital::ValueDetails*>> midi_map;
 
-    enum MidiMainType {
-      kNoteOff = 0x80,
-      kNoteOn = 0x90,
-      kAftertouch = 0xa0,
-      kController = 0xb0,
-      kProgramChange = 0xc0,
-      kChannelPressure = 0xd0,
-      kPitchWheel = 0xe0,
-    };
-
-    enum MidiSecondaryType {
-      kBankSelect = 0x00,
-      kModWheel = 0x01,
-      kFolderSelect = 0x20,
-      kSustainPedal = 0x40,
-      kSostenutoPedal = 0x42,
-      kSoftPedalOn = 0x43,
-      kSlide = 0x4a,
-      kLsbPressure = 0x66,
-      kLsbSlide = 0x6a,
-      kAllSoundsOff = 0x78,
-      kAllControllersOff = 0x79,
-      kAllNotesOff = 0x7b,
-    };
-
     class Listener {
       public:
         virtual ~Listener() { }
@@ -101,24 +77,6 @@ class MidiManager : public MidiInputCallback {
     void removeNextBlockOfMessages(MidiBuffer& buffer, int num_samples);
     void replaceKeyboardMessages(MidiBuffer& buffer, int num_samples);
 
-    void processAllNotesOff(const MidiMessage& midi_message, int sample_position, int channel);
-    void processAllSoundsOff();
-    void processSustain(const MidiMessage& midi_message, int sample_position, int channel);
-    void processSostenuto(const MidiMessage& midi_message, int sample_position, int channel);
-    void processPitchBend(const MidiMessage& midi_message, int sample_position, int channel);
-    void processPressure(const MidiMessage& midi_message, int sample_position, int channel);
-    void processSlide(const MidiMessage& midi_message, int sample_position, int channel);
-
-    bool isMpeChannelMasterLowerZone(int channel);
-    bool isMpeChannelMasterUpperZone(int channel);
-
-    force_inline int lowerZoneStartChannel() { return mpe_zone_layout_.getLowerZone().getFirstMemberChannel() - 1; }
-    force_inline int upperZoneStartChannel() { return mpe_zone_layout_.getUpperZone().getLastMemberChannel() - 1; }
-    force_inline int lowerZoneEndChannel() { return mpe_zone_layout_.getLowerZone().getLastMemberChannel() - 1; }
-    force_inline int upperZoneEndChannel() { return mpe_zone_layout_.getUpperZone().getFirstMemberChannel() - 1; }
-    force_inline int lowerMasterChannel() { return mpe_zone_layout_.getLowerZone().getMasterChannel() - 1; }
-    force_inline int upperMasterChannel() { return mpe_zone_layout_.getUpperZone().getMasterChannel() - 1; }
-
     void setMpeEnabled(bool enabled) { mpe_enabled_ = enabled; }
 
     midi_map getMidiLearnMap() { return midi_learn_map_; }
@@ -140,8 +98,6 @@ class MidiManager : public MidiInputCallback {
     };
 
   protected:
-    void readMpeMessage(const MidiMessage& message);
-
     SynthBase* synth_;
     vital::SoundEngine* engine_;
     MidiKeyboardState* keyboard_state_;
@@ -155,11 +111,8 @@ class MidiManager : public MidiInputCallback {
     const vital::ValueDetails* armed_value_;
     midi_map midi_learn_map_;
 
-    int msb_pressure_values_[vital::kNumMidiChannels];
-    int lsb_pressure_values_[vital::kNumMidiChannels];
-    int msb_slide_values_[vital::kNumMidiChannels];
-    int lsb_slide_values_[vital::kNumMidiChannels];
-
+    static_assert(vital::kNumMidiChannels == 16, "MIDI expression state requires 16 channels");
+    AurixonMidiExpression expression_[vital::kNumMidiChannels] {};
     bool mpe_enabled_;
     MPEZoneLayout mpe_zone_layout_;
     MidiRPNDetector rpn_detector_;

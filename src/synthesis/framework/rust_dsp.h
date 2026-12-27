@@ -123,6 +123,26 @@ struct AurixonOscPitchBlock {
   std::int32_t snap_mode;
 };
 
+struct AurixonMidiExpression {
+  std::uint8_t pressure, slide, pressure_fine, slide_fine;
+};
+
+enum class AurixonMidiAction : std::int32_t {
+  Ignore, NoteOn, NoteOff, PolyPressure, Pressure, Slide, Pitch, MemberPitch,
+  ModWheel, Sustain, Sostenuto, AllNotesOff, AllSoundsOff, Bank, Folder,
+};
+
+struct AurixonMidiEvent {
+  AurixonMidiAction action;
+  std::int32_t channel, first, last, number;
+  float value;
+  std::int32_t learn;
+};
+
+enum class AurixonParameterKind : std::int32_t {
+  Hidden, Reserved, Automatable, WaveDriveShape,
+};
+
 struct AurixonHostTransport {
   double tempo, quarter_notes, sample_rate;
   std::int32_t frames, engine_block_size, has_position, is_playing;
@@ -146,11 +166,18 @@ struct AurixonEditorPanels {
   AurixonEditorRect wheels, macros, keyboard, browser;
 };
 
+struct AurixonEffectsLayout {
+  AurixonEditorRect order, viewport, scrollbar;
+};
+
 struct AurixonVoiceRackLayout {
   AurixonEditorRect viewport, add_module, scrollbar;
 };
 
 extern "C" {
+  AurixonMidiEvent aurixon_decode_midi(AurixonMidiExpression* channels, std::uint8_t status,
+                                      std::uint8_t key, std::uint8_t data, bool mpe,
+                                      std::int32_t lower, std::int32_t upper) noexcept;
   void aurixon_host_process_block(double* clock, AurixonHostTransport input, void* context,
                                   void (*begin)(void*, double, std::int32_t),
                                   void (*render)(void*, double, std::int32_t, std::int32_t)) noexcept;
@@ -159,6 +186,13 @@ extern "C" {
   AurixonEditorFrame aurixon_editor_fit(std::int32_t width, std::int32_t height, float display_scale,
                                       std::int32_t reference_width, std::int32_t reference_height) noexcept;
   AurixonEditorPanels aurixon_editor_panels(const AurixonEditorFrame* frame, AurixonEditorMetrics metrics) noexcept;
+  AurixonEditorRect aurixon_editor_window(std::int32_t available_width, std::int32_t available_height,
+                                         float preferred_scale, std::int32_t base_width, std::int32_t base_height) noexcept;
+  AurixonEffectsLayout aurixon_editor_effects(std::int32_t width, std::int32_t height, float scale,
+                                             std::int32_t gutter, std::int32_t shadow, bool expanded) noexcept;
+  std::int32_t aurixon_editor_voice_rows(std::uint32_t mask, std::int32_t oscillator_height,
+                                        std::int32_t padding, std::int32_t width, const std::int32_t* knob_heights,
+                                        AurixonEditorRect* rows) noexcept;
   AurixonVoiceRackLayout aurixon_editor_voice_rack(std::int32_t width, std::int32_t height,
                                                  std::int32_t padding, std::int32_t gutter,
                                                  std::int32_t shadow_width, std::int32_t oscillator_height) noexcept;
@@ -228,6 +262,8 @@ extern "C" {
   void aurixon_spectrum_display_destroy(AurixonSpectrumDisplay* display) noexcept;
   void aurixon_spectrum_display_update(AurixonSpectrumDisplay* display, const float* samples, float* amplitudes,
                                        std::size_t length, float rate, float low, float high) noexcept;
+  AurixonParameterKind aurixon_host_parameter_kind(const char* name, std::size_t length, bool has_value) noexcept;
+  float aurixon_host_scale_value(float value, std::int32_t scale, bool invert, bool from_text) noexcept;
   float aurixon_host_parameter_normalize(float value, float min, float span, bool wave_drive) noexcept;
   float aurixon_host_parameter_denormalize(float normalized, float min, float span, bool indexed,
                                           bool wave_drive) noexcept;

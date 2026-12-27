@@ -2,7 +2,7 @@
 // Editor geometry originally lived in FullInterface::resized.
 
 #[repr(C)]
-#[derive(Default, Debug, PartialEq)]
+#[derive(Default, Debug, PartialEq, Clone, Copy)]
 struct Rect {
     x: i32,
     y: i32,
@@ -187,9 +187,134 @@ extern "C" fn aurixon_editor_panels(frame: &Frame, metrics: Metrics) -> Panels {
     }
 }
 
+// Saved slot IDs preserve the original three samplers, with SoundFonts and
+// samplers four and five appended later. Display order is independent of IDs.
+const VOICE_ORDER: [usize; 22] = [
+    0, 1, 2, 3, 4, // oscillators
+    15, 16, 17, 18, 19, // SoundFonts
+    5, 6, 7, 20, 21, // samplers
+    8, 9, 10, 11, // filters
+    12, 13, 14, // arp, chord, scale
+];
+
+#[no_mangle]
+extern "C" fn aurixon_editor_voice_rows(
+    mask: u32,
+    oscillator_height: i32,
+    padding: i32,
+    width: i32,
+    knob_heights: &[i32; 22],
+    rows: &mut [Rect; 22],
+) -> i32 {
+    let mut y = 0;
+    for slot in VOICE_ORDER {
+        if mask & (1 << slot) == 0 {
+            rows[slot] = Rect::default();
+            continue;
+        }
+        let height = match slot {
+            8..=11 => 4 * knob_heights[slot],
+            12..=13 => 2 * knob_heights[slot],
+            14 => knob_heights[slot],
+            _ => oscillator_height,
+        }
+        .max(1);
+        rows[slot] = rect(0, y, width, height);
+        y += height + padding;
+    }
+    y
+}
+
+#[repr(C)]
+struct EffectsLayout {
+    order: Rect,
+    viewport: Rect,
+    scrollbar: Rect,
+}
+
+#[no_mangle]
+extern "C" fn aurixon_editor_effects(
+    width: i32,
+    height: i32,
+    scale: f32,
+    gutter: i32,
+    shadow: i32,
+    expanded: bool,
+) -> EffectsLayout {
+    if expanded {
+        return EffectsLayout {
+            order: Rect::default(),
+            viewport: rect(0, 0, width, height),
+            scrollbar: Rect::default(),
+        };
+    }
+    let preferred = (180.0 * scale).max(width as f32 * 0.28);
+    let order = (preferred.round_ties_even() as i32).min((width as f32 * 0.36) as i32);
+    let x = order + gutter - shadow;
+    EffectsLayout {
+        order: rect(0, 0, order, height),
+        viewport: rect(x, 0, width - x - gutter + 2 * shadow, height),
+        scrollbar: rect(width - gutter + 1, 0, (gutter - 2).max(0), height),
+    }
+}
+
+#[no_mangle]
+extern "C" fn aurixon_editor_window(
+    available_width: i32,
+    available_height: i32,
+    preferred_scale: f32,
+    base_width: i32,
+    base_height: i32,
+) -> Rect {
+    let scale = preferred_scale
+        .min(available_width as f32 / base_width as f32)
+        .min((available_height - 50).max(1) as f32 / base_height as f32);
+    rect(
+        0,
+        0,
+        (scale * base_width as f32).round() as i32,
+        (scale * base_height as f32).round() as i32,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rack_rows_follow_display_order_while_preserving_preset_ids() {
+        let mut rows = [Rect::default(); 22];
+        let mask = [0, 5, 8, 13, 14, 15, 21]
+            .into_iter()
+            .fold(0, |bits, i| bits | (1 << i));
+        let height = aurixon_editor_voice_rows(mask, 110, 5, 690, &[56; 22], &mut rows);
+        assert_eq!(rows[15].y, 115);
+        assert_eq!(rows[5].y, 230);
+        assert_eq!(rows[21].y, 345);
+        assert_eq!(rows[8], rect(0, 460, 690, 224));
+        assert_eq!(rows[13].height, 112);
+        assert_eq!(rows[14].height, 56);
+        assert_eq!(height, 867);
+        assert_eq!(
+            aurixon_editor_voice_rows(0, 110, 5, 690, &[56; 22], &mut rows),
+            0
+        );
+        assert!(rows.iter().all(|r| r.height == 0));
+    }
+
+    #[test]
+    fn graph_expansion_reclaims_the_effects_rail_and_window_fits_the_desktop() {
+        let layout = aurixon_editor_effects(715, 733, 1.0, 10, 2, false);
+        assert_eq!(layout.order.width, 200);
+        assert_eq!(layout.viewport, rect(208, 0, 501, 733));
+        let expanded = aurixon_editor_effects(715, 733, 1.0, 10, 2, true);
+        assert_eq!(expanded.viewport, rect(0, 0, 715, 733));
+        assert_eq!(expanded.order, Rect::default());
+        assert_eq!(
+            aurixon_editor_window(1920, 870, 2.0, 1400, 820),
+            rect(0, 0, 1400, 820)
+        );
+    }
 
     #[test]
     fn voice_rack_footer_is_separate_from_scrollable_rows_at_each_size() {

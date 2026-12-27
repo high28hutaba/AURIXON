@@ -29,6 +29,7 @@
 #include "open_gl_line_renderer.h"
 #include "phaser_section.h"
 #include "rack_tone.h"
+#include "rust_dsp.h"
 #include "reverb_section.h"
 #include "synth_button.h"
 #include "synth_gui_interface.h"
@@ -797,35 +798,21 @@ void EffectsInterface::redoBackgroundImage() {
 }
 
 void EffectsInterface::resized() {
-  static constexpr float kEffectOrderWidthPercent = 0.28f;
-
   ScopedLock lock(open_gl_critical_section_);
-
-  int large_padding = findValue(Skin::kLargePadding);
-  int shadow_width = getComponentShadowWidth();
-
-  if (expanded_panel_) {
-    // The rack and the scroll bar step aside so the graph gets the whole tab.
-    effect_order_->setVisible(false);
-    scroll_bar_->setVisible(false);
-    scroll_bar_->getGlComponent()->setVisible(false);
-    viewport_.setBounds(0, 0, getWidth(), getHeight());
-  }
-  else {
-    effect_order_->setVisible(true);
-    scroll_bar_->setVisible(true);
-    scroll_bar_->getGlComponent()->setVisible(true);
-
-    const int order_width = std::min(int(getWidth() * 0.36f),
-                                     std::max(roundToInt(180.0f * size_ratio_),
-                                              roundToInt(getWidth() * kEffectOrderWidthPercent)));
+  const bool expanded = expanded_panel_ != nullptr;
+  const auto layout = aurixon_editor_effects(getWidth(), getHeight(), size_ratio_,
+                                            int(findValue(Skin::kLargePadding)), getComponentShadowWidth(), expanded);
+  const auto bounds = [](AurixonEditorRect r) {
+    return Rectangle<int>(r.x, r.y, r.width, r.height);
+  };
+  effect_order_->setVisible(!expanded);
+  scroll_bar_->setVisible(!expanded);
+  scroll_bar_->getGlComponent()->setVisible(!expanded);
+  viewport_.setBounds(bounds(layout.viewport));
+  if (!expanded) {
     effect_order_->setSizeRatio(size_ratio_);
-    effect_order_->setBounds(0, 0, order_width, getHeight());
-    int viewport_x = order_width + large_padding - shadow_width;
-    int viewport_width = getWidth() - viewport_x - large_padding + 2 * shadow_width;
-    viewport_.setBounds(viewport_x, 0, viewport_width, getHeight());
-
-    scroll_bar_->setBounds(getWidth() - large_padding + 1, 0, large_padding - 2, getHeight());
+    effect_order_->setBounds(bounds(layout.order));
+    scroll_bar_->setBounds(bounds(layout.scrollbar));
     scroll_bar_->setColor(findColour(Skin::kBodyText, true).withAlpha(0.45f));
     scroll_bar_->getGlComponent()->setBounds(scroll_bar_->getBounds());
   }

@@ -41,14 +41,8 @@ namespace {
     return index < vital::kLegacyNumSamplers ? kSamplerStart + index :
                                               kExtraSamplerStart + index - vital::kLegacyNumSamplers;
   }
-  int displaySlot(int position) {
-    if (position < kSamplerStart) return position;
-    position -= kSamplerStart;
-    if (position < vital::kNumSoundFonts) return kSoundFontSlot + position;
-    position -= vital::kNumSoundFonts;
-    if (position < vital::kNumSamplers) return samplerSlot(position);
-    return kFilterStart + position - vital::kNumSamplers;
-  }
+  static_assert(kVoiceRackSize == 22 && kSamplerStart == 5 && kFilterStart == 8 && kArpSlot == 12 &&
+                kSoundFontSlot == 15 && kExtraSamplerStart == 20, "Update the Rust voice rack slot map");
 }
 
 class VoiceRackAddButton : public OpenGlToggleButton {
@@ -239,20 +233,16 @@ void SynthesisInterface::resized() {
   viewport_->setBounds(bounds(layout.viewport));
   add_module_->setBounds(bounds(layout.add_module));
 
-  int note_y = 0;
-  for (int position = 0; position < kVoiceRackSize; ++position) {
-    const int slot = displaySlot(position);
-    SynthSection* module = moduleAt(slot);
-    if (!modulePresent(slot))
-      continue;
-    const int factor = slot < kArpSlot ? 4 : slot < kScaleSlot ? 2 : 1;
-    const int height = slot < kFilterStart || slot >= kSoundFontSlot ? oscillator_height :
-                         std::max(1, factor * (int)module->getKnobSectionHeight());
-    module->setBounds(0, note_y, layout.add_module.width, height);
-    note_y += height + padding;
+  std::int32_t knob_heights[kVoiceRackSize] {};
+  AurixonEditorRect rows[kVoiceRackSize] {};
+  for (int slot = kFilterStart; slot < kSoundFontSlot; ++slot)
+    knob_heights[slot] = int(moduleAt(slot)->getKnobSectionHeight());
+  content_height_ = aurixon_editor_voice_rows(rack_slots_, oscillator_height, padding,
+                                              layout.add_module.width, knob_heights, rows);
+  for (int slot = 0; slot < kVoiceRackSize; ++slot) {
+    if (modulePresent(slot))
+      moduleAt(slot)->setBounds(bounds(rows[slot]));
   }
-
-  content_height_ = note_y;
   container_->setSize(viewport_->getWidth(), content_height_);
 
   scroll_bar_->setBounds(bounds(layout.scrollbar));

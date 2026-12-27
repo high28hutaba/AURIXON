@@ -26,25 +26,17 @@ SynthPlugin::SynthPlugin() {
   int num_params = vital::Parameters::getNumParameters();
   for (int i = 0; i < num_params; ++i) {
     const vital::ValueDetails* details = vital::Parameters::getDetails(i);
-    const String parameter_name(details->name);
-    const bool retired_color = parameter_name.startsWith("colorfx_") &&
-                               (parameter_name.endsWith("_tilt") || parameter_name.endsWith("_pivot"));
-    if (retired_color || details->name == "sample_speed" ||
-        details->name == "sample_2_speed" || details->name == "sample_3_speed") {
-      // JUCE derives the host IDs from parameter indices. Reserve the retired slots
-      // before adding subsequent parameters so existing projects keep their assignments.
-      addParameter(new ValueBridge(details->name, nullptr));
+    const auto& name = details->name;
+    const auto control = controls_.find(name);
+    const auto kind = aurixon_host_parameter_kind(name.c_str(), name.size(), control != controls_.end());
+    if (kind == AurixonParameterKind::Hidden)
+      continue;
+    if (kind == AurixonParameterKind::Reserved) {
+      addParameter(new ValueBridge(name, nullptr, false));
       continue;
     }
-    if (controls_.count(details->name) == 0)
-      continue;
 
-    // The rack's own bookkeeping (which slots the chain holds, which panels are
-    // folded) travels in the preset, not on a host automation lane.
-    if (vital::constants::isStructuralEffectControl(details->name))
-      continue;
-
-    ValueBridge* bridge = new ValueBridge(details->name, controls_[details->name]);
+    auto* bridge = new ValueBridge(name, control->second, kind == AurixonParameterKind::WaveDriveShape);
     bridge->setListener(this);
     bridge_lookup_[details->name] = bridge;
     addParameter(bridge);
