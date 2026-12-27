@@ -10,12 +10,19 @@ struct Frame {
     levels: Vec<Vec<f32>>,
 }
 impl Frame {
-    fn new(position: f32, mut wave: Vec<f32>, planner: &mut RealFftPlanner<f32>) -> Self {
+    fn new(
+        position: f32,
+        mut wave: Vec<f32>,
+        remove_dc: bool,
+        planner: &mut RealFftPlanner<f32>,
+    ) -> Self {
         let fft = planner.plan_fft_forward(N);
         let inverse = planner.plan_fft_inverse(N);
         let mut spectrum = fft.make_output_vec();
         fft.process(&mut wave, &mut spectrum).unwrap();
-        spectrum[0] = Default::default();
+        if remove_dc {
+            spectrum[0] = Default::default();
+        }
         let mut levels = Vec::new();
         for i in 0..10 {
             let mut bins = spectrum.clone();
@@ -44,10 +51,17 @@ impl Frame {
         )
     }
 }
-pub struct Table(Vec<Frame>);
+pub struct Table {
+    frames: Vec<Frame>,
+    stepped: bool,
+}
 impl Table {
     pub fn load(doc: &Value, planner: &mut RealFftPlanner<f32>) -> Self {
         let mut frames = vec![];
+        let component = &doc["groups"][0]["components"][0];
+        let stepped = component["interpolation_style"].as_i64() == Some(0);
+        let remove_dc = doc["remove_all_dc"].as_bool().unwrap_or(true);
+        let mut span = 0f32;
         if let Some(keys) = doc["groups"][0]["components"][0]["keyframes"].as_array() {
             for frame in keys.iter().take(256) {
                 let Some(encoded) = frame["wave_data"].as_str() else {
@@ -70,28 +84,39 @@ impl Table {
                     continue;
                 }
                 let pos = frame["position"].as_u64().unwrap_or(0).min(256) as f32;
-                frames.push(Frame::new(pos, samples, planner))
+                let min = samples.iter().copied().fold(f32::INFINITY, f32::min);
+                let max = samples.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                span = span.max(max - min);
+                frames.push(Frame::new(pos, samples, remove_dc, planner))
             }
         }
         if frames.is_empty() {
             frames.push(Frame::new(
                 0.,
                 (0..N).map(|i| 1. - 2. * i as f32 / N as f32).collect(),
+                true,
                 planner,
             ));
         }
         frames.sort_by(|a, b| a.position.total_cmp(&b.position));
-        Self(frames)
+        if doc["full_normalize"].as_bool() == Some(true) && span > 1e-12 && span != 2.0 {
+            for frame in &mut frames {
+                for sample in frame.levels.iter_mut().flatten() {
+                    *sample *= 2.0 / span;
+                }
+            }
+        }
+        Self { frames, stepped }
     }
     pub fn sample(&self, pos: f32, phase: f32, level: usize) -> f32 {
-        let b = self.0.partition_point(|f| f.position <= pos);
+        let b = self.frames.partition_point(|f| f.position <= pos);
         let a = b.saturating_sub(1);
-        let x = self.0[a].sample(phase, level);
-        if b >= self.0.len() || a == b {
+        let x = self.frames[a].sample(phase, level);
+        if self.stepped || b >= self.frames.len() || a == b {
             return x;
         }
-        x + (self.0[b].sample(phase, level) - x) * (pos - self.0[a].position)
-            / (self.0[b].position - self.0[a].position)
+        x + (self.frames[b].sample(phase, level) - x) * (pos - self.frames[a].position)
+            / (self.frames[b].position - self.frames[a].position)
     }
 }
 
@@ -155,5 +180,36 @@ impl Sample {
         std::array::from_fn(|ch| {
             interpolate_four(points.map(|j| self.data[j][ch]), x.fract() as f32)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn stepped_wave_source_and_normalization() {
+        let frame = |position: i32, polarity: f32| {
+            let wave: Vec<u8> = (0..N)
+                .flat_map(|i| {
+                    let phase = i as f32 * std::f32::consts::TAU / N as f32;
+                    (0.5 * polarity * phase.sin() + 0.125).to_le_bytes()
+                })
+                .collect();
+            json!({"position":position,"wave_data":STANDARD.encode(wave)})
+        };
+        let mut doc = json!({"remove_all_dc":true,"full_normalize":true,"groups":[
+            {"components":[{"type":"Wave Source","interpolation_style":0,
+                "keyframes":[frame(0,1.),frame(32,-1.)]}]}
+        ]});
+        let mut planner = RealFftPlanner::new();
+        let table = Table::load(&doc, &mut planner);
+        assert!((table.sample(31., 0.25, 0) - 1.).abs() < 1e-5);
+        assert!((table.sample(32., 0.25, 0) + 1.).abs() < 1e-5);
+        doc["groups"][0]["components"][0]["interpolation_style"] = json!(1);
+        doc["remove_all_dc"] = json!(false);
+        doc["full_normalize"] = json!(false);
+        let table = Table::load(&doc, &mut planner);
+        assert!((table.sample(16., 0.25, 0) - 0.125).abs() < 1e-5);
     }
 }

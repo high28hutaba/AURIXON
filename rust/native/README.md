@@ -11,3 +11,17 @@ The VST3 glue adapts helpers from the vst3 crate's gain example. See vst3-LICENS
 ## 検証専用
 
 製品版と同じプラグインIDを使います。専用のDAW設定とプロジェクトのコピーで検証してください。製品版との同時インストールや既存プロジェクトの上書きは避けてください。旧版の設定を保持できても、音色や操作の再現には未実装の部分があります。
+
+## Local compatibility checks
+
+Run the original project fixture in tests/desktop_reaper_project.lua in an isolated 3.6.0 instance. Keep its original.rpp and original.chunk together. From the repository root, use Python with pedalboard and NumPy to compare the VST3 binaries.
+
+```sh
+python tests/desktop_reaper_state.py "$STOCK" "$CANDIDATE" "$FIXTURE/original.rpp" "$FIXTURE/original.chunk"
+python tests/native_phase_check.py "$STOCK" "$CANDIDATE" "$FIXTURE/original.chunk"
+python tests/native_rack.py "$CANDIDATE"
+```
+
+The fixed-phase check uses a single test tone to detect changes to level and waveform alignment. It overrides phase randomization and unison in memory. For the separate DAW check, use an isolated REAPER profile with only the candidate plug-in directory on the VST path, render a copy of original.rpp and check both channels and the note-off tail. Keep project files and audio local.
+
+Native processing currently covers Wave Source playback with stepped or linear frame selection, oscillator stacks, transpose snap, PCM sample playback and the eight newer rack types. The nine older rack effects, voice filters and unported modulation routes are retained as settings but do not yet process audio.

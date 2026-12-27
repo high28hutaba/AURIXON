@@ -256,7 +256,7 @@ impl Engine {
             phases: from_fn(|i| {
                 let phase = v.get(self.osc[i].phase);
                 let amount = v.get(self.osc[i].c.random);
-                from_fn(|_| (phase + amount * random()).fract())
+                from_fn(|_| (phase + 0.5 + amount * random()).fract())
             }),
             positions: from_fn(|i| {
                 let s = &self.smp[i];
