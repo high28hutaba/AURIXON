@@ -25,3 +25,7 @@ python tests/native_rack.py "$CANDIDATE"
 The fixed-phase check uses a single test tone to detect changes to level and waveform alignment. It overrides phase randomization and unison in memory. For the separate DAW check, use an isolated REAPER profile with only the candidate plug-in directory on the VST path, render a copy of original.rpp and check both channels and the note-off tail. Keep project files and audio local.
 
 Native processing currently covers Wave Source playback with stepped or linear frame selection, oscillator stacks, transpose snap, PCM sample playback and the eight newer rack types. The nine older rack effects, voice filters and unported modulation routes are retained as settings but do not yet process audio.
+
+## Theme conversion
+
+Build with `cargo build --release --locked --manifest-path rust/native/Cargo.toml --bin skin_convert`. Run `skin_convert INPUT` to report the parsed property and section counts. Supply a new output path ending in .aurixonskin to write the converted skin. The converter refuses to overwrite existing files. It supports the desktop skin JSON and palette-based themes, including four-corner gradients and bloom values. It does not execute embedded custom shaders or provide the plug-in editor.
