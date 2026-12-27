@@ -605,7 +605,7 @@ void FullInterface::resized() {
   
   for (int i = 0; i < vital::kNumOscillators; ++i) {
     if (wavetable_edits_[i])
-      wavetable_edits_[i]->setBounds(frame.content.x, 0, frame.content.width, frame.content.height);
+      wavetable_edits_[i]->setBounds(rectangle(frame.content));
   }
 
   if (synthesis_interface_) {
@@ -884,18 +884,41 @@ void FullInterface::deleteRequested(File preset) {
   delete_section_->setVisible(true);
 }
 
-void FullInterface::tabSelected(int index) {
+void FullInterface::changePage(int tab, Overlay requested, bool show) {
   ScopedLock lock(open_gl_critical_section_);
+  const auto current = preset_browser_->isVisible() ? Overlay::Presets :
+                       preset_browser_legacy_->isVisible() ? Overlay::Legacy :
+                       bank_exporter_->isVisible() ? Overlay::Export : Overlay::Close;
+  const auto page = aurixon_editor_page(tab, static_cast<int>(current), static_cast<int>(requested), show);
+  const auto next = static_cast<Overlay>(page.overlay);
   last_tab_change_ms_ = Time::getMillisecondCounterHiRes();
-  bool make_visible = !preset_browser_->isVisible() && !preset_browser_legacy_->isVisible() &&
-                      !bank_exporter_->isVisible();
 
   if (synthesis_interface_)
-    synthesis_interface_->setVisible(index == 0 && make_visible);
-
-  effects_interface_->setVisible(index == 1 && make_visible);
-  modulation_matrix_->setVisible(index == 2 && make_visible);
-  master_controls_interface_->setVisible(index == 3 && make_visible);
+    synthesis_interface_->setVisible(page.voice);
+  effects_interface_->setVisible(page.effects);
+  modulation_matrix_->setVisible(page.matrix);
+  master_controls_interface_->setVisible(page.advanced);
+  if (requested != Overlay::Keep) {
+    preset_browser_->setVisible(next == Overlay::Presets);
+    preset_browser_legacy_->setVisible(next == Overlay::Legacy);
+    bank_exporter_->setVisible(next == Overlay::Export);
+    modulation_interface_->setVisible(page.sidebar);
+    portamento_section_->setVisible(page.sidebar);
+    voice_section_->setVisible(page.sidebar);
+    header_->setLegacyButtonState(next == Overlay::Legacy);
+    if (next == Overlay::Presets || next == Overlay::Legacy) {
+      auto* browser = next == Overlay::Presets ? preset_browser_.get() : preset_browser_legacy_.get();
+      browser->repaintBackground();
+      browser->grabKeyboardFocus();
+      header_->setTemporaryTab(next == Overlay::Presets ? "PRESET BROWSER" : "LEGACY PRESETS");
+    }
+    else if (next == Overlay::Export) {
+      bank_exporter_->repaintBackground();
+      header_->setTemporaryTab("EXPORT BANK");
+    }
+    else
+      header_->setTemporaryTab("");
+  }
   modulation_manager_->setModulationAmounts();
   modulation_manager_->resized();
   modulation_manager_->setVisibleMeterBounds();
@@ -903,86 +926,24 @@ void FullInterface::tabSelected(int index) {
   redoBackground();
 }
 
+void FullInterface::tabSelected(int index) {
+  changePage(index, Overlay::Keep, false);
+}
+
 void FullInterface::clearTemporaryTab(int current_tab) {
-  ScopedLock lock(open_gl_critical_section_);
-  preset_browser_->setVisible(false);
-  preset_browser_legacy_->setVisible(false);
-  header_->setLegacyButtonState(false);
-  bank_exporter_->setVisible(false);
-  modulation_interface_->setVisible(true);
-  portamento_section_->setVisible(true);
-  voice_section_->setVisible(true);
-  tabSelected(current_tab);
+  changePage(current_tab, Overlay::Close, false);
 }
 
 void FullInterface::setPresetBrowserVisibility(bool visible, int current_tab) {
-  ScopedLock lock(open_gl_critical_section_);
-  preset_browser_->setVisible(visible);
-  if (visible)
-    preset_browser_legacy_->setVisible(false);
-  modulation_interface_->setVisible(!visible);
-  portamento_section_->setVisible(!visible);
-  voice_section_->setVisible(!visible);
-  synthesis_interface_->setVisible(!visible);
-
-  if (visible) {
-    tabSelected(-1);
-    bank_exporter_->setVisible(false);
-    preset_browser_->repaintBackground();
-    preset_browser_->grabKeyboardFocus();
-    header_->setTemporaryTab("PRESET BROWSER");
-    header_->setLegacyButtonState(false);
-  }
-  else {
-    tabSelected(current_tab);
-    header_->setTemporaryTab("");
-  }
+  changePage(current_tab, Overlay::Presets, visible);
 }
 
 void FullInterface::setLegacyPresetBrowserVisibility(bool visible, int current_tab) {
-  ScopedLock lock(open_gl_critical_section_);
-  preset_browser_legacy_->setVisible(visible);
-  if (visible)
-    preset_browser_->setVisible(false);
-  modulation_interface_->setVisible(!visible);
-  portamento_section_->setVisible(!visible);
-  voice_section_->setVisible(!visible);
-  synthesis_interface_->setVisible(!visible);
-
-  if (visible) {
-    tabSelected(-1);
-    bank_exporter_->setVisible(false);
-    preset_browser_legacy_->repaintBackground();
-    preset_browser_legacy_->grabKeyboardFocus();
-    header_->setTemporaryTab("LEGACY PRESETS");
-  }
-  else {
-    tabSelected(current_tab);
-    header_->setTemporaryTab("");
-    header_->setLegacyButtonState(false);
-  }
+  changePage(current_tab, Overlay::Legacy, visible);
 }
 
 void FullInterface::setBankExporterVisibility(bool visible, int current_tab) {
-  ScopedLock lock(open_gl_critical_section_);
-  bank_exporter_->setVisible(visible);
-  modulation_interface_->setVisible(!visible);
-  portamento_section_->setVisible(!visible);
-  voice_section_->setVisible(!visible);
-  synthesis_interface_->setVisible(!visible);
-
-  if (visible) {
-    tabSelected(-1);
-    preset_browser_->setVisible(false);
-    preset_browser_legacy_->setVisible(false);
-    header_->setLegacyButtonState(false);
-    bank_exporter_->repaintBackground();
-    header_->setTemporaryTab("EXPORT BANK");
-  }
-  else {
-    tabSelected(current_tab);
-    header_->setTemporaryTab("");
-  }
+  changePage(current_tab, Overlay::Export, visible);
 }
 
 void FullInterface::bankImported() {

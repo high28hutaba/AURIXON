@@ -184,6 +184,9 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
     void toggleFilter2Zoom();
 
   private:
+    enum class Overlay { Keep = -1, Close = 0, Presets, Legacy, Export };
+    void changePage(int tab, Overlay requested, bool show);
+
     bool wavetableEditorsInitialized() {
       for (int i = 0; i < vital::kNumOscillators; ++i) {
         if (wavetable_edits_[i] == nullptr)

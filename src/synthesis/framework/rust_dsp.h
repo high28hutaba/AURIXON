@@ -175,6 +175,11 @@ struct AurixonEditorMetrics {
   std::int32_t padding, voice_padding, modulation_button_width, knob_section_height;
 };
 
+struct AurixonEditorPage {
+  std::int32_t overlay;
+  bool voice, effects, matrix, advanced, sidebar;
+};
+
 struct AurixonEditorPanels {
   AurixonEditorRect header, voice_rack, effects, modulation, voices, portamento;
   AurixonEditorRect wheels, macros, keyboard, browser;
@@ -203,6 +208,8 @@ extern "C" {
                                  std::size_t lanes, std::size_t channel) noexcept;
   AurixonEditorFrame aurixon_editor_fit(std::int32_t width, std::int32_t height, float display_scale,
                                       std::int32_t reference_width, std::int32_t reference_height) noexcept;
+  AurixonEditorPage aurixon_editor_page(std::int32_t tab, std::int32_t current,
+                                         std::int32_t requested, bool show) noexcept;
   AurixonEditorPanels aurixon_editor_panels(const AurixonEditorFrame* frame, AurixonEditorMetrics metrics) noexcept;
   AurixonEditorRect aurixon_editor_window(std::int32_t available_width, std::int32_t available_height,
                                          float preferred_scale, std::int32_t base_width, std::int32_t base_height) noexcept;

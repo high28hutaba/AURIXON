@@ -19,6 +19,38 @@ fn rect(x: i32, y: i32, width: i32, height: i32) -> Rect {
     }
 }
 
+// Tab order belongs to the host-facing UI. The three library views are
+// mutually exclusive overlays; a stale close from one cannot close another.
+#[repr(C)]
+#[derive(Debug, PartialEq)]
+struct Page {
+    overlay: i32,
+    voice: bool,
+    effects: bool,
+    matrix: bool,
+    advanced: bool,
+    sidebar: bool,
+}
+
+#[no_mangle]
+extern "C" fn aurixon_editor_page(tab: i32, current: i32, requested: i32, show: bool) -> Page {
+    let overlay = match requested {
+        0 => 0,
+        1..=3 if show => requested,
+        1..=3 if current == requested => 0,
+        _ => current,
+    };
+    let sidebar = overlay == 0;
+    Page {
+        overlay,
+        voice: sidebar && tab == 0,
+        effects: sidebar && tab == 1,
+        matrix: sidebar && tab == 2,
+        advanced: sidebar && tab == 3,
+        sidebar,
+    }
+}
+
 #[repr(C)]
 struct Frame {
     viewport: Rect,
@@ -97,18 +129,20 @@ extern "C" fn aurixon_editor_fit(
         (width as f32 * display_scale).ceil() as i32,
         (height as f32 * display_scale).ceil() as i32,
     );
+    // The host supplies logical pixels. All output rectangles (including the
+    // letterbox margins) and the skin scale use the physical viewport.
     let width_ratio = width as f32 / reference_width as f32;
     let height_ratio = height as f32 / reference_height as f32;
     let tolerance = 1.0 / reference_height as f32;
     let mut scale = width_ratio * display_scale;
     let mut content = rect(0, 0, viewport.width, viewport.height);
     if width_ratio > height_ratio + tolerance {
-        scale = height_ratio;
-        content.width = (height_ratio * reference_width as f32 * display_scale) as i32;
-        content.x = (width - content.width) / 2;
+        scale = height_ratio * display_scale;
+        content.width = (scale * reference_width as f32).round() as i32;
+        content.x = (viewport.width - content.width) / 2;
     } else if height_ratio > width_ratio + tolerance {
-        content.height = (scale * reference_height as f32 * display_scale) as i32;
-        content.y = (height - content.height) / 2;
+        content.height = (scale * reference_height as f32).round() as i32;
+        content.y = (viewport.height - content.height) / 2;
     }
     Frame {
         viewport,
@@ -183,7 +217,7 @@ extern "C" fn aurixon_editor_panels(frame: &Frame, metrics: Metrics) -> Panels {
             modulation_right - keyboard_x,
             keyboard_height,
         ),
-        browser: rect(rack_x, body_y, width - rack_x, body_height),
+        browser: rect(rack_x, body_y, x + width - rack_x, body_height),
     }
 }
 
@@ -353,6 +387,61 @@ mod tests {
         assert_eq!(panels.keyboard.x, panels.wheels.x + panels.wheels.width);
         assert_eq!(panels.browser.x, panels.voice_rack.x);
         assert_eq!(panels.voices.y, panels.portamento.y);
+    }
+
+    #[test]
+    fn changing_libraries_never_reveals_an_old_rack_or_loses_the_active_tab() {
+        for tab in 0..4 {
+            let normal = aurixon_editor_page(tab, 0, -1, false);
+            for (i, active) in [normal.voice, normal.effects, normal.matrix, normal.advanced]
+                .iter()
+                .enumerate()
+            {
+                assert_eq!(*active, i as i32 == tab);
+            }
+            let mut current = 0;
+            for target in 1..=3 {
+                let page = aurixon_editor_page(tab, current, target, true);
+                assert_eq!(page.overlay, target);
+                assert!(
+                    !(page.voice || page.effects || page.matrix || page.advanced || page.sidebar)
+                );
+                if current > 0 {
+                    assert_eq!(aurixon_editor_page(tab, target, current, false), page);
+                }
+                assert_eq!(aurixon_editor_page(tab, target, target, false), normal);
+                assert_eq!(aurixon_editor_page(tab, target, 0, false), normal);
+                current = target;
+            }
+        }
+    }
+
+    #[test]
+    fn scaled_host_letterboxing_uses_device_pixels_once() {
+        for scale in [1.25, 1.5, 2.0] {
+            let wide = aurixon_editor_fit(1500, 820, scale, 1400, 820);
+            let tall = aurixon_editor_fit(1400, 900, scale, 1400, 820);
+            for frame in [wide, tall] {
+                let bounds = frame.content;
+                assert_eq!(frame.scale, scale);
+                assert_eq!(bounds.width, (1400.0 * scale) as i32);
+                assert_eq!(bounds.height, (820.0 * scale) as i32);
+                assert!((2 * bounds.x + bounds.width - frame.viewport.width).abs() <= 1);
+                assert!((2 * bounds.y + bounds.height - frame.viewport.height).abs() <= 1);
+                let metrics = Metrics {
+                    padding: 6,
+                    voice_padding: 12,
+                    modulation_button_width: 90,
+                    knob_section_height: 70,
+                };
+                let panels = aurixon_editor_panels(&frame, metrics);
+                assert_eq!(
+                    panels.browser.x + panels.browser.width,
+                    bounds.x + bounds.width
+                );
+                assert_eq!(panels.header.y, bounds.y);
+            }
+        }
     }
 
     #[test]
