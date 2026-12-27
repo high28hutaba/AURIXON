@@ -3,6 +3,7 @@ use super::{
     params::{key, Values},
     sources::{Sample, Table},
 };
+use crate::effects::{Rack, BLOCK};
 use serde_json::Value;
 use std::array::from_fn;
 
@@ -67,6 +68,7 @@ struct Envelope {
     rp: f32,
 }
 struct Channel {
+    destination: usize,
     on: usize,
     level: usize,
     pan: usize,
@@ -79,6 +81,7 @@ impl Channel {
     fn new(prefix: &str, track: &str) -> Self {
         let id = |s: &str| key(&format!("{prefix}_{s}"));
         Self {
+            destination: id("destination"),
             on: id("on"),
             level: id("level"),
             pan: id("pan"),
@@ -154,6 +157,8 @@ impl Default for Keys {
     }
 }
 pub struct Engine {
+    rack: Rack,
+    pub beats_per_second: f32,
     pub rate: f32,
     osc: [Osc; 5],
     smp: [Sampler; 5],
@@ -172,6 +177,8 @@ impl Engine {
     pub fn from_settings(doc: &Value) -> Self {
         let mut planner = realfft::RealFftPlanner::new();
         Self {
+            rack: Rack::load(doc),
+            beats_per_second: 2.,
             rate: 44100.,
             keys: Keys::default(),
             voices: [Voice::default(); 64],
@@ -209,6 +216,7 @@ impl Engine {
     }
     pub fn reset(&mut self) {
         self.voices.fill(Voice::default());
+        self.rack.reset();
         self.pedal.fill(false);
         self.bend.fill(0.);
     }
@@ -290,6 +298,20 @@ impl Engine {
         }
     }
     pub fn render(&mut self, v: &Values, l: &mut [f32], r: &mut [f32]) {
+        for (left, right) in l.chunks_mut(BLOCK).zip(r.chunks_mut(BLOCK)) {
+            self.block(v, left, right);
+        }
+    }
+    fn block(&mut self, v: &Values, l: &mut [f32], r: &mut [f32]) {
+        let mut direct = [[0.; 2]; BLOCK];
+        let osc_bus = self
+            .osc
+            .each_ref()
+            .map(|s| (v.get(s.c.destination) == 4.) as usize);
+        let sample_bus = self
+            .smp
+            .each_ref()
+            .map(|s| (v.get(s.c.destination) == 4.) as usize);
         let keys = &self.keys;
         if v.get(keys.bypass) >= 0.5 {
             self.voices.fill(Voice::default());
@@ -329,16 +351,17 @@ impl Engine {
                     s.sample.rate * ((s.c.pitch(v, pitch, 60.) - 60.) / 12.).exp2() / self.rate;
                 (step as f64, v.get(s.repeat) > 0.5, v.get(s.bounce) > 0.5)
             });
-            for (left, right) in l.iter_mut().zip(r.iter_mut()) {
+            for ((left, right), dry) in l.iter_mut().zip(r.iter_mut()).zip(&mut direct) {
                 voice.envelope(&env);
                 if !voice.active {
                     break;
                 }
-                let mut pair = [0.; 2];
+                let mut bus = [[0.; 2]; 2];
                 for i in 0..5 {
                     if osc_gains[i] != [0.; 2] {
                         let (step, level, frame) = steps[i];
                         if step < 0.5 {
+                            let pair = &mut bus[osc_bus[i]];
                             let x = self.osc[i].table.sample(frame, voice.phases[i], level);
                             pair[0] += x * osc_gains[i][0];
                             pair[1] += x * osc_gains[i][1];
@@ -346,6 +369,7 @@ impl Engine {
                         voice.phases[i] = (voice.phases[i] + step).fract();
                     }
                     if sample_gains[i] != [0.; 2] {
+                        let pair = &mut bus[sample_bus[i]];
                         let (step, repeat, bounce) = playback[i];
                         let x =
                             self.smp[i]
@@ -355,20 +379,42 @@ impl Engine {
                         pair[1] += x[1] * sample_gains[i][1];
                     }
                 }
-                let amp = volume * voice.level * velocity;
+                let amp = voice.level * velocity;
+                let [pair, bypass] = bus;
+                dry[0] += bypass[0] * amp;
+                dry[1] += bypass[1] * amp;
                 *left += pair[0] * amp;
                 *right += pair[1] * amp;
                 voice.age += 1. / self.rate as f64;
             }
         }
-        for x in l.iter_mut().chain(r) {
-            *x = x.clamp(-1., 1.)
+        self.rack.render(v, l, r, self.rate, self.beats_per_second);
+        for ((left, right), dry) in l.iter_mut().zip(r.iter_mut()).zip(&direct) {
+            *left = ((*left + dry[0]) * volume).clamp(-1., 1.);
+            *right = ((*right + dry[1]) * volume).clamp(-1., 1.);
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn direct_out_bypasses_effects() {
+        let render = |dest| {
+            let doc = serde_json::json!({"osc_1_destination":dest,"osc_1_on":1,"effect_slot_0":75,"gainfx_on":1,"gainfx_gain":-60});
+            let v = Values::default();
+            v.restore(&doc);
+            let mut engine = Engine::from_settings(&doc);
+            engine.note_on(&v, 0, 60, 0, 0.85);
+            let mut left = [0.; 511];
+            let mut right = left;
+            engine.render(&v, &mut left, &mut right);
+            left.iter().map(|x| x.abs()).fold(0f32, f32::max)
+        };
+        let direct = render(4);
+        assert!(direct > 0.001);
+        assert!(render(3) < direct * 0.002);
+    }
     #[test]
     fn pedal_releases_only_its_channel() {
         let v = Values::default();

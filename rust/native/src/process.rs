@@ -202,6 +202,13 @@ impl IAudioProcessorTrait for Processor {
             return kResultOk;
         };
         let Runtime { engine, commands } = &mut *runtime;
+        if let Some(ctx) = data.processContext.as_ref() {
+            if ctx.state & (ProcessContext_::StatesAndFlags_::kTempoValid as u32) != 0
+                && (1.0..=1000.).contains(&ctx.tempo)
+            {
+                engine.beats_per_second = ctx.tempo as f32 / 60.;
+            }
+        }
         commands.clear();
         let mut overflow = false;
         let mut push = |offset: i32, cmd: Command| {

@@ -2,19 +2,19 @@
 
 use std::slice;
 
-mod allpass;
-mod color;
+pub mod allpass;
+pub mod color;
 mod fft;
 mod host_process;
 pub mod host_value;
 mod midi;
 mod notes;
 mod oscillator;
-mod rack;
+pub mod rack;
 mod sampler;
 mod spectrum_display;
-mod starin;
-mod tone;
+pub mod starin;
+pub mod tone;
 mod ui_layout;
 
 // Match the engine's four-coefficient interpolation and accumulation order.

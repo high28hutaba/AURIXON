@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-2025, macos-15]
+        os: [ubuntu-22.04, windows-2025, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -64,6 +64,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then plugin="$plugin/Contents/x86_64-win/AURIXON.vst3"; fi
           if [[ "$RUNNER_OS" == Linux ]]; then host=(xvfb-run -a); fi
           "${host[@]}" python tests/desktop_vst3_smoke.py "$plugin"
+          "${host[@]}" python tests/native_rack.py "$plugin"
       - name: Store isolated test bundle
         shell: bash
         run: |

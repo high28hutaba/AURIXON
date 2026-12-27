@@ -9,11 +9,11 @@ const MAX_STAGES: usize = 50;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct AllpassSettings {
-    frequency: f32,
-    quality: f32,
-    stages: f32,
-    mix: f32,
-    sample_rate: f32,
+    pub frequency: f32,
+    pub quality: f32,
+    pub stages: f32,
+    pub mix: f32,
+    pub sample_rate: f32,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -65,7 +65,7 @@ pub struct AllpassPhase {
 }
 
 impl AllpassPhase {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             filters: [Stage::default(); MAX_STAGES],
             coeff: Coefficients::default(),

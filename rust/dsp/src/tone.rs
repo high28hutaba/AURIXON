@@ -70,7 +70,7 @@ pub struct FrequencyShifter {
 }
 
 impl FrequencyShifter {
-    fn new() -> Self {
+    pub fn new() -> Self {
         static TAPS: OnceLock<[f32; DELAY / 2]> = OnceLock::new();
         let taps = TAPS.get_or_init(|| {
             std::array::from_fn(|tap| {

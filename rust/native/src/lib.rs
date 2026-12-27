@@ -12,6 +12,7 @@ use std::{
 };
 use vst3::{uid, Class, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*};
 mod controller;
+mod effects;
 mod engine;
 mod params;
 mod process;

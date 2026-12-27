@@ -142,7 +142,7 @@ pub extern "C" fn aurixon_dsp_color_target_frequency(frequency: f32, mask: i32, 
 }
 
 impl ColorRetuner {
-    fn new() -> Self {
+    pub fn new() -> Self {
         static PLAN: OnceLock<Arc<dyn RealToComplex<f32>>> = OnceLock::new();
         let fft = PLAN
             .get_or_init(|| RealFftPlanner::new().plan_fft_forward(FFT_SIZE))

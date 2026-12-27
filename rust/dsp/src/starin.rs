@@ -24,19 +24,19 @@ const REVERSE_BEATS: [f32; 6] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0];
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct StarinSettings {
-    mix: f32,
-    grain_ms: f32,
-    spray: f32,
-    scatter: f32,
-    reverb: f32,
-    reverse: f32,
-    room_size: f32,
-    stereo: f32,
-    beats_per_second: f32,
-    sample_rate: f32,
-    grain_rate: i32,
-    reverse_length: i32,
-    granular: i32,
+    pub mix: f32,
+    pub grain_ms: f32,
+    pub spray: f32,
+    pub scatter: f32,
+    pub reverb: f32,
+    pub reverse: f32,
+    pub room_size: f32,
+    pub stereo: f32,
+    pub beats_per_second: f32,
+    pub sample_rate: f32,
+    pub grain_rate: i32,
+    pub reverse_length: i32,
+    pub granular: i32,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -192,7 +192,7 @@ pub struct Starin {
 }
 
 impl Starin {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             history: vec![[0.0; 2]; HISTORY].into_boxed_slice(),
             grains: [Grain::default(); 16],

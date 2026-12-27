@@ -24,13 +24,13 @@ extern "C" fn aurixon_effect_slot(kind: i32, instance: i32) -> i32 {
 
 #[repr(C)]
 #[derive(Debug, PartialEq)]
-struct Effect {
-    kind: i32,
-    instance: i32,
+pub struct Effect {
+    pub kind: i32,
+    pub instance: i32,
 }
 
 #[no_mangle]
-extern "C" fn aurixon_effect_for_slot(slot: i32) -> Effect {
+pub extern "C" fn aurixon_effect_for_slot(slot: i32) -> Effect {
     let index = slot - 1;
     if index < ORIGINAL_END {
         Effect {
