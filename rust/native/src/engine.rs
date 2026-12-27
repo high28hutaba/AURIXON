@@ -17,35 +17,59 @@ struct Voice {
     held: bool,
     age: f64,
     level: f32,
-    release: Option<(f64, f32)>,
+    release: Option<f64>,
     phases: [[f32; 16]; 5],
     positions: [f64; 5],
 }
 impl Voice {
     fn release(&mut self) {
         self.held = false;
-        self.release.get_or_insert((self.age, self.level));
+        self.release.get_or_insert(self.age);
     }
     fn envelope(&mut self, e: &Envelope) {
-        let t = self.age as f32 - e.delay;
-        if let Some((start, from)) = self.release {
-            let dt = (self.age - start) as f32;
-            if dt >= e.release {
-                self.level = 0.;
-                self.active = false;
-            } else {
-                self.level = from * (1. - curve(dt / e.release, e.rp));
-            }
-        } else if t < 0. {
-            self.level = 0.
-        } else if t < e.attack {
-            self.level = curve(t / e.attack, e.ap);
-        } else if t < e.attack + e.hold {
-            self.level = 1.
-        } else if t < e.attack + e.hold + e.decay {
-            self.level = 1. - (1. - e.sustain) * curve((t - e.attack - e.hold) / e.decay, e.dp);
+        self.active = self
+            .release
+            .map_or(true, |t| self.age - t < e.release as f64);
+        self.level = e.value(self);
+    }
+}
+impl Envelope {
+    fn new(v: &Values, ids: [usize; 9]) -> Self {
+        let [delay, attack, hold, decay, sustain, release, ap, dp, rp] = ids.map(|i| v.get(i));
+        Self {
+            delay: delay.powi(4),
+            attack: attack.powi(4),
+            hold: hold.powi(4),
+            decay: decay.powi(4),
+            sustain,
+            release: release.powi(4),
+            ap,
+            dp,
+            rp,
+        }
+    }
+    fn value(&self, voice: &Voice) -> f32 {
+        let held_until = voice.release.unwrap_or(voice.age);
+        let t = held_until as f32 - self.delay;
+        let level = if t < 0. {
+            0.
+        } else if t < self.attack {
+            curve(t / self.attack, self.ap)
+        } else if t < self.attack + self.hold {
+            1.
+        } else if t < self.attack + self.hold + self.decay {
+            1. - (1. - self.sustain) * curve((t - self.attack - self.hold) / self.decay, self.dp)
         } else {
-            self.level = e.sustain;
+            self.sustain
+        };
+        if voice.release.is_none() {
+            return level;
+        }
+        let dt = (voice.age - held_until) as f32;
+        if dt >= self.release {
+            0.
+        } else {
+            level * (1. - curve(dt / self.release, self.rp))
         }
     }
 }
@@ -66,6 +90,74 @@ struct Envelope {
     ap: f32,
     dp: f32,
     rp: f32,
+}
+// Matrix rows keep their original indices, including gaps and bypassed rows.
+// Resolve all control IDs while loading a patch, never during note rendering.
+struct LevelRoute {
+    env: usize,
+    target: usize,
+    ids: [usize; 5],
+    depth: f32,
+    right: f32,
+    bipolar: bool,
+    power: f32,
+}
+impl LevelRoute {
+    fn load(doc: &Value) -> Vec<Self> {
+        let Some(mods) = doc["modulations"].as_array() else {
+            return Vec::new();
+        };
+        let names = [
+            "osc_1_level",
+            "osc_2_level",
+            "osc_3_level",
+            "osc_4_level",
+            "osc_5_level",
+            "sample_level",
+            "sample_2_level",
+            "sample_3_level",
+            "sample_4_level",
+            "sample_5_level",
+        ];
+        mods.iter()
+            .take(64)
+            .enumerate()
+            .filter_map(|(i, m)| {
+                let env = m["source"]
+                    .as_str()?
+                    .strip_prefix("env_")?
+                    .parse::<usize>()
+                    .ok()?;
+                if !(1..=6).contains(&env) {
+                    return None;
+                }
+                let name = m["destination"].as_str()?;
+                let target = names.iter().position(|&n| n == name)?;
+                let ids = ["amount", "bypass", "bipolar", "power", "stereo"]
+                    .map(|s| key(&format!("modulation_{}_{s}", i + 1)));
+                Some(Self {
+                    env: env - 1,
+                    target,
+                    ids,
+                    depth: 0.,
+                    right: 1.,
+                    bipolar: false,
+                    power: 0.,
+                })
+            })
+            .collect()
+    }
+    fn update(&mut self, v: &Values) {
+        let [amount, bypass, bipolar, power, stereo] = self.ids.map(|i| v.get(i));
+        self.depth = if bypass >= 0.5 { 0. } else { amount };
+        self.bipolar = bipolar >= 0.5;
+        self.power = -power;
+        self.right = if stereo >= 0.5 { -1. } else { 1. };
+    }
+    fn delta(&self, value: f32) -> f32 {
+        let x = if self.bipolar { value * 2. - 1. } else { value };
+        curve(x.abs(), self.power).copysign(x) * self.depth * if self.bipolar { 0.5 } else { 1. }
+    }
 }
 struct Channel {
     destination: usize,
@@ -98,7 +190,7 @@ impl Channel {
             return [0.; 2];
         }
         let theta = (v.get(self.pan) + 1.) * std::f32::consts::FRAC_PI_4;
-        let gain = v.get(self.level).powi(2) * std::f32::consts::SQRT_2;
+        let gain = std::f32::consts::SQRT_2;
         [theta.cos() * gain, theta.sin() * gain]
     }
     fn pitch(&self, v: &Values, key: f32, root: f32) -> f32 {
@@ -121,7 +213,7 @@ struct Sampler {
     sample: Sample,
 }
 struct Keys {
-    env: [usize; 9],
+    env: [[usize; 9]; 6],
     poly: usize,
     stereo: usize,
     rotate: usize,
@@ -137,18 +229,20 @@ struct Keys {
 impl Default for Keys {
     fn default() -> Self {
         Self {
-            env: [
-                "delay",
-                "attack",
-                "hold",
-                "decay",
-                "sustain",
-                "release",
-                "attack_power",
-                "decay_power",
-                "release_power",
-            ]
-            .map(|s| key(&format!("env_1_{s}"))),
+            env: from_fn(|i| {
+                [
+                    "delay",
+                    "attack",
+                    "hold",
+                    "decay",
+                    "sustain",
+                    "release",
+                    "attack_power",
+                    "decay_power",
+                    "release_power",
+                ]
+                .map(|s| key(&format!("env_{}_{s}", i + 1)))
+            }),
             poly: key("polyphony"),
             stereo: key("stereo_routing"),
             rotate: key("stereo_mode"),
@@ -164,6 +258,7 @@ impl Default for Keys {
     }
 }
 pub struct Engine {
+    routes: Vec<LevelRoute>,
     rack: Rack,
     pub beats_per_second: f32,
     pub rate: f32,
@@ -184,6 +279,7 @@ impl Engine {
     pub fn from_settings(doc: &Value) -> Self {
         let mut planner = realfft::RealFftPlanner::new();
         Self {
+            routes: LevelRoute::load(doc),
             rack: Rack::load(doc),
             beats_per_second: 2.,
             rate: 44100.,
@@ -327,18 +423,15 @@ impl Engine {
             self.voices.fill(Voice::default());
             return;
         }
-        let [delay, attack, hold, decay, sustain, release, ap, dp, rp] = keys.env.map(|i| v.get(i));
-        let env = Envelope {
-            delay: delay.powi(4),
-            attack: attack.powi(4),
-            hold: hold.powi(4),
-            decay: decay.powi(4),
-            sustain,
-            release: release.powi(4),
-            ap,
-            dp,
-            rp,
-        };
+        let envelopes = keys.env.each_ref().map(|ids| Envelope::new(v, *ids));
+        let mut base = [0.; 10];
+        for i in 0..5 {
+            base[i] = v.get(self.osc[i].c.level);
+            base[5 + i] = v.get(self.smp[i].c.level);
+        }
+        for route in &mut self.routes {
+            route.update(v)
+        }
         let db = v.get(keys.volume).sqrt() - 80.;
         let volume = if db <= -80. {
             0.
@@ -379,17 +472,30 @@ impl Engine {
                 (step as f64, v.get(s.repeat) > 0.5, v.get(s.bounce) > 0.5)
             });
             for ((left, right), dry) in l.iter_mut().zip(r.iter_mut()).zip(&mut direct) {
-                voice.envelope(&env);
+                voice.envelope(&envelopes[0]);
                 if !voice.active {
                     break;
+                }
+                let mut levels = base.map(|x| [x, x]);
+                let mut evaluated = [None; 6];
+                for route in &self.routes {
+                    if route.depth == 0. {
+                        continue;
+                    }
+                    let signal = *evaluated[route.env]
+                        .get_or_insert_with(|| envelopes[route.env].value(voice));
+                    let delta = route.delta(signal);
+                    let pair = &mut levels[route.target];
+                    pair[0] += delta;
+                    pair[1] += delta * route.right;
                 }
                 let mut bus = [[0.; 2]; 2];
                 for i in 0..5 {
                     if osc_gains[i] != [0.; 2] {
                         let pair = &mut bus[osc_bus[i]];
                         let x = steps[i].next(&self.osc[i].table, &mut voice.phases[i]);
-                        pair[0] += x[0] * osc_gains[i][0];
-                        pair[1] += x[1] * osc_gains[i][1];
+                        pair[0] += x[0] * osc_gains[i][0] * levels[i][0].clamp(0., 1.).powi(2);
+                        pair[1] += x[1] * osc_gains[i][1] * levels[i][1].clamp(0., 1.).powi(2);
                     }
                     if sample_gains[i] != [0.; 2] {
                         let pair = &mut bus[sample_bus[i]];
@@ -398,8 +504,10 @@ impl Engine {
                             self.smp[i]
                                 .sample
                                 .next(&mut voice.positions[i], step, repeat, bounce);
-                        pair[0] += x[0] * sample_gains[i][0];
-                        pair[1] += x[1] * sample_gains[i][1];
+                        pair[0] +=
+                            x[0] * sample_gains[i][0] * levels[5 + i][0].clamp(0., 1.).powi(2);
+                        pair[1] +=
+                            x[1] * sample_gains[i][1] * levels[5 + i][1].clamp(0., 1.).powi(2);
                     }
                 }
                 let amp = voice.level * velocity;
@@ -422,6 +530,60 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn matrix_levels_obey_bypass_and_bipolar() {
+        let doc = serde_json::json!({"osc_1_on":1,"osc_1_level":0,"env_2_sustain":1,"modulation_3_amount":1,
+      "modulations":[{},{},{"source":"env_2","destination":"osc_1_level"}]});
+        let v = Values::default();
+        v.restore(&doc);
+        let mut engine = Engine::from_settings(&doc);
+        engine.note_on(&v, 0, 60, 1, 1.);
+        let mut render = || {
+            let mut l = [0.; 1024];
+            let mut r = l;
+            engine.render(&v, &mut l, &mut r);
+            l.iter().map(|x| x.abs()).fold(0., f32::max)
+        };
+        assert!(render() > 0.01);
+        v.set(key("modulation_3_bypass"), 1.);
+        assert_eq!(render(), 0.);
+        v.set(key("modulation_3_bypass"), 0.);
+        v.set(key("modulation_3_bipolar"), 1.);
+        assert!(render() > 0.01);
+    }
+    #[test]
+    fn all_factory_patches_sound() {
+        let mut count = 0;
+        for entry in std::fs::read_dir("../../factory/Presets").unwrap() {
+            let path = entry.unwrap().path();
+            if !path.extension().is_some_and(|e| e == "aurixon") {
+                continue;
+            }
+            let patch = crate::state::Patch::parse(&std::fs::read(&path).unwrap()).unwrap();
+            let settings = &patch.document["settings"];
+            let v = Values::default();
+            v.restore(settings);
+            let mut engine = Engine::from_settings(settings);
+            engine.rate = 48000.;
+            engine.note_on(&v, 0, 60, 1, 100. / 127.);
+            let mut peak = 0f32;
+            for i in 0..300 {
+                if i == 210 {
+                    engine.note_off(0, 60, 1)
+                }
+                let mut l = [0.; 128];
+                let mut r = l;
+                engine.render(&v, &mut l, &mut r);
+                for sample in l.iter().chain(&r) {
+                    assert!(sample.is_finite(), "{path:?}");
+                    peak = peak.max(sample.abs());
+                }
+            }
+            assert!(peak > 1e-4, "silent {path:?}");
+            count += 1;
+        }
+        assert!(count >= 14);
+    }
     #[test]
     fn direct_out_bypasses_effects() {
         let render = |dest| {

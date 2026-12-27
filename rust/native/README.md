@@ -20,11 +20,12 @@ Run the original project fixture in tests/desktop_reaper_project.lua in an isola
 python tests/desktop_reaper_state.py "$STOCK" "$CANDIDATE" "$FIXTURE/original.rpp" "$FIXTURE/original.chunk"
 python tests/native_phase_check.py "$STOCK" "$CANDIDATE" "$FIXTURE/original.chunk"
 python tests/native_rack.py "$CANDIDATE"
+python tests/native_bank.py "$CANDIDATE" "$STOCK"
 ```
 
 The fixed-phase check uses a single test tone to detect changes to level and waveform alignment. It overrides phase randomization and unison in memory. For the separate DAW check, use an isolated REAPER profile with only the candidate plug-in directory on the VST path, render a copy of original.rpp and check both channels and the note-off tail. Keep project files and audio local.
 
-Native processing currently covers Wave Source playback with stepped or linear frame selection, oscillator stacks, transpose snap, PCM sample playback and the eight newer rack types. The nine older rack effects, voice filters and unported modulation routes are retained as settings but do not yet process audio.
+Native processing currently covers Wave Source playback with stepped or linear frame selection, oscillator stacks, transpose snap, PCM sample playback, envelope modulation of oscillator and sample levels and the eight newer rack types. The nine older rack effects, voice filters and unported modulation routes are retained as settings but do not yet process audio.
 
 ## Theme conversion
 

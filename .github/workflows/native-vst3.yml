@@ -49,6 +49,12 @@ jobs:
               cargo build --locked --release --manifest-path "$manifest" --target x86_64-apple-darwin --target aarch64-apple-darwin
               lipo -create rust/native/target/{aarch64,x86_64}-apple-darwin/release/libaurixon_native.dylib -output "$bundle/MacOS/AURIXON"
               lipo "$bundle/MacOS/AURIXON" -verify_arch x86_64 arm64
+              for arch in arm64 x86_64; do
+                symbols=$(nm -arch "$arch" -gU "$bundle/MacOS/AURIXON")
+                for api in _bundleEntry _bundleExit _GetPluginFactory; do
+                  grep -q " $api$" <<< "$symbols"
+                done
+              done
               cp rust/native/Info.plist "$bundle/Info.plist"
               codesign --force --sign - stage/AURIXON.vst3
               codesign --verify --strict stage/AURIXON.vst3
@@ -65,6 +71,7 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then host=(xvfb-run -a python); fi
           "${host[@]}" tests/desktop_vst3_smoke.py "$plugin"
           "${host[@]}" tests/native_rack.py "$plugin"
+          "${host[@]}" tests/native_bank.py "$plugin"
       - name: Store isolated test bundle
         shell: bash
         run: |
