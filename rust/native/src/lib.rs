@@ -20,11 +20,14 @@ mod filters;
 mod keyboard;
 mod legacy;
 mod lfo;
+mod library;
 mod panel;
 mod params;
 mod process;
 mod skin;
 mod skin_keys;
+#[cfg(feature = "standalone")]
+pub mod standalone;
 mod state;
 mod unison;
 use controller::Controller;

@@ -19,7 +19,8 @@ struct Voice {
     level: f32,
     release: Option<f64>,
     phases: [[f32; 16]; 5],
-    positions: [f64; 5],
+    positions: [aurixon_dsp::Playback; 5],
+    smoothed: [f32; 8],
     filters: [crate::filters::Memory; 4],
 }
 impl Voice {
@@ -107,7 +108,9 @@ const FINE: usize = 20;
 const MASTER: usize = 21;
 const SF_LEVEL: usize = 22;
 const SF_POS: usize = 27;
-const AMOUNT: usize = 32;
+const SMP_POS: usize = 32;
+const FRAME: usize = 37;
+const AMOUNT: usize = 42;
 struct Route {
     source: Source,
     row: usize,
@@ -157,6 +160,16 @@ impl Route {
             "soundfont_3_position",
             "soundfont_4_position",
             "soundfont_5_position",
+            "sample_position",
+            "sample_2_position",
+            "sample_3_position",
+            "sample_4_position",
+            "sample_5_position",
+            "osc_1_wave_frame",
+            "osc_2_wave_frame",
+            "osc_3_wave_frame",
+            "osc_4_wave_frame",
+            "osc_5_wave_frame",
         ];
         let mut routes: Vec<Self> = mods
             .iter()
@@ -307,6 +320,8 @@ struct Osc {
 struct Sampler {
     c: Channel,
     position: usize,
+    auto_root: usize,
+    formant: usize,
     repeat: usize,
     bounce: usize,
     sample: Sample,
@@ -357,7 +372,7 @@ impl Default for Keys {
     }
 }
 pub struct Engine {
-    soundfonts: Vec<crate::soundfont::Slot>,
+    pub(crate) soundfonts: Vec<crate::soundfont::Slot>,
     routes: Vec<Route>,
     block_controls: Vec<Route>,
     keyboard: crate::keyboard::Keys,
@@ -418,6 +433,8 @@ impl Engine {
                 Sampler {
                     c: Channel::new(&p, "keytrack"),
                     position: key(&format!("{p}_position")),
+                    auto_root: key(&format!("{p}_auto_root")),
+                    formant: key(&format!("{p}_formant")),
                     repeat: key(&format!("{p}_loop")),
                     bounce: key(&format!("{p}_bounce")),
                     sample: Sample::load(if i == 0 {
@@ -500,7 +517,7 @@ impl Engine {
             positions: from_fn(|i| {
                 let s = &self.smp[i];
                 let p = v.get(s.position);
-                (p + (1. - p) * v.get(s.c.random) * random()) as f64 * s.sample.length()
+                s.sample.start(p + (1. - p) * v.get(s.c.random) * random())
             }),
             ..Voice::default()
         };
@@ -586,7 +603,7 @@ impl Engine {
         let lfos = self
             .lfos
             .each_ref()
-            .map(|l| l.reader(v, self.beats_per_second));
+            .map(|l| l.reader(v, self.beats_per_second, self.rate));
         let time = self.clock;
         self.clock += l.len() as f64 / self.rate as f64;
         let osc_bus = self
@@ -613,6 +630,7 @@ impl Engine {
         let mut base = [0.; AMOUNT];
         let mut banks: [Option<crate::soundfont::Controls>; 5] = from_fn(|_| None);
         let mut scan = [false; 5];
+        let mut scan_sample = [false; 5];
         for sf in &self.soundfonts {
             let i = sf.index;
             let c = sf.controls(v);
@@ -628,6 +646,12 @@ impl Engine {
             }
         }
         for i in 0..5 {
+            base[SMP_POS + i] = v.get(self.smp[i].position);
+            scan_sample[i] = base[SMP_POS + i] > 0.
+                || self
+                    .routes
+                    .iter()
+                    .any(|r| r.target == SMP_POS + i && v.get(r.ids[1]) < 0.5);
             base[i] = v.get(self.osc[i].c.level);
             base[5 + i] = v.get(self.smp[i].c.level);
         }
@@ -709,9 +733,20 @@ impl Engine {
                 }
             }
             let playback = self.smp.each_ref().map(|s| {
-                let step =
-                    s.sample.rate * ((s.c.pitch(v, pitch, 60.) - 60.) / 12.).exp2() / self.rate;
-                (step as f64, v.get(s.repeat) > 0.5, v.get(s.bounce) > 0.5)
+                let note = if let Some(root) = s.sample.root.filter(|_| v.get(s.auto_root) > 0.5) {
+                    crate::unison::snap(pitch, v.get(s.c.transpose), v.get(s.c.snap) as u32)
+                        + v.get(s.c.tune)
+                        - root
+                } else {
+                    s.c.pitch(v, pitch, 60.) - 60.
+                };
+                aurixon_dsp::PlayParams {
+                    step: s.sample.rate * (note / 12.).exp2() / self.rate,
+                    output_rate: self.rate,
+                    repeat: v.get(s.repeat) > 0.5,
+                    bounce: v.get(s.bounce) > 0.5,
+                    formant: v.get(s.formant) > 0.5,
+                }
             });
             let mut global_step = 1.;
             let mut last_pitch = [f32::NAN; 5];
@@ -735,7 +770,11 @@ impl Engine {
                             *evaluated[i].get_or_insert_with(|| envelopes[i].value(voice))
                         }
                         Source::Lfo(i) => *evaluated[i + 6].get_or_insert_with(|| {
-                            lfos[i].value(time + frame as f64 / self.rate as f64, voice.age)
+                            lfos[i].tick(
+                                time + frame as f64 / self.rate as f64,
+                                voice.age,
+                                &mut voice.smoothed[i],
+                            )
                         }),
                         Source::Macro(i) => v.get(i),
                     };
@@ -770,18 +809,22 @@ impl Engine {
                 for i in 0..5 {
                     if osc_gains[i] != [0.; 2] {
                         let pair = &mut bus[osc_bus[i]];
-                        let x = steps[i].next(&self.osc[i].table, &mut voice.phases[i]);
+                        let x = steps[i].next(
+                            &self.osc[i].table,
+                            &mut voice.phases[i],
+                            256. * levels[FRAME + i][0],
+                        );
                         pair[0] += x[0] * osc_gains[i][0] * levels[i][0].clamp(0., 1.).powi(2);
                         pair[1] += x[1] * osc_gains[i][1] * levels[i][1].clamp(0., 1.).powi(2);
                     }
                     if sample_gains[i] != [0.; 2] {
                         let pair = &mut bus[sample_bus[i]];
-                        let (step, repeat, bounce) = playback[i];
-                        let x = self.smp[i].sample.next(
+                        let mut params = playback[i];
+                        params.step *= global_step as f32;
+                        let x = self.smp[i].sample.next_frame(
                             &mut voice.positions[i],
-                            step * global_step,
-                            repeat,
-                            bounce,
+                            params,
+                            scan_sample[i].then_some(levels[SMP_POS + i][0]),
                         );
                         pair[0] +=
                             x[0] * sample_gains[i][0] * levels[5 + i][0].clamp(0., 1.).powi(2);
@@ -844,6 +887,14 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn modulation_targets_all_source_slots() {
+        let doc = serde_json::json!({"modulations":[{"source":"lfo_1","destination":"sample_position"},{"source":"lfo_2","destination":"sample_5_position"},{"source":"env_2","destination":"osc_5_wave_frame"}]});
+        let routes = Route::load(&doc, false);
+        for target in [SMP_POS, SMP_POS + 4, FRAME + 4] {
+            assert!(routes.iter().any(|r| r.target == target));
+        }
+    }
     #[test]
     fn macro_controls_shape_envelopes_and_effects_without_changing_saved_values() {
         let doc = serde_json::json!({"macro_control_1":0.5,"env_2_attack":0.0,"reverb_decay_time":0.0,

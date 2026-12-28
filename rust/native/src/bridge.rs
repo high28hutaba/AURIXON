@@ -13,6 +13,7 @@ use std::{
 use vst3::ComPtr;
 #[derive(Default)]
 pub struct Monitor {
+    pub instrument: OnceLock<Weak<crate::process::Instrument>>,
     pub key: AtomicI32,
     pub notes: [AtomicU64; 2],
     pub peaks: [AtomicU32; 2],

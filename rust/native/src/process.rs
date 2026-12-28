@@ -4,9 +4,13 @@ use engine::Engine;
 use params::{index, Values, MIDI};
 use state::Patch;
 
+use std::sync::Arc;
 pub struct Processor {
     pub(crate) link: bridge::Link,
-    values: Values,
+    instrument: Arc<Instrument>,
+}
+pub struct Instrument {
+    pub values: Arc<Values>,
     patch: Mutex<Patch>,
     audio: Mutex<Runtime>,
 }
@@ -25,9 +29,25 @@ struct Runtime {
 impl Processor {
     pub const CID: TUID = uid(0xABCDEF01, 0x9182FAEB, 0x41757278, 0x41757278);
     pub fn new() -> Self {
+        let instrument = Arc::new(Instrument::default());
+        let link = bridge::Link::default();
+        link.monitor
+            .instrument
+            .set(Arc::downgrade(&instrument))
+            .ok();
+        Self { link, instrument }
+    }
+}
+impl std::ops::Deref for Processor {
+    type Target = Instrument;
+    fn deref(&self) -> &Instrument {
+        &self.instrument
+    }
+}
+impl Default for Instrument {
+    fn default() -> Self {
         Self {
-            link: Default::default(),
-            values: Values::default(),
+            values: Arc::default(),
             patch: Mutex::new(Patch::default()),
             audio: Mutex::new(Runtime {
                 mouse: 0,
@@ -35,6 +55,52 @@ impl Processor {
                 commands: Vec::with_capacity(16384),
             }),
         }
+    }
+}
+// Audio data, bank parsing and FFT plans are prepared without holding a
+// processor lock. The discarded engine is destroyed by the calling UI thread.
+pub struct Prepared {
+    pub patch: Patch,
+    engine: Box<Engine>,
+}
+impl Prepared {
+    pub fn has_program(&self, slot: usize, program: usize) -> bool {
+        self.engine
+            .soundfonts
+            .iter()
+            .any(|s| s.index == slot && s.has_program(program))
+    }
+
+    pub fn new(patch: Patch) -> Self {
+        let engine = Box::new(Engine::from_settings(&patch.document["settings"]));
+        Self { patch, engine }
+    }
+}
+impl Instrument {
+    pub fn saved_as(&self, doc: &serde_json::Value) {
+        if let Ok(mut patch) = self.patch.lock() {
+            for field in ["preset_name", "author"] {
+                patch.document[field] = doc[field].clone();
+            }
+        }
+    }
+    pub fn install(&self, mut ready: Prepared) -> bool {
+        let values = Values::default();
+        values.restore(&ready.patch.document["settings"]);
+        let Ok(mut current) = self.patch.lock() else {
+            return false;
+        };
+        let Ok(mut audio) = self.audio.lock() else {
+            return false;
+        };
+        ready.engine.rate = audio.engine.rate;
+        ready.engine.beats_per_second = audio.engine.beats_per_second;
+        self.values.copy_from(&values);
+        audio.mouse = 0;
+        std::mem::swap(&mut audio.engine, &mut *ready.engine);
+        drop(audio);
+        *current = ready.patch;
+        true
     }
 }
 impl Class for Processor {
@@ -93,20 +159,12 @@ impl IComponentTrait for Processor {
         let Some(patch) = Patch::read(stream) else {
             return kResultFalse;
         };
-        let settings = &patch.document["settings"];
-        let mut engine = Engine::from_settings(settings);
-        let Ok(mut current) = self.patch.lock() else {
-            return kResultFalse;
-        };
-        let Ok(mut audio) = self.audio.lock() else {
-            return kResultFalse;
-        };
-        engine.rate = audio.engine.rate;
-        self.values.restore(settings);
-        std::mem::swap(&mut audio.engine, &mut engine);
-        drop(audio);
-        *current = patch;
-        kResultOk
+        let ready = Prepared::new(patch);
+        if self.install(ready) {
+            kResultOk
+        } else {
+            kResultFalse
+        }
     }
     unsafe fn getState(&self, stream: *mut IBStream) -> tresult {
         let Ok(doc) = self.patch.lock() else {
@@ -320,5 +378,57 @@ impl IAudioProcessorTrait for Processor {
             engine.reset();
         }
         kResultOk
+    }
+}
+
+#[cfg(feature = "standalone")]
+impl Instrument {
+    pub fn output(
+        &self,
+        monitor: &bridge::Monitor,
+        rate: f32,
+        events: impl Iterator<Item = [u8; 3]>,
+        overflow: bool,
+        l: &mut [f32],
+        r: &mut [f32],
+    ) {
+        l.fill(0.);
+        r.fill(0.);
+        let Ok(mut audio) = self.audio.try_lock() else {
+            return;
+        };
+        let Runtime { mouse, engine, .. } = &mut *audio;
+        engine.rate = rate;
+        let held = monitor.key.load(std::sync::atomic::Ordering::Relaxed);
+        if *mouse != held {
+            if *mouse > 0 {
+                engine.note_off(0, (*mouse - 1) as i16, i32::MAX);
+            }
+            if held > 0 {
+                engine.note_on(&self.values, 0, (held - 1) as i16, i32::MAX, 0.85);
+            }
+            *mouse = held;
+        }
+        for [status, n, v] in events {
+            let ch = (status & 15) as i16;
+            match status & 0xf0 {
+                0x90 if v > 0 => engine.note_on(&self.values, ch, n as i16, -1, v as f32 / 127.),
+                0x80 | 0x90 => engine.note_off(ch, n as i16, -1),
+                0xb0 => engine.control(ch as usize, n as usize, v as f32 / 127.),
+                0xe0 => engine.control(
+                    ch as usize,
+                    129,
+                    (n as u16 + 128 * v as u16) as f32 / 16384.,
+                ),
+                _ => {}
+            }
+        }
+        if overflow {
+            engine.reset();
+            *mouse = 0;
+        }
+        engine.render(&self.values, l, r);
+        monitor.publish(l, r);
+        engine.show_notes(monitor);
     }
 }

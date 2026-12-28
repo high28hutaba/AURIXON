@@ -147,12 +147,7 @@ fn path(doc: &Value) -> Option<PathBuf> {
         {
             return None;
         }
-        #[cfg(target_os = "windows")]
-        let home = dirs::document_dir()?.join("AURIXON");
-        #[cfg(target_os = "macos")]
-        let home = dirs::home_dir()?.join("Music/AURIXON");
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-        let home = dirs::data_local_dir()?.join("aurixon");
+        let home = crate::library::root()?;
         Some(home.join("User/Soundfonts").join(p))
     } else if p.is_absolute() && !p.to_string_lossy().replace('\\', "/").starts_with("//") {
         Some(p)
@@ -242,6 +237,13 @@ pub struct Controls {
     formant: bool,
 }
 impl Slot {
+    pub fn has_program(&self, p: usize) -> bool {
+        self.bank
+            .programs
+            .get(p)
+            .is_some_and(|p| !p.regions.is_empty())
+    }
+
     pub fn load_all(doc: &Value) -> Vec<Self> {
         let mut cache = HashMap::new();
         (0..5)
@@ -512,4 +514,17 @@ impl Slot {
         }
         out
     }
+}
+
+pub fn names(path: &std::path::Path) -> Vec<String> {
+    if path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("sfz"))
+    {
+        return vec![format!(
+            "0: {}",
+            path.file_stem().unwrap_or_default().to_string_lossy()
+        )];
+    }
+    sf2::names(path).unwrap_or_default()
 }

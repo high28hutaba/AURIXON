@@ -12,6 +12,7 @@ pub mod notes;
 mod oscillator;
 pub mod rack;
 mod sampler;
+pub use sampler::{PlayParams, Playback, StereoSample};
 mod spectrum_display;
 pub mod starin;
 pub mod tone;

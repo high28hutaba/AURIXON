@@ -105,11 +105,11 @@ impl Stack {
             p.level = ((p.step * 2048.).log2().ceil().clamp(0., 9.)) as usize;
         }
     }
-    pub fn next(&self, w: &Table, phases: &mut [f32; 16]) -> [f32; 2] {
+    pub fn next(&self, w: &Table, phases: &mut [f32; 16], offset: f32) -> [f32; 2] {
         let mut out = [0.; 2];
         for (i, p) in self.parts[..self.count].iter().enumerate() {
             if p.step < 0.5 {
-                let x = w.sample(p.frame, phases[i], p.level) * p.amp;
+                let x = w.sample((p.frame + offset).clamp(0., 256.), phases[i], p.level) * p.amp;
                 if i == 0 && self.count % 2 == 1 {
                     out = [x, x]
                 } else {

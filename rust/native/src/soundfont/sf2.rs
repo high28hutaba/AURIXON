@@ -211,3 +211,57 @@ fn preset_indices_precede_reserved_fields() {
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].get(41, -1), 3);
 }
+
+// The library index needs only the preset headers. Seek over sample chunks.
+pub(super) fn names(path: &Path) -> Option<Vec<String>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut head = [0u8; 12];
+    f.read_exact(&mut head).ok()?;
+    if &head[..4] != b"RIFF" || &head[8..] != b"sfbk" {
+        return None;
+    }
+    let mut at = 12u64;
+    let mut end = (8 + long(&head, 4)? as u64).min(f.metadata().ok()?.len());
+    let mut inside = false;
+    for _ in 0..4096 {
+        if at + 8 > end {
+            return None;
+        }
+        f.seek(SeekFrom::Start(at)).ok()?;
+        f.read_exact(&mut head[..8]).ok()?;
+        let n = long(&head, 4)? as u64;
+        at += 8;
+        if at + n > end {
+            return None;
+        }
+        if !inside && &head[..4] == b"LIST" && n >= 4 {
+            f.read_exact(&mut head[8..]).ok()?;
+            if &head[8..] == b"pdta" {
+                inside = true;
+                end = at + n;
+                at += 4;
+                continue;
+            }
+        } else if inside && &head[..4] == b"phdr" && n <= 38 * 16385 && n % 38 == 0 {
+            let mut data = vec![0u8; n as usize];
+            f.read_exact(&mut data).ok()?;
+            let mut list = vec![];
+            for h in data
+                .chunks_exact(38)
+                .take((n as usize / 38).saturating_sub(1))
+            {
+                let name = String::from_utf8_lossy(&h[..20]);
+                let pr = word(h, 20)?;
+                list.push((
+                    (word(h, 22)?, pr),
+                    format!("{pr}: {}", name.trim_end_matches(char::from(0)).trim()),
+                ));
+            }
+            list.sort_by_key(|p| p.0);
+            return Some(list.into_iter().map(|p| p.1).collect());
+        }
+        at += n + (n & 1);
+    }
+    None
+}

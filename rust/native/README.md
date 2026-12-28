@@ -1,10 +1,10 @@
-# AURIXON native VST3 test build
+# AURIXON native VST3 and standalone test builds
 
 This experimental target uses Rust throughout the plug-in, including the VST3 entry points. Use an isolated DAW profile and copies of projects. It registers with the same class ID as the production instrument. Do not install alongside the release or overwrite a working project.
 
 Build with `cargo build --locked --release --manifest-path rust/native/Cargo.toml` from the repository root. The native-vst3 workflow packages the module and renders a MIDI test signal on each platform.
 
-The parameter table follows the original Windows host enumeration and the internal parameter definitions in the desktop source. Order and numerical IDs matter even for repeated display names. State tests cover the factory presets and preservation of extra fields. Retaining settings does not imply equivalent audio. The development editor follows the 3.x Voice layout. Drag a knob vertically or right-click to reset it. Scroll the rack and use Add Module to add a voice source. Drop a theme onto the editor to preview its base colors. The preset browser, modulation editing, FX controls, Matrix and Advanced pages are incomplete. The SF2 and SFZ players restore local sample references from patch state. SFZ currently covers WAV data, key and velocity ranges, group inheritance, includes and a subset of the playback opcodes. External banks must be available locally. Full visual editing, modulation, synthesis and effects parity, standalone and AU are still in development.
+The parameter table follows the original Windows host enumeration and the internal parameter definitions in the desktop source. Order and numerical IDs matter even for repeated display names. State tests cover the factory presets and preservation of extra fields. Retaining settings does not imply equivalent audio. The development editor follows the 3.x Voice layout. Drag a knob vertically or right-click to reset it. Scroll the rack and use Add Module to add a voice source. Drop a theme onto the editor to preview its base colors. Click the preset title to browse, type to search, or drag a preset onto the editor. Source selectors browse their corresponding libraries. The Save dialog creates new presets under User/Presets and refuses to overwrite existing files. Bank changes from the editor need a host that connects the VST3 controller and processor in the same process. Modulation editing, FX controls, Matrix and Advanced pages are incomplete. The SF2 and SFZ players restore local sample references from patch state. SFZ currently covers WAV data, key and velocity ranges, group inheritance, includes and a subset of the playback opcodes. External banks must be available locally. Full visual editing, modulation, synthesis and effects parity, standalone and AU are still in development.
 
 The VST3 glue adapts helpers from the vst3 crate's gain example. See vst3-LICENSE-MIT.txt.
 
@@ -30,6 +30,12 @@ The keyboard test exercises the MIDI input, scale and chord expansion and arpegg
 The fixed-phase check uses a single test tone to detect changes to level and waveform alignment. It overrides phase randomization and unison in memory. For the separate DAW check, use an isolated REAPER profile with only the candidate plug-in directory on the VST path, render a copy of original.rpp and check both channels and the note-off tail. Keep project files and audio local.
 
 Native processing includes Wave Source playback, unison, transpose snap, PCM playback, per-voice filter routing and the 17 effect types across 136 slot IDs. The first nine effects have native implementations with differences from the desktop signal path. Reverb, modulation effects and alternate filter models are approximations. The LFO reader supports custom point shapes, tempo sync and host seeking. Matrix support includes envelope, macro and LFO routing to source levels, filter cutoff, pitch, master volume and other modulation depths. Unported routes are preserved as settings. Check the actual rendered levels and tails before using these builds. The original output ceiling is above digital full scale.
+
+## Rust standalone
+
+Build with `cargo build --locked --release --manifest-path rust/native/Cargo.toml --features standalone --bin AURIXON`. Linux development hosts also need the ALSA headers. Run the executable with `--self-test` for an offline note-on, stereo output and note-off check. Launching normally opens the default output device and available MIDI inputs. Start at low monitor levels. Audio device selection and settings persistence are still in development.
+
+The same 3.x-style panel and engine run in both targets. The standalone output is clamped at digital full scale. The native plug-in retains the desktop host ceiling. Sample playback uses the shared Rust scan, formant and root detection kernels. Position modulation and wave frame routes are active for all five slots. The reverb uses the sixteen-line feedback network, with remaining differences in parameter smoothing, sample-rate conversion and interpolation.
 
 ## Theme conversion
 

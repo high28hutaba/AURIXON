@@ -23,7 +23,7 @@ jobs:
           python-version: '3.11'
       - name: Install X11 development libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev xvfb
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libasound2-dev xvfb
       - name: Test DSP
         run: cargo test --locked --manifest-path rust/dsp/Cargo.toml
       - name: Test host ABI and project state
@@ -63,6 +63,29 @@ jobs:
               codesign --verify --strict stage/AURIXON.vst3
               ;;
           esac
+      - name: Build Rust standalone and test MIDI offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          build=(cargo build --locked --release --manifest-path rust/native/Cargo.toml --features standalone --bin AURIXON)
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            "${build[@]}" --target x86_64-apple-darwin --target aarch64-apple-darwin
+            app=stage/AURIXON.app/Contents
+            mkdir -p "$app/MacOS"
+            cp rust/native/Standalone.plist "$app/Info.plist"
+            exe="$app/MacOS/AURIXON"
+            lipo -create rust/native/target/{aarch64,x86_64}-apple-darwin/release/AURIXON -output "$exe"
+            lipo "$exe" -verify_arch x86_64 arm64
+            codesign --force --sign - stage/AURIXON.app
+            codesign --verify --strict stage/AURIXON.app
+          else
+            "${build[@]}"
+            suffix=""
+            if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
+            exe=stage/AURIXON$suffix
+            cp "rust/native/target/release/AURIXON$suffix" "$exe"
+          fi
+          "$exe" --self-test
       - name: Render MIDI via the host
         shell: bash
         run: |

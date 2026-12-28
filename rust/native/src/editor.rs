@@ -13,6 +13,7 @@ use vst3::ComPtr;
 pub type Host = Rc<RefCell<Option<ComPtr<IComponentHandler>>>>;
 #[derive(Clone, Copy)]
 pub enum Edit {
+    State,
     Begin(usize),
     Set(usize, f64),
     End(usize),
@@ -22,6 +23,12 @@ fn deliver(host: &Host, edit: Edit) {
     if let Some(h) = handler {
         unsafe {
             match edit {
+                Edit::State => {
+                    if let Some(ext) = h.cast::<IComponentHandler2>() {
+                        ext.setDirty(1);
+                    }
+                    h.restartComponent(RestartFlags_::kParamValuesChanged as i32)
+                }
                 Edit::Begin(i) => h.beginEdit(schema()[i].id),
                 Edit::Set(i, v) => h.performEdit(schema()[i].id, v),
                 Edit::End(i) => h.endEdit(schema()[i].id),
@@ -199,7 +206,9 @@ impl IPlugViewTrait for View {
             .with_parent(&parent)
             .with_size(size)
             .with_resizable(false);
-        match Window::create(settings, move |ctx| Canvas::new(ctx, values, tx, model)) {
+        match Window::create(settings, move |ctx| {
+            Canvas::new(ctx, values, Some(tx), model)
+        }) {
             Ok(w) if w.show().is_ok() => {
                 self.window.replace(Some(w));
                 kResultOk
@@ -265,14 +274,14 @@ struct Canvas {
     ctx: WindowContext,
     surface: RefCell<softbuffer::Surface<WindowContext, WindowContext>>,
     panel: RefCell<Panel>,
-    tx: Sender,
+    tx: Option<Sender>,
     _timer: TimerHandle,
 }
 impl Canvas {
     fn new(
         ctx: WindowContext,
         values: Arc<Values>,
-        tx: Sender,
+        tx: Option<Sender>,
         model: Arc<panel::Model>,
     ) -> Result<Self, HandlerError> {
         let d = softbuffer::Context::new(ctx.clone())?;
@@ -290,7 +299,9 @@ impl Canvas {
 impl Drop for Canvas {
     fn drop(&mut self) {
         if let Some(e) = self.panel.get_mut().release() {
-            self.tx.send(e)
+            if let Some(tx) = &self.tx {
+                tx.send(e)
+            }
         }
     }
 }
@@ -320,6 +331,12 @@ impl WindowHandler for Canvas {
         Ok(())
     }
     fn on_timer(&self, _: &TimerHandle) {
+        let loaded = self.panel.borrow_mut().finish_load();
+        if let Some(e) = loaded {
+            if let Some(tx) = &self.tx {
+                tx.send(e)
+            }
+        }
         if self.panel.borrow().changed() {
             self.ctx.request_redraw()
         }
@@ -328,6 +345,7 @@ impl WindowHandler for Canvas {
         let sz = self.ctx.size().physical;
         let mut p = self.panel.borrow_mut();
         let edits = match e {
+            Event::Keyboard(ref k) if p.input(k) => Vec::new(),
             Event::Window(WindowEvent::Unfocused | WindowEvent::WillClose) => {
                 p.release().into_iter().collect()
             }
@@ -345,19 +363,17 @@ impl WindowHandler for Canvas {
             }
             Event::Mouse(MouseEvent::DragDropped {
                 data: DropData::Files(files),
+                position,
                 ..
-            }) if files.len() == 1 && Panel::accepts(&files[0]) => {
-                if let Ok(f) = std::fs::File::open(&files[0]) {
-                    use std::io::Read;
-                    let mut buf = Vec::new();
-                    if f.take(2_097_153).read_to_end(&mut buf).is_ok()
-                        && buf.len() <= 2_097_152
-                        && p.skin(&buf)
-                    {
-                        drop(p);
-                        self.ctx.request_redraw();
-                        return EventStatus::AcceptDrop(DropEffect::Copy);
-                    }
+            }) if files.len() == 1 => {
+                if p.drop_file(
+                    &files[0],
+                    position.x as f32 * W as f32 / sz.width.max(1) as f32,
+                    position.y as f32 * H as f32 / sz.height.max(1) as f32,
+                ) {
+                    drop(p);
+                    self.ctx.request_redraw();
+                    return EventStatus::AcceptDrop(DropEffect::Copy);
                 }
                 return EventStatus::Ignored;
             }
@@ -386,11 +402,24 @@ impl WindowHandler for Canvas {
         let redraw = p.changed();
         drop(p);
         for e in edits {
-            self.tx.send(e)
+            if let Some(tx) = &self.tx {
+                tx.send(e)
+            }
         }
         if redraw {
             self.ctx.request_redraw()
         }
         EventStatus::Captured
     }
+}
+
+#[cfg(feature = "standalone")]
+pub fn desktop(values: Arc<Values>, model: Arc<panel::Model>) -> Result<(), baseview::Error> {
+    let settings = WindowSettings::new()
+        .with_title("AURIXON")
+        .with_size(dpi::LogicalSize::new(W as f64, H as f64))
+        .with_resizable(true);
+    let window = Window::create(settings, move |ctx| Canvas::new(ctx, values, None, model))?;
+    window.show()?;
+    window.run_until_closed()
 }

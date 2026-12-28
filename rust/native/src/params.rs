@@ -146,6 +146,12 @@ impl Default for Values {
     }
 }
 impl Values {
+    pub fn copy_from(&self, other: &Self) {
+        for (dst, src) in self.0.iter().zip(&other.0) {
+            dst.store(src.load(Relaxed), Relaxed);
+        }
+    }
+
     pub fn normalized(&self, i: usize) -> f64 {
         f64::from_bits(self.0[i].load(Relaxed))
     }

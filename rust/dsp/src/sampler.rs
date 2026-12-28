@@ -497,3 +497,132 @@ mod tests {
         assert_eq!(phases, [1.0; 4]);
     }
 }
+
+// Native host path. Share the scan and formant kernels with the 3.x
+// renderer, without constructing raw audio slices through the C ABI.
+#[derive(Clone, Copy, Default)]
+pub struct Playback {
+    lanes: [SampleLaneState; 2],
+    flags: u32,
+}
+pub struct StereoSample {
+    channels: [Vec<f32>; 2],
+    pub rate: f32,
+    pub root: Option<f32>,
+    len: usize,
+}
+#[derive(Clone, Copy)]
+pub struct PlayParams {
+    pub step: f32,
+    pub output_rate: f32,
+    pub repeat: bool,
+    pub bounce: bool,
+    pub formant: bool,
+}
+impl StereoSample {
+    pub fn new(left: Vec<f32>, right: Vec<f32>, rate: u32) -> Self {
+        let len = left.len();
+        let root = detect_root(&left, rate);
+        let pad = |mut samples: Vec<f32>| {
+            samples.insert(0, 0.);
+            samples.resize(len + 4, 0.);
+            samples
+        };
+        let right = if right.len() == len {
+            right
+        } else {
+            left.clone()
+        };
+        Self {
+            channels: [pad(left), pad(right)],
+            len,
+            root,
+            rate: rate as f32,
+        }
+    }
+    pub fn length(&self) -> f64 {
+        self.len as f64
+    }
+    pub fn preview(&self, x: f32) -> f32 {
+        self.channels[0][1 + (x.clamp(0., 1.) * self.len.saturating_sub(1) as f32) as usize]
+    }
+    pub fn start(&self, position: f32) -> Playback {
+        let pos = position.clamp(0., 1.) * self.len.saturating_sub(1) as f32;
+        Playback {
+            lanes: [SampleLaneState {
+                index: pos.floor(),
+                fraction: pos.fract(),
+                ..Default::default()
+            }; 2],
+            flags: 0,
+        }
+    }
+    pub fn next_frame(
+        &self,
+        state: &mut Playback,
+        p: PlayParams,
+        position: Option<f32>,
+    ) -> [f32; 2] {
+        if self.len == 0 {
+            return [0.; 2];
+        }
+        let mut flags = 0;
+        if p.repeat {
+            flags |= LOOP
+        }
+        if p.bounce {
+            flags |= BOUNCE
+        }
+        if position.is_some() {
+            flags |= SCAN
+        }
+        if self.root.is_some() {
+            flags |= ROOT_KNOWN;
+            if p.formant {
+                flags |= FORMANT
+            }
+        }
+        let block = SampleBlock {
+            frames: 1,
+            lanes: 2,
+            length: self.len as f32,
+            native_step: self.rate / p.output_rate,
+            period: self
+                .root
+                .map_or(1., |n| self.rate / (440. * ((n - 69.) / 12.).exp2())),
+            rate: p.output_rate,
+            flags: flags | state.flags,
+        };
+        let mut out = [[0.; 2]];
+        for (i, s) in state.lanes.iter_mut().enumerate() {
+            let b = &self.channels[i];
+            let lane = SampleLane {
+                buffer: b.as_ptr(),
+                len: b.len(),
+                position: position.unwrap_or(0.).clamp(0., 1.),
+                reduction: 1.,
+                from_step: p.step,
+                to_step: p.step,
+                from_pan: 1.,
+                to_pan: 1.,
+                reset_value: 0.,
+                reset_before: -1,
+            };
+            if position.is_some() {
+                scan(s, lane, block, i, b, &mut out);
+            } else if flags & FORMANT != 0 {
+                play::<2, true>(s, lane, block, i, b, &mut out);
+            } else if p.repeat || s.index < block.length {
+                play::<2, false>(s, lane, block, i, b, &mut out);
+            }
+        }
+        state.flags = if position.is_some() {
+            WAS_SCANNING
+        } else if flags & FORMANT != 0 {
+            WAS_FORMANT
+        } else {
+            0
+        };
+        out[0]
+    }
+}

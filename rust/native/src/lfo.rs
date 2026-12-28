@@ -3,7 +3,7 @@ use crate::legacy::cycles;
 use crate::params::{key, Values};
 use serde_json::Value;
 pub struct Lfo {
-    ids: [usize; 7],
+    ids: [usize; 9],
     points: Vec<[f32; 3]>,
     smooth: bool,
 }
@@ -15,6 +15,7 @@ pub struct Reader<'a> {
     delay: f64,
     fade: f64,
     mode: i32,
+    smooth_mix: Option<f32>,
 }
 impl Lfo {
     pub fn new(i: usize, doc: &Value) -> Self {
@@ -43,15 +44,25 @@ impl Lfo {
                 "delay_time",
                 "fade_time",
                 "sync_type",
+                "smooth_mode",
+                "smooth_time",
             ]
             .map(|s| key(&format!("lfo_{}_{s}", i + 1))),
             points,
             smooth: shape["smooth"].as_bool().unwrap_or(false),
         }
     }
-    pub fn reader(&self, v: &Values, bps: f32) -> Reader<'_> {
-        let [f, s, t, p, d, a, m] = self.ids.map(|i| v.get(i));
+    pub fn reader(&self, v: &Values, bps: f32, rate: f32) -> Reader<'_> {
+        let [f, s, t, p, d, a, m, smooth, duration] = self.ids.map(|i| v.get(i));
+        let half_life = 0.2 * duration.exp2();
         Reader {
+            smooth_mix: (smooth != 0.).then(|| {
+                if half_life > 0.0002 {
+                    1. - (-1. / (rate * half_life)).exp2()
+                } else {
+                    1.
+                }
+            }),
             shape: self,
             rate: cycles(f, s, t, bps) as f64,
             phase: p as f64,
@@ -84,6 +95,15 @@ impl Reader<'_> {
     pub fn synced(self) -> bool {
         self.mode == 1
     }
+    pub fn tick(self, time: f64, age: f64, previous: &mut f32) -> f32 {
+        let x = self.value(time, age);
+        if let Some(mix) = self.smooth_mix {
+            *previous += (x - *previous) * mix;
+            *previous
+        } else {
+            x
+        }
+    }
     pub fn value(self, time: f64, age: f64) -> f32 {
         if age < self.delay {
             return 0.;
@@ -104,6 +124,12 @@ impl Reader<'_> {
         } else {
             1.
         };
-        self.shape.at(phase as f32) * gain as f32
+        let x = self.shape.at(phase as f32);
+        if self.smooth_mix.is_none() && gain < 1. {
+            let initial = self.shape.at(self.phase as f32);
+            initial + (x - initial) * gain as f32
+        } else {
+            x
+        }
     }
 }

@@ -6,9 +6,20 @@ publish = false
 license = "GPL-3.0-or-later"
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib","rlib"]
+
+[[bin]]
+name = "AURIXON"
+path = "src/bin/standalone.rs"
+required-features = ["standalone"]
+
+[features]
+standalone = ["dep:cpal", "dep:midir"]
 
 [dependencies]
+cpal = { version = "=0.15.3", optional = true }
+midir = { version = "=0.10.1", optional = true }
+keyboard-types = "=0.8.3"
 hound = "3.5.1"
 baseview = "=0.4.2"
 raw-window-handle = "0.6.2"

@@ -22,7 +22,7 @@ impl IConnectionPointTrait for Controller {
     }
     unsafe fn notify(&self, m: *mut IMessage) -> tresult {
         if let Some(m) = bridge::lookup(m) {
-            *self.2.monitor.lock().unwrap() = m;
+            self.2.connect(m);
             kResultOk
         } else {
             kResultFalse

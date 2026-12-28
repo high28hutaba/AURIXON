@@ -9,6 +9,10 @@ use crate::{
     params::{key, schema, Values},
 };
 use serde_json::Value;
+#[path = "browser.rs"]
+mod browser;
+use crate::library::Kind;
+use browser::{Browser, Pick};
 use std::sync::{
     atomic::{AtomicU64, Ordering::*},
     Mutex,
@@ -37,6 +41,10 @@ pub struct Model {
     doc: Mutex<Arc<Value>>,
 }
 impl Model {
+    pub fn connect(&self, monitor: Arc<Monitor>) {
+        *self.monitor.lock().unwrap() = monitor;
+        self.revision.fetch_add(1, Release);
+    }
     pub fn restore(&self, d: Value) {
         *self.doc.lock().unwrap() = Arc::new(d);
         self.revision.fetch_add(1, Release);
@@ -360,6 +368,7 @@ impl PaintBox {
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
+    Pick(Pick),
     Tab(usize),
     Env(usize),
     Lfo(usize),
@@ -372,6 +381,7 @@ enum Action {
     Key(i32),
 }
 pub struct Panel {
+    browser: Browser,
     vals: Arc<Values>,
     model: Arc<Model>,
     monitor: Arc<Monitor>,
@@ -398,11 +408,7 @@ pub struct Panel {
 }
 impl Panel {
     pub fn accepts(file: &std::path::Path) -> bool {
-        file.extension().and_then(|s| s.to_str()).is_some_and(|s| {
-            ["aurixonskin", "vitaltheme", "vitalskin"]
-                .iter()
-                .any(|ext| s.eq_ignore_ascii_case(ext))
-        })
+        Kind::detect(file).is_some()
     }
     pub fn skin(&mut self, data: &[u8]) -> bool {
         let Ok(doc) = crate::skin::read(data) else {
@@ -435,6 +441,7 @@ impl Panel {
         let monitor = model.monitor.lock().unwrap().clone();
         Self {
             vals,
+            browser: Browser::default(),
             model,
             monitor,
             doc: Default::default(),
@@ -553,6 +560,11 @@ impl Panel {
             })
     }
     pub fn scroll(&mut self, y: f32) {
+        if self.browser.visible() {
+            self.browser.scroll(self.mouse.0, y);
+            self.dirty = true;
+            return;
+        }
         if self.adding {
             return;
         }
@@ -585,7 +597,7 @@ impl Panel {
     pub fn motion(&mut self, x: f32, y: f32) -> Vec<Edit> {
         let old = self.hit();
         self.mouse = (x, y);
-        if self.adding {
+        if self.adding || self.browser.visible() {
             self.dirty |= old != self.hit();
         }
         if self.pressed != 0 {
@@ -612,6 +624,7 @@ impl Panel {
         let mut edits: Vec<_> = self.release().into_iter().collect();
         self.dirty = true;
         match self.hit() {
+            Some(Action::Pick(p)) => self.pick(p),
             Some(Action::Tab(i)) => {
                 self.tab = i;
                 self.first = 0
@@ -720,6 +733,16 @@ impl Panel {
         self.bind(x, y - 20., w, 31., Action::Param(i));
     }
     fn header(&mut self) {
+        for (x, w, pick) in [
+            (497., 29., Pick::Open(Kind::Preset, -1)),
+            (526., 347., Pick::Open(Kind::Preset, 0)),
+            (873., 29., Pick::Open(Kind::Preset, 1)),
+            (906., 29., Pick::Save),
+            (936., 32., Pick::Menu),
+        ] {
+            self.bind(x, 7., w, 36., Action::Pick(pick));
+        }
+
         let b = &mut self.paint;
         let mut tab_hits = vec![];
         for (i, (title, x, w)) in [
@@ -968,10 +991,9 @@ impl Panel {
             }
         } else if !sf {
             let sample = self.sample.entry(i).or_insert_with(|| Sample::load(d));
-            let mut pos = 0.;
             for j in 0..267 {
-                let s = sample.next(&mut pos, sample.length() / 267., false, false);
-                points.push((326. + j as f32, y + 70. - s[0].clamp(-1., 1.) * 33.));
+                let s = sample.preview(j as f32 / 266.);
+                points.push((326. + j as f32, y + 70. - s.clamp(-1., 1.) * 33.));
             }
         }
         self.paint.round(326., y + 4., 266., 128., 7., GRAPH);
@@ -983,6 +1005,18 @@ impl Panel {
                 1.2,
                 MUTED,
             );
+        }
+        let kind = if sf {
+            Kind::Font(index)
+        } else if osc {
+            Kind::Table(index)
+        } else {
+            Kind::Sample(index)
+        };
+        self.bind(350., y + 4., 216., 25., Action::Pick(Pick::Open(kind, 0)));
+        if !sf {
+            self.bind(326., y + 4., 24., 25., Action::Pick(Pick::Open(kind, -1)));
+            self.bind(567., y + 4., 24., 25., Action::Pick(Pick::Open(kind, 1)));
         }
         if sf {
             if let Some(k) = id(&p("program")) {
@@ -1074,6 +1108,16 @@ impl Panel {
         }
     }
     fn modulation(&mut self) {
+        for (x, w, step) in [(1123., 26., -1), (1149., 210., 0), (1359., 28., 1)] {
+            self.bind(
+                x,
+                273.,
+                w,
+                22.,
+                Action::Pick(Pick::Open(Kind::Lfo(self.lfo - 1), step)),
+            );
+        }
+
         for (y, h, count, sel, label) in [
             (51., 213., 3, self.env, "ENV"),
             (268., 284., 4, self.lfo, "LFO"),
@@ -1603,6 +1647,7 @@ impl Panel {
                 TEXT,
             );
         }
+        self.overlay();
         &self.paint.pix
     }
 }

@@ -120,10 +120,12 @@ impl Table {
     }
 }
 
-#[derive(Default)]
-pub struct Sample {
-    data: Vec<[f32; 2]>,
-    pub rate: f32,
+pub struct Sample(aurixon_dsp::StereoSample);
+impl std::ops::Deref for Sample {
+    type Target = aurixon_dsp::StereoSample;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 impl Sample {
     pub fn load(doc: &Value) -> Self {
@@ -140,46 +142,11 @@ impl Sample {
         }
         let left = channel(&doc["samples"]);
         let right = channel(&doc["samples_stereo"]);
-        let data = left
-            .into_iter()
-            .enumerate()
-            .map(|(i, x)| [x, *right.get(i).unwrap_or(&x)])
-            .collect();
-        Self {
-            data,
-            rate: doc["sample_rate"]
-                .as_u64()
-                .unwrap_or(44100)
-                .clamp(1, 1536000) as f32,
-        }
-    }
-    pub fn length(&self) -> f64 {
-        self.data.len() as f64
-    }
-    pub fn next(&self, pos: &mut f64, step: f64, repeat: bool, bounce: bool) -> [f32; 2] {
-        let len = self.length();
-        if len == 0. {
-            return [0.; 2];
-        }
-        let period = if bounce { 2. * len } else { len };
-        if *pos >= period {
-            if !repeat {
-                return [0.; 2];
-            }
-            *pos %= period;
-        }
-        let x = if *pos < len {
-            *pos
-        } else {
-            (period - 1. - *pos).max(0.)
-        };
-        let i = x as usize;
-        let last = self.data.len() - 1;
-        let points = [i.saturating_sub(1), i, (i + 1).min(last), (i + 2).min(last)];
-        *pos += step;
-        std::array::from_fn(|ch| {
-            interpolate_four(points.map(|j| self.data[j][ch]), x.fract() as f32)
-        })
+        let rate = doc["sample_rate"]
+            .as_u64()
+            .unwrap_or(44100)
+            .clamp(1, 1536000) as u32;
+        Self(aurixon_dsp::StereoSample::new(left, right, rate))
     }
 }
 
@@ -187,6 +154,29 @@ impl Sample {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn sampler_scan_uses_position_in_both_directions() {
+        let sample = aurixon_dsp::StereoSample::new(
+            (0..48000).map(|x| x as f32 / 48000.).collect(),
+            vec![],
+            48000,
+        );
+        let mut state = sample.start(0.);
+        let params = aurixon_dsp::PlayParams {
+            step: 1.,
+            output_rate: 48000.,
+            bounce: false,
+            repeat: false,
+            formant: false,
+        };
+        for pos in [0.25, 0.85, 0.12] {
+            let mut frame = [0.; 2];
+            for _ in 0..2000 {
+                frame = sample.next_frame(&mut state, params, Some(pos))
+            }
+            assert!((frame[0] - pos).abs() < 0.04 && frame[0] == frame[1]);
+        }
+    }
     #[test]
     fn stepped_wave_source_and_normalization() {
         let frame = |position: i32, polarity: f32| {

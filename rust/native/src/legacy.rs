@@ -100,7 +100,10 @@ impl Lane {
         )
     }
 }
+#[path = "reverb.rs"]
+mod reverb;
 pub struct Fx {
+    room: Option<Box<reverb::Room>>,
     kind: i32,
     lanes: [Lane; 2],
     memory: Vec<[f32; 2]>,
@@ -117,13 +120,14 @@ pub fn create(kind: i32) -> (&'static str, &'static str, Fx) {
         5=>("filter_fx","cutoff resonance blend drive mix style",0),
         6=>("flanger","dry_wet feedback frequency sync tempo mod_depth center phase_offset",65536),
         7=>("phaser","dry_wet feedback frequency sync tempo mod_depth center phase_offset blend",0),
-        8=>("reverb","dry_wet decay_time size pre_low_cutoff pre_high_cutoff delay chorus_frequency chorus_amount high_shelf_cutoff high_shelf_gain low_shelf_cutoff low_shelf_gain",131072),
+        8=>("reverb","dry_wet decay_time size pre_low_cutoff pre_high_cutoff delay chorus_frequency chorus_amount high_shelf_cutoff high_shelf_gain low_shelf_cutoff low_shelf_gain",0),
         _=>unreachable!(),
     };
     (
         prefix,
         names,
         Fx {
+            room: (kind == 8).then(|| Box::new(reverb::Room::new())),
             kind,
             lanes: Default::default(),
             memory: vec![[0.; 2]; size],
@@ -134,6 +138,9 @@ pub fn create(kind: i32) -> (&'static str, &'static str, Fx) {
 }
 impl Fx {
     pub fn reset(&mut self) {
+        if let Some(r) = self.room.as_mut() {
+            r.reset()
+        }
         self.lanes = Default::default();
         self.memory.fill([0.; 2]);
         self.write = 0;
@@ -277,54 +284,7 @@ impl Fx {
                     }
                 }
             }
-            8 => {
-                // Four stereo delays with an orthogonal feedback matrix. Separate
-                // segments in a shared ring keep modulation and predelay independent.
-                let (wet, dry) = (g(0) * FRAC_PI_2).sin_cos();
-                let delay = (g(5) * rate).min(65534.);
-                let lens = [0.0297, 0.0371, 0.0411, 0.0437]
-                    .map(|t: f32| (t * rate * (g(2) * 2. + 0.25)).clamp(64., 16200.));
-                let gain = lens.map(|n| 0.001f32.powf(n / (rate * g(1).exp2())));
-                let coeff = [3, 4, 8, 10].map(|j| Coeff::new(hz(g(j)), SQRT_2, rate));
-                let delta = g(6).exp2() / rate;
-                let high = db(g(9));
-                let low = db(g(11));
-                for (x, y) in frames {
-                    let w = self.write;
-                    self.memory[65536 + w % 65536] = [x[0], x[1]];
-                    let mut out = [0.; 2];
-                    for (i, s) in self.lanes.iter_mut().enumerate() {
-                        let pre = tap(&self.memory[65536..], w % 65536, delay, i);
-                        let pre = s.filters[0].split(pre, coeff[0])[2];
-                        let pre = s.filters[1].split(pre, coeff[1])[0];
-                        let mut sum = 0.;
-                        let mut delays = [0.; 4];
-                        for j in 0..4 {
-                            let n = lens[j]
-                                + (TAU * (self.phase + j as f32 * 0.25)).sin() * g(7).powi(2) * 28.
-                                + i as f32 * 31.;
-                            let a = tap(&self.memory[16384 * j..16384 * (j + 1)], w % 16384, n, i);
-                            sum += a;
-                            delays[j] = a;
-                        }
-                        let h = s.filters[2].split(sum, coeff[2])[2];
-                        let l = s.filters[3].split(sum, coeff[3])[0];
-                        let damped = sum + h * (high - 1.) + l * (low - 1.);
-                        for j in 0..4 {
-                            let a = delays[j] - sum * 0.25 - damped * 0.25;
-                            self.memory[j * 16384 + w % 16384][i] =
-                                pre * 0.5 + (gain[j] * a).clamp(-8., 8.);
-                        }
-                        out[i] = (delays[0] - delays[1] + delays[2] - delays[3]) * 0.5;
-                    }
-                    for i in 0..2 {
-                        y[i] = x[i] * dry + wet * (out[i] * 0.85 + out[1 - i] * 0.15);
-                        y[i + 2] = y[i];
-                    }
-                    self.write = (w + 1) % 65536;
-                    self.phase = (self.phase + delta).fract();
-                }
-            }
+            8 => self.room.as_mut().unwrap().process(g, frames, rate),
             _ => {
                 let (wet, dry) = (g(0) * FRAC_PI_2).sin_cos();
                 let feedback = g(1).clamp(-0.999, 0.999);
