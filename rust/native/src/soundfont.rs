@@ -528,3 +528,66 @@ pub fn names(path: &std::path::Path) -> Vec<String> {
     }
     sf2::names(path).unwrap_or_default()
 }
+
+// Immutable bank data shared with the editor independently of the audio lock.
+#[derive(Clone)]
+pub struct Preview(Arc<Bank>);
+impl Slot {
+    pub fn preview(&self) -> Preview {
+        Preview(self.bank.clone())
+    }
+    pub fn cursor(&self, voice: usize) -> Option<(usize, f32)> {
+        let note = self.notes.get(voice)?;
+        let layer = note.layers[..note.len].iter().find(|l| !l.ended)?;
+        let region = &self.bank.programs[note.program].regions[layer.region];
+        Some((
+            layer.region,
+            ((layer.pos - region.start as f64) / (region.end - region.start).max(1) as f64)
+                .clamp(0., 1.) as f32,
+        ))
+    }
+}
+impl Preview {
+    pub fn next(&self, current: usize, step: i32) -> Option<usize> {
+        let len = self.0.programs.len() as i32;
+        (1..=len)
+            .map(|n| (current as i32 + n * step).rem_euclid(len) as usize)
+            .find(|&p| !self.0.programs[p].regions.is_empty())
+    }
+    pub fn shape(
+        &self,
+        program: usize,
+        active: Option<usize>,
+        key: i32,
+        points: &mut Vec<(f32, f32)>,
+        y: f32,
+    ) -> Option<String> {
+        let p = self.0.programs.get(program)?;
+        let region = active
+            .and_then(|i| p.regions.get(i))
+            .or_else(|| {
+                p.regions
+                    .iter()
+                    .find(|r| !r.release && (r.lo..=r.hi).contains(&key))
+            })
+            .or_else(|| p.regions.first())?;
+        let data = &self.0.data[region.pcm];
+        let len = region.end.checked_sub(region.start)?;
+        if len == 0 {
+            return None;
+        }
+        // Limit preview cost for long multisamples.
+        for i in 0..267 {
+            let mut peak = 0_f32;
+            for j in 0..16 {
+                let v =
+                    data.frame(region.start + ((i * 16 + j) * len / (267 * 16)).min(len - 1))[0];
+                if v.abs() > peak.abs() {
+                    peak = v
+                }
+            }
+            points.push((326. + i as f32, y + 70. - peak.clamp(-1., 1.) * 33.));
+        }
+        Some(format!("{program}: {}", p._name))
+    }
+}

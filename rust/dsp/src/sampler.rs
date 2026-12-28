@@ -520,6 +520,15 @@ pub struct PlayParams {
     pub formant: bool,
 }
 impl StereoSample {
+    pub fn cursor(&self, state: &Playback) -> Option<f32> {
+        let lane = &state.lanes[0];
+        if self.len == 0 || lane.index >= self.len as f32 {
+            return None;
+        }
+        let pos = lane.index / self.len as f32;
+        Some(if lane.bounced != 0 { 1. - pos } else { pos })
+    }
+
     pub fn new(left: Vec<f32>, right: Vec<f32>, rate: u32) -> Self {
         let len = left.len();
         let root = detect_root(&left, rate);

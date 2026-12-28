@@ -137,7 +137,12 @@ pub fn read(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     }
     Ok(data)
 }
-fn write_item(settings: &mut Value, key: &str, i: usize, item: Value) -> Result<(), String> {
+pub(crate) fn write_item(
+    settings: &mut Value,
+    key: &str,
+    i: usize,
+    item: Value,
+) -> Result<(), String> {
     let field = &mut settings[key];
     if field.is_null() {
         *field = json!([])

@@ -152,7 +152,7 @@ impl Browser {
     }
 }
 impl Panel {
-    fn snapshot(&self) -> Value {
+    pub(super) fn snapshot(&self) -> Value {
         let mut doc = if self.doc["settings"].is_object() {
             (*self.doc).clone()
         } else {

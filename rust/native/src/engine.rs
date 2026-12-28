@@ -338,6 +338,7 @@ struct Keys {
     wheel: usize,
     velocity: usize,
     amplitude: usize,
+    tempo: usize,
     bypass: usize,
 }
 impl Default for Keys {
@@ -367,6 +368,7 @@ impl Default for Keys {
             wheel: key("pitch_wheel"),
             velocity: key("velocity_track"),
             amplitude: key("voice_amplitude"),
+            tempo: key("beats_per_minute"),
             bypass: key("bypass"),
         }
     }
@@ -376,7 +378,7 @@ pub struct Engine {
     routes: Vec<Route>,
     block_controls: Vec<Route>,
     keyboard: crate::keyboard::Keys,
-    rack: Rack,
+    pub(crate) rack: Rack,
     pub beats_per_second: f32,
     pub rate: f32,
     osc: [Osc; 5],
@@ -384,8 +386,8 @@ pub struct Engine {
     keys: Keys,
     voices: Vec<Voice>,
     filters: [crate::filters::Ids; 4],
-    lfos: [crate::lfo::Lfo; 8],
-    clock: f64,
+    pub(crate) lfos: [crate::lfo::Lfo; 8],
+    pub(crate) clock: f64,
     pedal: [bool; 16],
     bend: [f32; 16],
     seed: u32,
@@ -404,7 +406,10 @@ impl Engine {
             soundfonts: crate::soundfont::Slot::load_all(doc),
             keyboard: Default::default(),
             rack: Rack::load(doc),
-            beats_per_second: 2.,
+            beats_per_second: doc["beats_per_minute"]
+                .as_f64()
+                .unwrap_or(2.)
+                .clamp(1. / 3., 5.) as f32,
             rate: 44100.,
             keys: Keys::default(),
             voices: vec![Voice::default(); 64],
@@ -447,6 +452,30 @@ impl Engine {
         }
     }
     pub fn show_notes(&self, m: &crate::bridge::Monitor) {
+        use std::sync::atomic::Ordering::{Relaxed, Release};
+        let mut count = [0usize; 10];
+        let mut publish = |i: usize, pos: f32| {
+            if count[i] < 32 {
+                m.heads[i][count[i]].store(pos.to_bits(), Relaxed);
+                count[i] += 1;
+            }
+        };
+        for (id, voice) in self.voices.iter().enumerate().filter(|(_, v)| v.active) {
+            for (i, s) in self.smp.iter().enumerate() {
+                if let Some(pos) = s.sample.cursor(&voice.positions[i]) {
+                    publish(i, pos);
+                }
+            }
+            for sf in &self.soundfonts {
+                if let Some((region, pos)) = sf.cursor(id) {
+                    publish(5 + sf.index, pos);
+                    m.regions[sf.index].store(region as u32, Relaxed);
+                }
+            }
+        }
+        for (i, n) in count.into_iter().enumerate() {
+            m.head_count[i].store(n as u32, Release);
+        }
         let mut bits = [0u64; 2];
         for v in &self.voices {
             if v.active && v.held && (0..128).contains(&v.key) {
@@ -457,13 +486,16 @@ impl Engine {
             v.store(b, std::sync::atomic::Ordering::Relaxed);
         }
     }
+    pub fn preset_tempo(&mut self, values: &Values) {
+        self.beats_per_second = values.get(self.keys.tempo);
+    }
     pub fn set_beat(&mut self, beat: f64) {
         self.clock = beat / self.beats_per_second as f64;
     }
     pub fn reset(&mut self) {
         self.voices.fill(Voice::default());
         self.rack.reset();
-        self.clock = 0.;
+        // Free-running sync time belongs to the host, not the voice pool.
         self.keyboard.reset();
         self.pedal.fill(false);
         self.bend.fill(0.);
@@ -684,7 +716,7 @@ impl Engine {
             if raw <= 0. {
                 0.
             } else {
-                crate::legacy::db(raw.sqrt() - 80.) * amplitude
+                crate::legacy::db(raw.sqrt() - 80.)
             }
         };
         let static_gain = master_gain(0.);
@@ -849,7 +881,8 @@ impl Engine {
                         }
                     }
                 }
-                let amp = voice.level * velocity;
+                // 3.x squares the entire voice control before the effect chain.
+                let amp = (voice.level * velocity * amplitude).powi(2);
                 filters.run(
                     &mut bus,
                     &mut voice.filters,
@@ -981,6 +1014,23 @@ mod tests {
         let direct = render(4);
         assert!(direct > 0.001);
         assert!(render(3) < direct * 0.002);
+    }
+    #[test]
+    fn voice_amplitude_precedes_the_rack_and_uses_the_squared_curve() {
+        let peak = |level: f32| {
+            let doc = serde_json::json!({"voice_amplitude":level,"osc_1_on":1,"osc_1_level":0.2,"env_1_attack":0.,"beats_per_minute":2.45});
+            let v = Values::default();
+            v.restore(&doc);
+            let mut engine = Engine::from_settings(&doc);
+            engine.preset_tempo(&v);
+            assert!((engine.beats_per_second - 2.45).abs() < 1e-5);
+            engine.note_on(&v, 0, 60, 1, 1.);
+            let mut left = [0.; 512];
+            engine.render(&v, &mut left, &mut [0.; 512]);
+            left.into_iter().map(f32::abs).fold(0., f32::max)
+        };
+        let full = peak(1.);
+        assert!(full > 0. && (peak(0.5) / full - 0.25).abs() < 0.0001);
     }
     #[test]
     fn pedal_releases_only_its_channel() {

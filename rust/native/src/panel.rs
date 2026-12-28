@@ -11,6 +11,10 @@ use crate::{
 use serde_json::Value;
 #[path = "browser.rs"]
 mod browser;
+#[path = "curve_editor.rs"]
+mod curve_editor;
+#[path = "fx_editor.rs"]
+mod fx_editor;
 use crate::library::Kind;
 use browser::{Browser, Pick};
 use std::sync::{
@@ -317,6 +321,55 @@ impl PaintBox {
         }
         self.text(s, x + 15., y + 13., w - 30., 11, TEXT);
     }
+    fn playback_icon(&mut self, id: usize, x: f32, y: f32, c: u32) {
+        let line = |brush: &mut Self, points: &[(f32, f32)]| {
+            brush.stroke(points.iter().map(|(a, b)| (x + a, y + b)), 3., c)
+        };
+        match id {
+            0 => {
+                for i in 0..4 {
+                    self.rect(x - 15. + 8. * i as f32, y - 9., 7., 18., c);
+                }
+                for i in 0..3 {
+                    self.rect(x - 10. + 8. * i as f32, y - 9., 5., 10., PAD);
+                }
+            }
+            1 => {
+                for sign in [-1., 1.] {
+                    let a = 8. * sign;
+                    line(self, &[(-15., a), (-9., a), (6., -a), (14., -a)]);
+                    line(self, &[(9., -a - 4.), (14., -a), (9., -a + 4.)]);
+                }
+            }
+            2 => {
+                line(
+                    self,
+                    &[(-13., -2.), (-13., 8.), (13., 8.), (13., -7.), (-3., -7.)],
+                );
+                line(self, &[(2., -11.), (-3., -7.), (2., -3.)]);
+            }
+            3 => {
+                line(self, &[(-14., 0.), (14., 0.)]);
+                for a in [-1., 1.] {
+                    line(self, &[(9. * a, -5.), (14. * a, 0.), (9. * a, 5.)]);
+                }
+            }
+            4 => self.stroke(
+                (0..=36).map(|i| (x + i as f32 - 18., y - 7. * (i as f32 * 0.31).sin())),
+                3.,
+                c,
+            ),
+            _ => {
+                self.dot(x, y, 12., c);
+                self.dot(x, y, 9., PAD);
+                self.dot(x, y, 3., c);
+                for a in [-1., 1.] {
+                    line(self, &[(15. * a, 0.), (9. * a, 0.)]);
+                    line(self, &[(0., 15. * a), (0., 9. * a)]);
+                }
+            }
+        }
+    }
     fn graph(&mut self, pts: &[(f32, f32)], bottom: f32, c: u32) {
         if pts.len() < 2 {
             return;
@@ -369,12 +422,15 @@ impl PaintBox {
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
     Pick(Pick),
+    Curve(usize),
+    Fx(fx_editor::Operation),
     Tab(usize),
     Env(usize),
     Lfo(usize),
     Rand(usize),
     Param(usize),
     Step(usize, i32),
+    Program(usize, usize, i32),
     Remove(usize),
     Add,
     Choose(usize),
@@ -382,6 +438,7 @@ enum Action {
 }
 pub struct Panel {
     browser: Browser,
+    curve: curve_editor::CurveEditor,
     vals: Arc<Values>,
     model: Arc<Model>,
     monitor: Arc<Monitor>,
@@ -442,6 +499,7 @@ impl Panel {
         Self {
             vals,
             browser: Browser::default(),
+            curve: Default::default(),
             model,
             monitor,
             doc: Default::default(),
@@ -592,11 +650,16 @@ impl Panel {
             self.monitor.key.store(0, Release);
             self.dirty = true
         }
-        self.drag.take().map(|(i, _, _)| Edit::End(i))
+        self.finish_curve()
+            .or_else(|| self.drag.take().map(|(i, _, _)| Edit::End(i)))
     }
     pub fn motion(&mut self, x: f32, y: f32) -> Vec<Edit> {
         let old = self.hit();
         self.mouse = (x, y);
+        if self.move_curve() {
+            self.dirty = true;
+            return vec![];
+        }
         if self.adding || self.browser.visible() {
             self.dirty |= old != self.hit();
         }
@@ -625,6 +688,7 @@ impl Panel {
         self.dirty = true;
         match self.hit() {
             Some(Action::Pick(p)) => self.pick(p),
+            Some(Action::Curve(i)) => edits.extend(self.curve_tool(i, right)),
             Some(Action::Tab(i)) => {
                 self.tab = i;
                 self.first = 0
@@ -632,12 +696,28 @@ impl Panel {
             Some(Action::Env(i)) => self.env = i,
             Some(Action::Lfo(i)) => self.lfo = i,
             Some(Action::Rand(i)) => self.random = i,
+            Some(Action::Fx(op)) => self.edit_fx(op, &mut edits),
             Some(Action::Add) => self.adding = true,
             Some(Action::Choose(i)) => self.toggle(i, true, &mut edits),
             Some(Action::Remove(i)) if right => self.toggle(i, false, &mut edits),
             Some(Action::Key(k)) => {
                 self.pressed = k + 1;
                 self.monitor.key.store(k + 1, Release);
+            }
+            Some(Action::Program(slot, i, step)) => {
+                let next = self
+                    .monitor
+                    .instrument
+                    .get()
+                    .and_then(|p| p.upgrade())
+                    .and_then(|inst| {
+                        inst.banks.lock().ok()?[slot]
+                            .as_ref()?
+                            .next(self.vals.get(i) as usize, step)
+                    });
+                if let Some(n) = next {
+                    self.set(schema()[i].name, n as f64, &mut edits);
+                }
             }
             Some(Action::Step(i, step)) => {
                 let p = &schema()[i];
@@ -958,7 +1038,7 @@ impl Panel {
         } else {
             &s["additional_samples"][index - 1]
         };
-        let title = d["name"]
+        let mut title = d["name"]
             .as_str()
             .or_else(|| {
                 d["path"]
@@ -989,7 +1069,30 @@ impl Panel {
                             * 29.,
                 ));
             }
-        } else if !sf {
+        } else if sf {
+            let preview = self
+                .monitor
+                .instrument
+                .get()
+                .and_then(|a| a.upgrade())
+                .and_then(|inst| inst.banks.lock().ok()?[index].clone());
+            if let Some(preview) = preview {
+                let program = key(&p("program"));
+                self.value(program);
+                let fixed = self.vals.get(key(&p("fixed_key"))) as i32;
+                let region = (self.monitor.head_count[5 + index].load(Acquire) > 0)
+                    .then(|| self.monitor.regions[index].load(Relaxed) as usize);
+                if let Some(name) = preview.shape(
+                    self.vals.get(program) as usize,
+                    region,
+                    if fixed >= 0 { fixed } else { 60 },
+                    &mut points,
+                    y,
+                ) {
+                    title = name
+                }
+            }
+        } else {
             let sample = self.sample.entry(i).or_insert_with(|| Sample::load(d));
             for j in 0..267 {
                 let s = sample.preview(j as f32 / 266.);
@@ -1020,12 +1123,20 @@ impl Panel {
         }
         if sf {
             if let Some(k) = id(&p("program")) {
-                self.bind(326., y + 4., 24., 24., Action::Step(k, -1));
-                self.bind(567., y + 4., 24., 24., Action::Step(k, 1));
-                self.number(&p("program"), 350., y + 75., 215., "");
+                self.bind(326., y + 4., 24., 24., Action::Program(index, k, -1));
+                self.bind(567., y + 4., 24., 24., Action::Program(index, k, 1));
             }
-        } else {
+        }
+        if !points.is_empty() {
             self.paint.graph(&points, y + 70., PURPLE);
+        }
+        if !osc && active {
+            let source = index + if sf { 5 } else { 0 };
+            let count = self.monitor.head_count[source].load(Acquire) as usize;
+            for marker in self.monitor.heads[source].iter().take(count) {
+                let x = 326. + 265. * f32::from_bits(marker.load(Relaxed));
+                self.paint.rect(x, y + 31., 1.4, 78., TEXT);
+            }
         }
         if osc {
             self.paint.text("2D", 329., y + 122., 27., 14, TEXT);
@@ -1079,30 +1190,39 @@ impl Panel {
             self.dial(&p("level"), 624., y + 61., 18., "LEVEL", 54., PURPLE);
             self.dial(&p("pan"), 683., y + 61., 18., "PAN", 54., PURPLE);
             self.paint.round(721., y + 4., 128., 128., 5., PAD);
-            for (j, (k, label)) in [
-                ("keytrack", "KEY"),
-                ("random_phase", "RAND"),
-                ("loop", "LOOP"),
-                ("bounce", "PING"),
-                ("formant", "FORM"),
-                (if sf { "fixed_key" } else { "auto_root" }, "ROOT"),
+            let fixed = sf && self.vals.get(key(&p("fixed_key"))) >= 0.;
+            for (j, k) in [
+                "keytrack",
+                "random_phase",
+                "loop",
+                "bounce",
+                "formant",
+                if sf { "fixed_key" } else { "auto_root" },
             ]
-            .iter()
+            .into_iter()
             .enumerate()
             {
                 if let Some(q) = id(&p(k)) {
                     let n = self.value(q);
                     let x = 724. + (j % 2) as f32 * 62.;
                     let row = y + 7. + (j / 2) as f32 * 41.;
-                    self.paint.text(
-                        label,
-                        x,
-                        row + 24.,
-                        58.,
-                        12,
-                        if n > 0.5 { PURPLE } else { MUTED },
+                    let blocked = sf && !fixed && (j == 0 || j == 4);
+                    let active = if sf && j == 5 { fixed } else { n > 0.5 };
+                    self.paint.playback_icon(
+                        j,
+                        x + 29.,
+                        row + 20.,
+                        if blocked {
+                            0xbd5058
+                        } else if active {
+                            PURPLE
+                        } else {
+                            MUTED
+                        },
                     );
-                    self.bind(x, row, 58., 39., Action::Param(q));
+                    if !blocked {
+                        self.bind(x, row, 58., 39., Action::Param(q));
+                    }
                 }
             }
         }
@@ -1186,59 +1306,7 @@ impl Panel {
                 GREEN,
             );
         }
-        self.paint.round(950., 273., 58., 22., 10., PAD);
-        self.paint.text("OFF", 972., 288., 32., 10, TEXT);
-        self.paint.stroke([(956., 289.), (966., 279.)], 4., MUTED);
-        self.paint.round(1012., 273., 68., 22., 9., PAD);
-        self.paint.text("8    -    1", 1012., 289., 68., 14, TEXT);
-        self.paint.stroke(
-            [(1093., 289.), (1100., 289.), (1108., 279.), (1115., 279.)],
-            2.,
-            MUTED,
-        );
-        self.paint.round(1123., 273., 264., 22., 9., PAD);
-        let lfo = &self.doc["settings"]["lfos"][self.lfo - 1];
-        self.paint.text(
-            lfo["name"].as_str().unwrap_or("Triangle"),
-            1144.,
-            289.,
-            222.,
-            15,
-            TEXT,
-        );
-        for (x, k) in [(1133., 1.), (1377., -1.)] {
-            self.paint.stroke(
-                [(x + 6. * k, 279.), (x, 284.), (x + 6. * k, 289.)],
-                1.,
-                MUTED,
-            );
-        }
-        self.paint.round(950., 300., 437., 175., 8., GRAPH);
-        for j in 1..8 {
-            self.paint.rect(950. + 54.6 * j as f32, 300., 1., 175., PAD);
-        }
-        self.paint.rect(950., 387., 437., 1., PAD);
-        let mut points = vec![];
-        if let Some(xy) = lfo["points"].as_array() {
-            for p in xy.chunks_exact(2).take(1024) {
-                points.push((
-                    952. + 432. * p[0].as_f64().unwrap_or(0.).clamp(0., 1.) as f32,
-                    305. + 165. * p[1].as_f64().unwrap_or(0.).clamp(0., 1.) as f32,
-                ));
-            }
-        }
-        if points.len() < 2 {
-            points = vec![(952., 470.), (1168., 305.), (1384., 470.)]
-        }
-        self.paint.graph(&points, 474., GREEN);
-        for w in points.windows(2) {
-            self.paint
-                .dot((w[0].0 + w[1].0) * 0.5, (w[0].1 + w[1].1) * 0.5, 2.6, GREEN);
-        }
-        for (x, y) in points {
-            self.paint.dot(x, y, 4., GREEN);
-            self.paint.dot(x, y, 2., GRAPH);
-        }
+        self.plot_curve();
         self.paint.rect(950., 479., 437., 3., GRAPH);
         for (i, k) in ["smooth_time", "delay_time", "stereo"].iter().enumerate() {
             self.dial(
@@ -1471,61 +1539,6 @@ impl Panel {
             }
         }
     }
-    fn effects(&mut self) {
-        let fx = [
-            "chorus",
-            "compressor",
-            "delay",
-            "distortion",
-            "eq",
-            "filter_fx",
-            "flanger",
-            "phaser",
-            "reverb",
-            "shiftfx",
-            "colorfx",
-            "gainfx",
-            "drivefx",
-            "limitfx",
-            "grainfx",
-            "reversefx",
-            "allpassfx",
-        ];
-        let mut slots = vec![];
-        for j in 0..136 {
-            let val = self.doc["settings"][format!("effect_slot_{j}")]
-                .as_f64()
-                .unwrap_or(0.) as usize;
-            if val == 0 {
-                continue;
-            }
-            let slot = aurixon_dsp::rack::aurixon_effect_for_slot(val as i32);
-            if let Some(p) = fx.get(slot.kind as usize) {
-                slots.push(if slot.instance == 0 {
-                    p.to_string()
-                } else {
-                    format!("{p}_{}", slot.instance + 1)
-                });
-            }
-        }
-        self.paint.round(12., 51., 237., 719., 6., GRAPH);
-        self.paint.text("EFFECTS", 19., 77., 107., 16, TEXT);
-        self.selector("effect_chain_bypass", 126., 62., 112.);
-        self.number("effect_chain_mix", 38., 105., 162., "%");
-        self.first = self.first.min(slots.len().saturating_sub(5));
-        for (i, s) in slots.iter().enumerate().skip(self.first).take(5) {
-            let y = 51. + 144. * (i - self.first) as f32;
-            let c = [GREEN, PURPLE, YELLOW, SKY][i % 4];
-            self.paint.round(22., y + 69., 218., 33., 6., PAD);
-            self.paint.dot(38., y + 85., 5., c);
-            self.paint
-                .text(&s.to_uppercase(), 49., y + 90., 176., 13, TEXT);
-            self.card(s, &s.to_uppercase(), y, 258., 599., c);
-            if let Some(k) = id(&format!("{s}_on")) {
-                self.bind(22., y + 69., 218., 33., Action::Param(k));
-            }
-        }
-    }
     fn matrix(&mut self) {
         self.paint.round(163., 51., 692., 722., 4., GRAPH);
         self.paint.rect(163., 51., 692., 33., PAD);
@@ -1611,6 +1624,7 @@ impl Panel {
         let rev = self.model.revision.load(Acquire);
         if rev != self.revision {
             self.revision = rev;
+            self.curve = Default::default();
             self.doc = self.model.doc.lock().unwrap().clone();
             self.monitor = self.model.monitor.lock().unwrap().clone();
             self.wave.clear();

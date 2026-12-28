@@ -19,13 +19,14 @@ enum Unit {
     Texture(Box<Starin>, bool),
     Phase(Box<AllpassPhase>),
 }
-struct Slot {
+pub(crate) struct Slot {
+    id: i32,
     unit: Unit,
     on: usize,
     controls: Vec<usize>,
 }
 impl Slot {
-    fn from_id(id: i32) -> Option<Self> {
+    pub(crate) fn from_id(id: i32) -> Option<Self> {
         let spec = aurixon_effect_for_slot(id);
         let (prefix, names, unit) = match spec.kind {
             0..=8 => {
@@ -69,6 +70,7 @@ impl Slot {
         };
         let index = |suffix: &str| key(&format!("{name}_{suffix}"));
         Some(Self {
+            id,
             on: index("on"),
             controls: names.split_whitespace().map(index).collect(),
             unit,
@@ -204,6 +206,28 @@ pub struct Rack {
     mix: usize,
 }
 impl Rack {
+    // Called with preallocated storage and any new effect already constructed.
+    pub(crate) fn reorder(
+        &mut self,
+        before: &[i32],
+        order: &[i32],
+        next: &mut Vec<Slot>,
+        mut new: Option<Slot>,
+    ) -> bool {
+        if !self.slots.iter().map(|s| s.id).eq(before.iter().copied()) {
+            return false;
+        }
+        for &id in order {
+            if let Some(i) = self.slots.iter().position(|s| s.id == id) {
+                next.push(self.slots.swap_remove(i));
+            } else {
+                next.push(new.take().unwrap());
+            }
+        }
+        std::mem::swap(next, &mut self.slots);
+        true
+    }
+
     pub fn load(doc: &Value) -> Self {
         let mut used = [false; 137];
         let slots = (0..136)

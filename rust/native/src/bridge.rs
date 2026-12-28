@@ -17,6 +17,9 @@ pub struct Monitor {
     pub key: AtomicI32,
     pub notes: [AtomicU64; 2],
     pub peaks: [AtomicU32; 2],
+    pub regions: [AtomicU32; 5],
+    pub heads: [[AtomicU32; 32]; 10],
+    pub head_count: [AtomicU32; 10],
     pub trace: [AtomicU32; 32],
 }
 impl Monitor {

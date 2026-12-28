@@ -20,20 +20,9 @@ pub struct Reader<'a> {
 impl Lfo {
     pub fn new(i: usize, doc: &Value) -> Self {
         let shape = &doc["lfos"][i];
-        let mut points = Vec::new();
-        if let Some(xy) = shape["points"].as_array() {
-            for (j, p) in xy.chunks_exact(2).take(1024).enumerate() {
-                let pair = [
-                    p[0].as_f64().unwrap_or(0.).clamp(0., 1.) as f32,
-                    1. - p[1].as_f64().unwrap_or(0.).clamp(0., 1.) as f32,
-                    shape["powers"][j].as_f64().unwrap_or(0.).clamp(-20., 20.) as f32,
-                ];
-                points.push(pair);
-            }
-        }
-        points.sort_by(|a, b| a[0].total_cmp(&b[0]));
-        if points.len() < 2 {
-            points = vec![[0., 0., 0.], [0.5, 1., 0.], [1., 0., 0.]];
+        let mut points = points(shape);
+        for p in &mut points {
+            p[1] = 1. - p[1];
         }
         Self {
             ids: [
@@ -85,9 +74,7 @@ impl Lfo {
         if self.smooth {
             t = 0.5 - 0.5 * (std::f32::consts::PI * t).cos();
         }
-        if p.abs() > 0.01 {
-            t = (t * p).exp_m1() / p.exp_m1();
-        }
+        t = bend(t, p);
         y0 + (y1 - y0) * t
     }
 }
@@ -131,5 +118,30 @@ impl Reader<'_> {
         } else {
             x
         }
+    }
+}
+pub fn points(shape: &Value) -> Vec<[f32; 3]> {
+    let mut points = Vec::new();
+    if let Some(xy) = shape["points"].as_array() {
+        for (j, p) in xy.chunks_exact(2).take(1024).enumerate() {
+            let pair = [
+                p[0].as_f64().unwrap_or(0.).clamp(0., 1.) as f32,
+                p[1].as_f64().unwrap_or(0.).clamp(0., 1.) as f32,
+                shape["powers"][j].as_f64().unwrap_or(0.).clamp(-20., 20.) as f32,
+            ];
+            points.push(pair);
+        }
+    }
+    points.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    if points.len() < 2 {
+        points = vec![[0., 1., 0.], [0.5, 0., 0.], [1., 1., 0.]];
+    }
+    points
+}
+pub fn bend(t: f32, p: f32) -> f32 {
+    if p.abs() > 0.01 {
+        (t * p).exp_m1() / p.exp_m1()
+    } else {
+        t
     }
 }

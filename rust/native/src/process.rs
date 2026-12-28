@@ -12,6 +12,7 @@ pub struct Processor {
 pub struct Instrument {
     pub values: Arc<Values>,
     patch: Mutex<Patch>,
+    pub banks: Mutex<[Option<crate::soundfont::Preview>; 5]>,
     audio: Mutex<Runtime>,
 }
 #[derive(Clone, Copy)]
@@ -49,6 +50,7 @@ impl Default for Instrument {
         Self {
             values: Arc::default(),
             patch: Mutex::new(Patch::default()),
+            banks: Default::default(),
             audio: Mutex::new(Runtime {
                 mouse: 0,
                 engine: Engine::default(),
@@ -77,6 +79,65 @@ impl Prepared {
     }
 }
 impl Instrument {
+    pub(crate) fn edit_rack(
+        &self,
+        before: &[i32],
+        order: &[i32],
+        settings: &serde_json::Value,
+    ) -> bool {
+        let mut next = Vec::with_capacity(order.len());
+        let mut new = None;
+        for (i, &id) in order.iter().enumerate() {
+            if !(1..=136).contains(&id) || order[..i].contains(&id) {
+                return false;
+            }
+            if !before.contains(&id) {
+                if new.is_some() {
+                    return false;
+                }
+                new = crate::effects::Slot::from_id(id);
+                if new.is_none() {
+                    return false;
+                }
+            }
+        }
+        let Ok(mut patch) = self.patch.lock() else {
+            return false;
+        };
+        let Ok(mut audio) = self.audio.lock() else {
+            return false;
+        };
+        let changed = audio.engine.rack.reorder(before, order, &mut next, new);
+        drop(audio);
+        if changed {
+            for i in 0..136 {
+                let name = format!("effect_slot_{i}");
+                patch.document["settings"][&name] = settings[&name].clone();
+            }
+        }
+        changed
+    }
+    pub fn edit_curve(&self, slot: usize, settings: &serde_json::Value) -> bool {
+        let mut curve = crate::lfo::Lfo::new(slot, settings);
+        let Ok(mut patch) = self.patch.lock() else {
+            return false;
+        };
+        if crate::library::write_item(
+            &mut patch.document["settings"],
+            "lfos",
+            slot,
+            settings["lfos"][slot].clone(),
+        )
+        .is_err()
+        {
+            return false;
+        }
+        let Ok(mut audio) = self.audio.lock() else {
+            return false;
+        };
+        std::mem::swap(&mut audio.engine.lfos[slot], &mut curve);
+        true
+    }
     pub fn saved_as(&self, doc: &serde_json::Value) {
         if let Ok(mut patch) = self.patch.lock() {
             for field in ["preset_name", "author"] {
@@ -90,15 +151,21 @@ impl Instrument {
         let Ok(mut current) = self.patch.lock() else {
             return false;
         };
+        let mut banks: [Option<crate::soundfont::Preview>; 5] = Default::default();
+        for sf in &ready.engine.soundfonts {
+            banks[sf.index] = Some(sf.preview());
+        }
         let Ok(mut audio) = self.audio.lock() else {
             return false;
         };
         ready.engine.rate = audio.engine.rate;
-        ready.engine.beats_per_second = audio.engine.beats_per_second;
+        ready.engine.clock = audio.engine.clock;
+
         self.values.copy_from(&values);
         audio.mouse = 0;
         std::mem::swap(&mut audio.engine, &mut *ready.engine);
         drop(audio);
+        *self.banks.lock().unwrap() = banks;
         *current = ready.patch;
         true
     }
@@ -268,6 +335,7 @@ impl IAudioProcessorTrait for Processor {
             commands,
             mouse,
         } = &mut *runtime;
+        engine.preset_tempo(&self.values);
         if let Some(ctx) = data.processContext.as_ref() {
             if ctx.state & (ProcessContext_::StatesAndFlags_::kTempoValid as u32) != 0
                 && (1.0..=1000.).contains(&ctx.tempo)
@@ -399,6 +467,7 @@ impl Instrument {
         };
         let Runtime { mouse, engine, .. } = &mut *audio;
         engine.rate = rate;
+        engine.preset_tempo(&self.values);
         let held = monitor.key.load(std::sync::atomic::Ordering::Relaxed);
         if *mouse != held {
             if *mouse > 0 {
@@ -431,4 +500,17 @@ impl Instrument {
         monitor.publish(l, r);
         engine.show_notes(monitor);
     }
+}
+
+#[test]
+fn transport_survives_reset_and_patch_install() {
+    let inst = Instrument::default();
+    {
+        let mut audio = inst.audio.lock().unwrap();
+        audio.engine.clock = 0.14;
+        audio.engine.reset();
+        assert_eq!(audio.engine.clock, 0.14);
+    }
+    assert!(inst.install(Prepared::new(Patch::default())));
+    assert_eq!(inst.audio.lock().unwrap().engine.clock, 0.14);
 }
