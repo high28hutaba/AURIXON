@@ -105,7 +105,9 @@ const PITCH: usize = 14;
 const GLOBAL_PITCH: usize = 19;
 const FINE: usize = 20;
 const MASTER: usize = 21;
-const AMOUNT: usize = 22;
+const SF_LEVEL: usize = 22;
+const SF_POS: usize = 27;
+const AMOUNT: usize = 32;
 struct Route {
     source: Source,
     row: usize,
@@ -145,6 +147,16 @@ impl Route {
             "voice_transpose",
             "voice_tune",
             "volume",
+            "soundfont_level",
+            "soundfont_2_level",
+            "soundfont_3_level",
+            "soundfont_4_level",
+            "soundfont_5_level",
+            "soundfont_position",
+            "soundfont_2_position",
+            "soundfont_3_position",
+            "soundfont_4_position",
+            "soundfont_5_position",
         ];
         let mut routes: Vec<Self> = mods
             .iter()
@@ -321,6 +333,7 @@ impl Default for Keys {
     }
 }
 pub struct Engine {
+    soundfonts: Vec<crate::soundfont::Slot>,
     routes: Vec<Route>,
     keyboard: crate::keyboard::Keys,
     rack: Rack,
@@ -347,6 +360,7 @@ impl Engine {
         let mut planner = realfft::RealFftPlanner::new();
         Self {
             routes: Route::load(doc),
+            soundfonts: crate::soundfont::Slot::load_all(doc),
             keyboard: Default::default(),
             rack: Rack::load(doc),
             beats_per_second: 2.,
@@ -421,15 +435,19 @@ impl Engine {
             (self.seed >> 8) as f32 / 16777216.
         };
         let voices = &mut self.voices[..(v.get(self.keys.poly) as usize).clamp(1, 64)];
-        let target = voices
+        let (idx, target) = voices
             .iter_mut()
-            .min_by(|a, b| {
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
                 a.active
                     .cmp(&b.active)
                     .then(a.held.cmp(&b.held))
                     .then(b.age.total_cmp(&a.age))
             })
             .unwrap();
+        for s in &mut self.soundfonts {
+            s.start(v, idx, k, vel);
+        }
         *target = Voice {
             active: true,
             key: k,
@@ -548,7 +566,23 @@ impl Engine {
             return;
         }
         let envelopes = keys.env.each_ref().map(|ids| Envelope::new(v, *ids));
-        let mut base = [0.; MASTER + 1];
+        let mut base = [0.; AMOUNT];
+        let mut banks: [Option<crate::soundfont::Controls>; 5] = from_fn(|_| None);
+        let mut scan = [false; 5];
+        for sf in &self.soundfonts {
+            let i = sf.index;
+            let c = sf.controls(v);
+            base[SF_LEVEL + i] = c.level;
+            base[SF_POS + i] = c.position;
+            scan[i] = c.position > 0.
+                || self
+                    .routes
+                    .iter()
+                    .any(|r| r.target == SF_POS + i && v.get(r.ids[1]) < 0.5);
+            if c.enabled {
+                banks[i] = Some(c);
+            }
+        }
         for i in 0..5 {
             base[i] = v.get(self.osc[i].c.level);
             base[5 + i] = v.get(self.smp[i].c.level);
@@ -617,6 +651,11 @@ impl Engine {
             let pitch = voice.key as f32
                 + transpose
                 + (self.bend[voice.channel as usize] + v.get(keys.wheel)) * v.get(keys.bend);
+            for sf in &mut self.soundfonts {
+                if let Some(c) = &banks[sf.index] {
+                    sf.prepare(index, c, pitch, self.rate, voice.release, scan[sf.index]);
+                }
+            }
             let velocity = 1. + (voice.velocity - 1.) * v.get(keys.velocity);
             let mut steps = stacks;
             for (i, s) in self.osc.iter().enumerate() {
@@ -704,6 +743,23 @@ impl Engine {
                             x[0] * sample_gains[i][0] * levels[5 + i][0].clamp(0., 1.).powi(2);
                         pair[1] +=
                             x[1] * sample_gains[i][1] * levels[5 + i][1].clamp(0., 1.).powi(2);
+                    }
+                }
+                for sf in &mut self.soundfonts {
+                    let i = sf.index;
+                    if let Some(c) = &banks[i] {
+                        let x = sf.next(
+                            index,
+                            c,
+                            voice.age as f32,
+                            voice.release,
+                            scan[i].then_some(levels[SF_POS + i][0]),
+                            self.rate,
+                        );
+                        let pair = &mut bus[filters.bus(c.destination)];
+                        for ch in 0..2 {
+                            pair[ch] += x[ch] * levels[SF_LEVEL + i][ch].clamp(0., 1.).powi(2);
+                        }
                     }
                 }
                 let amp = voice.level * velocity;

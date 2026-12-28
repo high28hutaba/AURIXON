@@ -129,7 +129,7 @@ def check_conversion(plugin):
         print(f"Converted SFZ mappings rendered notes {list(peaks)}.")
 
 
-def check_note_modules(plugin):
+def check_note_modules(plugin, first_step=0.125):
     with TemporaryDirectory(prefix="aurixon-notes-") as temp:
         root = Path(temp)
         slots = ((60, 440), (64, 660), (67, 810))
@@ -156,7 +156,7 @@ def check_note_modules(plugin):
                  arp_1_shape=0, arp_1_octaves=0, arp_1_gate=0.8, **arp_keys)
         arp = plugin([([0x90, 60, 112], 0.0)], duration=0.52, sample_rate=RATE, num_channels=2, buffer_size=97)[0]
         for index, (_, expected) in enumerate(slots):
-            start = 0.15 + 0.125 * index
+            start = first_step + 0.025 + 0.125 * index
             segment = arp[int(start * RATE):int((start + 0.05) * RATE)]
             magnitudes = [magnitude(segment, frequency) for _, frequency in slots]
             assert np.argmax(magnitudes) == index and max(magnitudes) > 0.1, (expected, magnitudes)
@@ -164,6 +164,9 @@ def check_note_modules(plugin):
 
 
 if __name__ == "__main__":
+    immediate = "--immediate-arp" in sys.argv
+    if immediate:
+        sys.argv.remove("--immediate-arp")
     instrument = load_plugin(str(Path(sys.argv[1]).resolve()))
     if len(sys.argv) > 2:
         original = Path(sys.argv[2]).resolve()
@@ -172,4 +175,4 @@ if __name__ == "__main__":
         assert peak > 0.001, f"{original.name} did not produce audio ({peak:.6f})"
         print(f"{original.name}: MIDI 60 rendered with peak {peak:.4f}.")
     check_conversion(instrument)
-    check_note_modules(instrument)
+    check_note_modules(instrument, 0.0 if immediate else 0.125)

@@ -2,11 +2,12 @@
 use super::*;
 use params::{index, schema, Values, MIDI};
 use state::Patch;
-pub struct Controller(Values);
+use std::sync::Arc;
+pub struct Controller(Arc<Values>, editor::Host);
 impl Controller {
     pub const CID: TUID = uid(0xABCDEF01, 0x1234ABCD, 0x41757278, 0x41757278);
     pub fn new() -> Self {
-        Self(Values::default())
+        Self(Arc::default(), Default::default())
     }
 }
 impl Class for Controller {
@@ -105,10 +106,15 @@ impl IEditControllerTrait for Controller {
         self.0.set(i, n);
         kResultOk
     }
-    unsafe fn setComponentHandler(&self, _: *mut IComponentHandler) -> tresult {
+    unsafe fn setComponentHandler(&self, handler: *mut IComponentHandler) -> tresult {
+        self.1
+            .replace(ComRef::from_raw(handler).map(|h| h.to_com_ptr()));
         kResultOk
     }
-    unsafe fn createView(&self, _: *const c_char) -> *mut IPlugView {
-        ptr::null_mut()
+    unsafe fn createView(&self, name: *const c_char) -> *mut IPlugView {
+        if name.is_null() || std::ffi::CStr::from_ptr(name).to_bytes() != b"editor" {
+            return ptr::null_mut();
+        }
+        editor::View::create(self.0.clone(), self.1.clone())
     }
 }

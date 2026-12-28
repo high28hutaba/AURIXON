@@ -21,6 +21,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Install X11 development libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev xvfb
       - name: Test DSP
         run: cargo test --locked --manifest-path rust/dsp/Cargo.toml
       - name: Test host ABI and project state
@@ -73,6 +76,7 @@ jobs:
           "${host[@]}" tests/native_rack.py "$plugin"
           "${host[@]}" tests/native_keys.py "$plugin"
           "${host[@]}" tests/native_bank.py "$plugin"
+          "${host[@]}" tests/desktop_sfz_smoke.py "$plugin" --immediate-arp
       - name: Store isolated test bundle
         shell: bash
         run: |

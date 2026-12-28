@@ -12,12 +12,14 @@ use std::{
 };
 use vst3::{uid, Class, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*};
 mod controller;
+mod editor;
 mod effects;
 mod engine;
 mod filters;
 mod keyboard;
 mod legacy;
 mod lfo;
+mod panel;
 mod params;
 mod process;
 mod state;
@@ -233,4 +235,5 @@ impl IPluginFactory2Trait for Factory {
         kResultOk
     }
 }
+mod soundfont;
 mod sources;

@@ -4,7 +4,7 @@ This experimental target uses Rust throughout the plug-in, including the VST3 en
 
 Build with `cargo build --locked --release --manifest-path rust/native/Cargo.toml` from the repository root. The native-vst3 workflow packages the module and renders a MIDI test signal on each platform.
 
-The parameter table follows the original Windows host enumeration and the internal parameter definitions in the desktop source. Order and numerical IDs matter even for repeated display names. State tests cover the factory presets and preservation of extra fields. Retaining settings does not imply equivalent audio. The engine implements a subset of synthesis and uses the host's generic parameter editor. Full modulation, SoundFonts, effects parity, the custom editor, AU and standalone are still in development.
+The parameter table follows the original Windows host enumeration and the internal parameter definitions in the desktop source. Order and numerical IDs matter even for repeated display names. State tests cover the factory presets and preservation of extra fields. Retaining settings does not imply equivalent audio. The native editor has Voice, Effects, Motion and Global pages. Scroll over the module list, drag a control vertically or right-click to reset it. The SF2 and SFZ players restore local sample references from patch state. SFZ currently covers WAV data, key and velocity ranges, group inheritance, includes and a subset of the playback opcodes. External banks must be available locally. Full visual editing, modulation, synthesis and effects parity, standalone and AU are still in development.
 
 The VST3 glue adapts helpers from the vst3 crate's gain example. See vst3-LICENSE-MIT.txt.
 
