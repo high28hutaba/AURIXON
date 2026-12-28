@@ -4,14 +4,15 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use realfft::RealFftPlanner;
 use serde_json::Value;
 
+#[path = "file_wave.rs"]
+mod file_wave;
 const N: usize = 2048;
 #[derive(Clone, Copy, PartialEq, Default)]
 struct Morph(i32, f32, u32);
 struct Frame {
     spectrum: Vec<realfft::num_complex::Complex32>,
-    cached: [Option<Morph>; 10],
+
     position: f32,
-    levels: Vec<Vec<f32>>,
 }
 impl Frame {
     fn new(
@@ -27,30 +28,35 @@ impl Frame {
         if remove_dc {
             spectrum[0] = Default::default();
         }
-        Self {
-            position,
-            spectrum,
-            cached: [None; 10],
-            levels: vec![vec![0.; N]; 10],
-        }
+        Self { position, spectrum }
     }
+}
+// Reuse preallocated band-limited waves so importing a 257-frame bank
+// does not allocate ten full PCM buffers for every individual frame.
+struct Cache {
+    cached: [Option<(usize, Morph)>; 10],
+    levels: Vec<Vec<f32>>,
+}
+impl Cache {
     fn sample(
         &mut self,
+        frame: &Frame,
+        index: usize,
         phase: f32,
         level: usize,
         morph: Morph,
         work: &mut aurixon_dsp::SpectralWork,
     ) -> f32 {
-        if self.cached[level] != Some(morph) {
+        if self.cached[level] != Some((index, morph)) {
             work.render(
-                &self.spectrum,
+                &frame.spectrum,
                 morph.0,
                 morph.1,
                 morph.2,
                 N / 2 >> level,
                 &mut self.levels[level],
             );
-            self.cached[level] = Some(morph);
+            self.cached[level] = Some((index, morph));
         }
         let p = phase * N as f32;
         let i = p as usize;
@@ -67,6 +73,9 @@ impl Frame {
     }
 }
 pub struct Table {
+    cache: Vec<Cache>,
+    slots: Vec<usize>,
+    next: usize,
     morph: Morph,
     work: aurixon_dsp::SpectralWork,
     frames: Vec<Frame>,
@@ -79,7 +88,12 @@ impl Table {
         let stepped = component["interpolation_style"].as_i64() == Some(0);
         let remove_dc = doc["remove_all_dc"].as_bool().unwrap_or(true);
         let mut span = 0f32;
-        if let Some(keys) = doc["groups"][0]["components"][0]["keyframes"].as_array() {
+        if component["type"] == "Audio File Source" {
+            if let Some((waves, range)) = file_wave::read(component, planner, remove_dc) {
+                frames = waves;
+                span = range;
+            }
+        } else if let Some(keys) = component["keyframes"].as_array() {
             for frame in keys.iter().take(256) {
                 let Some(encoded) = frame["wave_data"].as_str() else {
                     continue;
@@ -124,6 +138,14 @@ impl Table {
             }
         }
         Self {
+            slots: vec![usize::MAX; frames.len()],
+            next: 0,
+            cache: (0..frames.len().min(16))
+                .map(|_| Cache {
+                    cached: [None; 10],
+                    levels: vec![vec![0.; N]; 10],
+                })
+                .collect(),
             frames,
             stepped,
             morph: Morph::default(),
@@ -137,14 +159,28 @@ impl Table {
             Morph(kind, amount, if kind == 6 { pattern } else { 0 })
         };
     }
+    fn slot(&mut self, index: usize) -> usize {
+        let old = self.slots[index];
+        if old != usize::MAX && self.next.wrapping_sub(old) <= self.cache.len() {
+            return old % self.cache.len();
+        }
+        self.slots[index] = self.next;
+        let slot = self.next % self.cache.len();
+        self.next = self.next.wrapping_add(1);
+        slot
+    }
     pub fn sample(&mut self, pos: f32, phase: f32, level: usize) -> f32 {
         let b = self.frames.partition_point(|f| f.position <= pos);
         let a = b.saturating_sub(1);
-        let x = self.frames[a].sample(phase, level, self.morph, &mut self.work);
-        if self.stepped || b >= self.frames.len() || a == b {
+        let first = self.slot(a);
+        let x =
+            self.cache[first].sample(&self.frames[a], a, phase, level, self.morph, &mut self.work);
+        if self.stepped || b >= self.frames.len() || a == b || pos == self.frames[a].position {
             return x;
         }
-        x + (self.frames[b].sample(phase, level, self.morph, &mut self.work) - x)
+        let other = self.slot(b);
+        x + (self.cache[other].sample(&self.frames[b], b, phase, level, self.morph, &mut self.work)
+            - x)
             * (pos - self.frames[a].position)
             / (self.frames[b].position - self.frames[a].position)
     }

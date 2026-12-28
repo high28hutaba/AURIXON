@@ -105,15 +105,27 @@ impl Stack {
             p.level = ((p.step * 2048.).log2().ceil().clamp(0., 9.)) as usize;
         }
     }
-    pub fn next(&self, w: &mut Table, phases: &mut [f32; 16], offset: f32) -> [f32; 2] {
+    pub fn next(
+        &self,
+        w: &mut Table,
+        phases: &mut [f32; 16],
+        offset: f32,
+        warp: aurixon_dsp::Warp,
+        signal: [f32; 2],
+    ) -> [f32; 2] {
         let mut out = [0.; 2];
         for (i, p) in self.parts[..self.count].iter().enumerate() {
             if p.step < 0.5 {
-                let x = w.sample((p.frame + offset).clamp(0., 256.), phases[i], p.level) * p.amp;
+                let channel = (i + self.count % 2) % 2;
+                let mut read = |lane: usize| {
+                    let (phase, gain) = warp.apply(phases[i], signal[lane]);
+                    w.sample((p.frame + offset).clamp(0., 256.), phase, p.level) * p.amp * gain
+                };
                 if i == 0 && self.count % 2 == 1 {
-                    out = [x, x]
+                    let x = read(0);
+                    out = [x, if signal[1] == signal[0] { x } else { read(1) }]
                 } else {
-                    out[(i + self.count % 2) % 2] += x
+                    out[channel] += read(channel);
                 }
             }
             phases[i] = (phases[i] + p.step).fract();

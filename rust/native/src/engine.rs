@@ -346,6 +346,7 @@ struct Osc {
     c: Channel,
     frame: usize,
     phase: usize,
+    warp: [usize; 6],
     morph: [usize; 3],
     table: Table,
 }
@@ -458,6 +459,15 @@ impl Engine {
                     c: Channel::new(&p, "midi_track"),
                     frame: key(&format!("{p}_wave_frame")),
                     phase: key(&format!("{p}_phase")),
+                    warp: [
+                        "distortion_type",
+                        "distortion_amount",
+                        "distortion_phase",
+                        "mod_source",
+                        "mod_soundfont",
+                        "mod_source_extra",
+                    ]
+                    .map(|k| key(&format!("{p}_{k}"))),
                     morph: [
                         "spectral_morph_type",
                         "spectral_morph_amount",
@@ -783,6 +793,38 @@ impl Engine {
             let [kind, amount, pattern] = osc.morph.map(|i| v.get(i));
             osc.table.morph(kind as i32, amount, pattern as u32);
         }
+        let mut sources = [15; 5];
+        let warps: [_; 5] = from_fn(|i| {
+            let [kind, amount, phase, osc, soundfont, extra] = self.osc[i].warp.map(|id| v.get(id));
+            sources[i] = match kind as i32 {
+                7 | 10 if (0.0..5.0).contains(&osc) && osc as usize != i => osc as usize,
+                7 | 10 => usize::from(i == 0),
+                8 | 11 => {
+                    if i < 2 {
+                        2
+                    } else {
+                        1
+                    }
+                }
+                9 | 12 if extra >= 6. => 10 + (extra as usize - 6).min(4),
+                9 | 12 if soundfont > 0.5 => 10,
+                9 | 12 if extra >= 1. => 5 + (extra as usize - 1).min(4),
+                9 | 12 => (osc as usize).clamp(5, 9),
+                _ => 15,
+            };
+            aurixon_dsp::Warp::new(kind as i32, amount, phase)
+        });
+        // Oscillators may reference higher numbered sources. Break a cycle
+        // deterministically with silence rather than feeding back stale audio.
+        let mut order = [0; 5];
+        let mut done = [false; 5];
+        for slot in &mut order {
+            let i = (0..5)
+                .find(|&i| !done[i] && (sources[i] >= 5 || done[sources[i]]))
+                .unwrap_or_else(|| done.iter().position(|&v| !v).unwrap());
+            *slot = i;
+            done[i] = true;
+        }
         let osc_gains = self.osc.each_ref().map(|s| s.c.gains(v));
         let stacks = self
             .osc
@@ -888,17 +930,8 @@ impl Engine {
                     }
                 }
                 let mut bus = [[0.; 2]; 7];
+                let mut raw = [[0.; 2]; 16];
                 for i in 0..5 {
-                    if osc_gains[i] != [0.; 2] {
-                        let pair = &mut bus[osc_bus[i]];
-                        let x = steps[i].next(
-                            &mut self.osc[i].table,
-                            &mut voice.phases[i],
-                            256. * levels[FRAME + i][0],
-                        );
-                        pair[0] += x[0] * osc_gains[i][0] * levels[i][0].clamp(0., 1.).powi(2);
-                        pair[1] += x[1] * osc_gains[i][1] * levels[i][1].clamp(0., 1.).powi(2);
-                    }
                     if sample_gains[i] != [0.; 2] {
                         let pair = &mut bus[sample_bus[i]];
                         let mut params = playback[i];
@@ -908,6 +941,7 @@ impl Engine {
                             params,
                             scan_sample[i].then_some(levels[SMP_POS + i][0]),
                         );
+                        raw[i + 5] = x;
                         pair[0] +=
                             x[0] * sample_gains[i][0] * levels[5 + i][0].clamp(0., 1.).powi(2);
                         pair[1] +=
@@ -925,10 +959,26 @@ impl Engine {
                             scan[i].then_some(levels[SF_POS + i][0]),
                             self.rate,
                         );
+                        raw[i + 10] = x;
                         let pair = &mut bus[filters.bus(c.destination)];
                         for ch in 0..2 {
                             pair[ch] += x[ch] * levels[SF_LEVEL + i][ch].clamp(0., 1.).powi(2);
                         }
+                    }
+                }
+                for i in order {
+                    if osc_gains[i] != [0.; 2] {
+                        let pair = &mut bus[osc_bus[i]];
+                        let x = steps[i].next(
+                            &mut self.osc[i].table,
+                            &mut voice.phases[i],
+                            256. * levels[FRAME + i][0],
+                            warps[i],
+                            raw[sources[i]],
+                        );
+                        raw[i] = x;
+                        pair[0] += x[0] * osc_gains[i][0] * levels[i][0].clamp(0., 1.).powi(2);
+                        pair[1] += x[1] * osc_gains[i][1] * levels[i][1].clamp(0., 1.).powi(2);
                     }
                 }
                 // 3.x squares the entire voice control before the effect chain.

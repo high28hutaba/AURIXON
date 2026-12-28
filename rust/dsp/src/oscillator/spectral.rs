@@ -26,14 +26,59 @@ fn inverse_waveform(work: &mut [f32], plan: &dyn ComplexToReal<f32>) {
     interleaved[SIZE..].fill(0.0);
 }
 
+// Generate the saved 3.x waveform phase and RAND AMP patterns using the
+// same MT19937 sequence. These tables are prepared outside the audio callback.
+pub fn waveform_noise(seed: u32, output: &mut [f32]) {
+    let mut state = [0u32; 624];
+    state[0] = seed;
+    for i in 1..624 {
+        let x = state[i - 1];
+        state[i] = (x ^ (x >> 30))
+            .wrapping_mul(1812433253)
+            .wrapping_add(i as u32);
+    }
+    for (i, value) in output.iter_mut().enumerate() {
+        let j = i % 624;
+        let pair = (state[j] & 0x80000000) | (state[(j + 1) % 624] & 0x7fffffff);
+        let mut x =
+            state[(j + 397) % 624] ^ (pair >> 1) ^ if pair & 1 != 0 { 0x9908b0df } else { 0 };
+        state[j] = x;
+        x ^= x >> 11;
+        x ^= (x << 7) & 0x9d2c5680;
+        x ^= (x << 15) & 0xefc60000;
+        x ^= x >> 18;
+        *value = x as f32 / 2147483648. - 1.;
+    }
+}
+#[test]
+fn reference_seed() {
+    let mut values = [0.; 3];
+    waveform_noise(5489, &mut values);
+    assert_eq!(
+        values,
+        [3499211612u32, 581869302, 3890346734].map(|n| n as f32 / 2147483648. - 1.)
+    );
+}
+fn patterns() -> &'static [Vec<f32>] {
+    static TABLES: std::sync::OnceLock<Vec<Vec<f32>>> = std::sync::OnceLock::new();
+    TABLES.get_or_init(|| {
+        (0..64)
+            .map(|i| {
+                let mut v = vec![0.; (RAND_STAGES + 1) * (HARMONICS + 1)];
+                waveform_noise(i + 4, &mut v);
+                v
+            })
+            .collect()
+    })
+}
+
 /// Preallocated scratch shared by the keyframes of a native oscillator.
 /// One job addresses one frame, so cross-frame time skew is handled separately.
 pub struct SpectralWork {
     amp: Vec<f32>,
     unit: Vec<f32>,
     phase: Vec<f32>,
-    pattern: u32,
-    random: Vec<f32>,
+    random: &'static [Vec<f32>],
     work: Vec<f32>,
 }
 impl Default for SpectralWork {
@@ -43,8 +88,7 @@ impl Default for SpectralWork {
             amp: vec![0.; SIZE + 8],
             unit: vec![0.; SIZE + 8],
             phase: vec![0.; SIZE + 8],
-            pattern: u32::MAX,
-            random: vec![0.; (RAND_STAGES + 1) * (HARMONICS + 1)],
+            random: patterns(),
             work: vec![0.; SIZE * 3],
         }
     }
@@ -62,16 +106,6 @@ impl SpectralWork {
         assert_eq!(bins.len(), HARMONICS);
         assert_eq!(wave.len(), SIZE);
         let pattern = pattern.min(63);
-        if shape == 6 && self.pattern != pattern {
-            let mut state = 0x49a65a91u32.wrapping_add(pattern);
-            for f in &mut self.random {
-                state ^= state << 13;
-                state ^= state >> 17;
-                state ^= state << 5;
-                *f = state as i32 as f32 / 2147483648.;
-            }
-            self.pattern = pattern;
-        }
         for (i, c) in bins.iter().enumerate() {
             let a = c.norm();
             self.amp[2 * i] = a;
@@ -112,7 +146,7 @@ impl SpectralWork {
                 normalized: &self.unit,
             },
             &self.phase,
-            &self.random,
+            &self.random[pattern as usize],
             &mut self.work,
         );
         self.work[2 * limit.min(HARMONICS - 1)..COMPLEX_FLOATS].fill(0.);

@@ -17,6 +17,8 @@ mod curve_editor;
 mod fx_editor;
 #[path = "matrix_editor.rs"]
 mod matrix_editor;
+#[path = "warp_menu.rs"]
+mod warp_menu;
 use crate::library::Kind;
 use browser::{Browser, Pick};
 use std::sync::{
@@ -427,6 +429,7 @@ enum Action {
     Curve(usize),
     Fx(fx_editor::Operation),
     Map(matrix_editor::Op),
+    Warp(warp_menu::Op),
     Tab(usize),
     Env(usize),
     Lfo(usize),
@@ -441,6 +444,7 @@ enum Action {
 }
 pub struct Panel {
     menu: Option<matrix_editor::Menu>,
+    warp_popup: Option<(usize, f32)>,
     browser: Browser,
     curve: curve_editor::CurveEditor,
     vals: Arc<Values>,
@@ -503,6 +507,7 @@ impl Panel {
         Self {
             vals,
             menu: None,
+            warp_popup: None,
             browser: Browser::default(),
             curve: Default::default(),
             model,
@@ -623,7 +628,7 @@ impl Panel {
             })
     }
     pub fn scroll(&mut self, y: f32) {
-        if self.menu.is_some() {
+        if self.warp_popup.is_some() || self.menu.is_some() {
             return;
         }
         if self.browser.visible() {
@@ -668,7 +673,8 @@ impl Panel {
             self.dirty = true;
             return vec![];
         }
-        if self.menu.is_some() || self.adding || self.browser.visible() {
+        if self.warp_popup.is_some() || self.menu.is_some() || self.adding || self.browser.visible()
+        {
             self.dirty |= old != self.hit();
         }
         if self.pressed != 0 {
@@ -704,6 +710,7 @@ impl Panel {
             Some(Action::Env(i)) => self.env = i,
             Some(Action::Lfo(i)) => self.lfo = i,
             Some(Action::Rand(i)) => self.random = i,
+            Some(Action::Warp(op)) => self.change_warp(op, &mut edits),
             Some(Action::Map(op)) => self.map_edit(op, &mut edits),
             Some(Action::Fx(op)) => self.edit_fx(op, &mut edits),
             Some(Action::Add) => self.adding = true,
@@ -1192,7 +1199,7 @@ impl Panel {
                 PURPLE,
             );
             self.selector(&p("spectral_morph_type"), 603., y + 114., 121.);
-            self.selector(&p("distortion_type"), 729., y + 114., 121.);
+            self.warp_selector(i, y + 114.);
         } else {
             self.paint.text("POSITION", 326., y + 125., 55., 10, TEXT);
             if let Some(k) = id(&p("position")) {
@@ -1642,6 +1649,7 @@ impl Panel {
         if rev != self.revision {
             self.revision = rev;
             self.menu = None;
+            self.warp_popup = None;
             self.curve = Default::default();
             self.doc = self.model.doc.lock().unwrap().clone();
             self.monitor = self.model.monitor.lock().unwrap().clone();
@@ -1681,6 +1689,7 @@ impl Panel {
         }
         self.overlay();
         self.map_overlay();
+        self.show_warp();
         &self.paint.pix
     }
 }

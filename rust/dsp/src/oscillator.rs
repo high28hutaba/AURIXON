@@ -5,7 +5,7 @@ use crate::{cubic_sum, cubic_weights};
 use std::slice;
 
 mod spectral;
-pub use spectral::SpectralWork;
+pub use spectral::{waveform_noise, SpectralWork};
 mod controls;
 
 #[cfg(target_arch = "x86_64")]
@@ -103,6 +103,58 @@ fn phase_fraction(phase: u32) -> f32 {
 
 const PHASE_RANGE: f32 = 4_294_967_296.0;
 const WARP_RM: i32 = 10;
+
+/// Scalar entry point for the same phase and amplitude transforms as the SIMD reader.
+#[derive(Default, Copy, Clone)]
+pub struct Warp {
+    kind: i32,
+    shift: i32,
+    depth: f32,
+}
+impl Warp {
+    pub fn new(kind: i32, amount: f32, phase: f32) -> Self {
+        let mut depth = [amount.clamp(0., 1.)];
+        controls::scale_track(&mut depth, 1, kind, false, false);
+        let shift = if (1..=6).contains(&kind) {
+            phase_int((phase - 0.5) * PHASE_RANGE)
+        } else {
+            0
+        };
+        Self {
+            kind,
+            shift,
+            depth: depth[0],
+        }
+    }
+    #[inline]
+    pub fn apply(self, phase: f32, signal: f32) -> (f32, f32) {
+        if self.kind == 0 {
+            return (phase, 1.);
+        }
+        let original = (phase * PHASE_RANGE) as u32 as i32;
+        let warped = warp_phase(self.kind, original, self.shift, self.depth, signal);
+        let gain = warp_window(self.kind, original, warped, self.depth, signal);
+        (
+            warped.wrapping_add(self.shift) as u32 as f32 / PHASE_RANGE,
+            gain,
+        )
+    }
+}
+#[test]
+fn native_phase_and_ring_inputs() {
+    assert_eq!(Warp::new(0, 1., 0.5).apply(0.3, 0.), (0.3, 1.));
+    assert_eq!(Warp::new(10, 1., 0.5).apply(0.25, -0.6), (0.25, -0.6));
+    assert_ne!(Warp::new(8, 0.5, 0.5).apply(0.25, 0.5).0, 0.25);
+    for shape in 1..=12 {
+        for amount in [0., 0.5, 1.] {
+            let warp = Warp::new(shape, amount, 0.5);
+            for i in 0..1024 {
+                let (phase, gain) = warp.apply(i as f32 / 1024., -0.5);
+                assert!((0.0..=1.0).contains(&phase) && gain.is_finite());
+            }
+        }
+    }
+}
 
 #[inline]
 fn phase_int(value: f32) -> i32 {

@@ -37,7 +37,7 @@ The VOICE, EFFECTS and MATRIX pages use the 3.x layout. Editing the LFO curve, m
 
 Use `python tests/native_levels.py STOCK_VST3 CANDIDATE_VST3 --fixed-phase` to compare factory presets with the same MIDI note, phase and block size. This measures level differences. Verify tone, time-dependent effects, held notes and project recall in a DAW separately. Restoring a preset preserves the running clock for synchronized LFOs.
 
-The wavetable reader caches band-limited frames by morph setting and pitch band. Per-frame spectral transforms use the shared Rust kernels. Pitch-dependent vocoding, random-pattern identity, per-voice spectral spread and multi-frame time skew still need parity checks.
+The Wave Source and Audio File Source readers cache band-limited frames by morph setting and pitch band. The latter supports embedded PCM, window blending, cycle selection, time and spectral interpolation. The warp popup and arrows use the same set of oscillator, sample and SoundFont inputs. Per-frame spectral transforms use the shared Rust kernels. Pitch-dependent vocoding, random-pattern identity, per-voice spectral spread and multi-frame time skew still need parity checks.
 
 ## Rust standalone
 
