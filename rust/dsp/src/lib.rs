@@ -10,6 +10,7 @@ pub mod host_value;
 mod midi;
 pub mod notes;
 mod oscillator;
+pub use oscillator::SpectralWork;
 pub mod rack;
 mod sampler;
 pub use sampler::{PlayParams, Playback, StereoSample};

@@ -31,6 +31,14 @@ The fixed-phase check uses a single test tone to detect changes to level and wav
 
 Native processing includes Wave Source playback, unison, transpose snap, PCM playback, per-voice filter routing and the 17 effect types across 136 slot IDs. The first nine effects have native implementations with differences from the desktop signal path. Reverb, modulation effects and alternate filter models are approximations. The LFO reader supports custom point shapes, tempo sync and host seeking. Matrix support includes envelope, macro and LFO routing to source levels, filter cutoff, pitch, master volume and other modulation depths. Unported routes are preserved as settings. Check the actual rendered levels and tails before using these builds. The original output ceiling is above digital full scale.
 
+## Editor and playback checks
+
+The VOICE, EFFECTS and MATRIX pages use the 3.x layout. Editing the LFO curve, moving an existing effect and changing a matrix route update the running instrument without replacing the voice engine. Select a source and destination in MATRIX, then drag the amount. Clear route removes the connection while retaining row automation. The available menus cover the native modulation targets. Other saved connections remain in the preset.
+
+Use `python tests/native_levels.py STOCK_VST3 CANDIDATE_VST3 --fixed-phase` to compare factory presets with the same MIDI note, phase and block size. This measures level differences. Verify tone, time-dependent effects, held notes and project recall in a DAW separately. Restoring a preset preserves the running clock for synchronized LFOs.
+
+The wavetable reader caches band-limited frames by morph setting and pitch band. Per-frame spectral transforms use the shared Rust kernels. Pitch-dependent vocoding, random-pattern identity, per-voice spectral spread and multi-frame time skew still need parity checks.
+
 ## Rust standalone
 
 Build with `cargo build --locked --release --manifest-path rust/native/Cargo.toml --features standalone --bin AURIXON`. Linux development hosts also need the ALSA headers. Run the executable with `--self-test` for an offline note-on, stereo output and note-off check. Launching normally opens the default output device and available MIDI inputs. Start at low monitor levels. Audio device selection and settings persistence are still in development.

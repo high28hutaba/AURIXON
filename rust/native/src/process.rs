@@ -117,6 +117,27 @@ impl Instrument {
         }
         changed
     }
+    pub(crate) fn edit_matrix(
+        &self,
+        before: &serde_json::Value,
+        settings: &serde_json::Value,
+    ) -> bool {
+        let mut routes = crate::engine::Routing::prepare(settings);
+        let mut rows = settings["modulations"].clone();
+        let Ok(mut patch) = self.patch.lock() else {
+            return false;
+        };
+        if &patch.document["settings"]["modulations"] != before {
+            return false;
+        }
+        let Ok(mut audio) = self.audio.lock() else {
+            return false;
+        };
+        routes.swap(&mut audio.engine);
+        drop(audio);
+        std::mem::swap(&mut patch.document["settings"]["modulations"], &mut rows);
+        true
+    }
     pub fn edit_curve(&self, slot: usize, settings: &serde_json::Value) -> bool {
         let mut curve = crate::lfo::Lfo::new(slot, settings);
         let Ok(mut patch) = self.patch.lock() else {

@@ -11,7 +11,13 @@ fn fraction(value: f32) -> f32 {
     value - value.floor()
 }
 
-fn scale_track(values: &mut [f32], lanes: usize, kind: i32, spectral: bool, spread: bool) {
+pub(super) fn scale_track(
+    values: &mut [f32],
+    lanes: usize,
+    kind: i32,
+    spectral: bool,
+    spread: bool,
+) {
     let exponent = if spectral {
         match kind {
             1 => Some(-1.0),

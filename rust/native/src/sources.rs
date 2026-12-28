@@ -5,7 +5,11 @@ use realfft::RealFftPlanner;
 use serde_json::Value;
 
 const N: usize = 2048;
+#[derive(Clone, Copy, PartialEq, Default)]
+struct Morph(i32, f32, u32);
 struct Frame {
+    spectrum: Vec<realfft::num_complex::Complex32>,
+    cached: [Option<Morph>; 10],
     position: f32,
     levels: Vec<Vec<f32>>,
 }
@@ -17,26 +21,37 @@ impl Frame {
         planner: &mut RealFftPlanner<f32>,
     ) -> Self {
         let fft = planner.plan_fft_forward(N);
-        let inverse = planner.plan_fft_inverse(N);
+
         let mut spectrum = fft.make_output_vec();
         fft.process(&mut wave, &mut spectrum).unwrap();
         if remove_dc {
             spectrum[0] = Default::default();
         }
-        let mut levels = Vec::new();
-        for i in 0..10 {
-            let mut bins = spectrum.clone();
-            bins[(N / 2 >> i)..].fill(Default::default());
-            let mut data = vec![0.; N];
-            inverse.process(&mut bins, &mut data).unwrap();
-            for s in &mut data {
-                *s /= N as f32;
-            }
-            levels.push(data);
+        Self {
+            position,
+            spectrum,
+            cached: [None; 10],
+            levels: vec![vec![0.; N]; 10],
         }
-        Self { position, levels }
     }
-    fn sample(&self, phase: f32, level: usize) -> f32 {
+    fn sample(
+        &mut self,
+        phase: f32,
+        level: usize,
+        morph: Morph,
+        work: &mut aurixon_dsp::SpectralWork,
+    ) -> f32 {
+        if self.cached[level] != Some(morph) {
+            work.render(
+                &self.spectrum,
+                morph.0,
+                morph.1,
+                morph.2,
+                N / 2 >> level,
+                &mut self.levels[level],
+            );
+            self.cached[level] = Some(morph);
+        }
         let p = phase * N as f32;
         let i = p as usize;
         let w = &self.levels[level];
@@ -52,6 +67,8 @@ impl Frame {
     }
 }
 pub struct Table {
+    morph: Morph,
+    work: aurixon_dsp::SpectralWork,
     frames: Vec<Frame>,
     stepped: bool,
 }
@@ -101,21 +118,34 @@ impl Table {
         frames.sort_by(|a, b| a.position.total_cmp(&b.position));
         if doc["full_normalize"].as_bool() == Some(true) && span > 1e-12 && span != 2.0 {
             for frame in &mut frames {
-                for sample in frame.levels.iter_mut().flatten() {
+                for sample in &mut frame.spectrum {
                     *sample *= 2.0 / span;
                 }
             }
         }
-        Self { frames, stepped }
+        Self {
+            frames,
+            stepped,
+            morph: Morph::default(),
+            work: Default::default(),
+        }
     }
-    pub fn sample(&self, pos: f32, phase: f32, level: usize) -> f32 {
+    pub fn morph(&mut self, kind: i32, amount: f32, pattern: u32) {
+        self.morph = if kind == 0 {
+            Morph::default()
+        } else {
+            Morph(kind, amount, if kind == 6 { pattern } else { 0 })
+        };
+    }
+    pub fn sample(&mut self, pos: f32, phase: f32, level: usize) -> f32 {
         let b = self.frames.partition_point(|f| f.position <= pos);
         let a = b.saturating_sub(1);
-        let x = self.frames[a].sample(phase, level);
+        let x = self.frames[a].sample(phase, level, self.morph, &mut self.work);
         if self.stepped || b >= self.frames.len() || a == b {
             return x;
         }
-        x + (self.frames[b].sample(phase, level) - x) * (pos - self.frames[a].position)
+        x + (self.frames[b].sample(phase, level, self.morph, &mut self.work) - x)
+            * (pos - self.frames[a].position)
             / (self.frames[b].position - self.frames[a].position)
     }
 }
@@ -193,13 +223,13 @@ mod tests {
                 "keyframes":[frame(0,1.),frame(32,-1.)]}]}
         ]});
         let mut planner = RealFftPlanner::new();
-        let table = Table::load(&doc, &mut planner);
+        let mut table = Table::load(&doc, &mut planner);
         assert!((table.sample(31., 0.25, 0) - 1.).abs() < 1e-5);
         assert!((table.sample(32., 0.25, 0) + 1.).abs() < 1e-5);
         doc["groups"][0]["components"][0]["interpolation_style"] = json!(1);
         doc["remove_all_dc"] = json!(false);
         doc["full_normalize"] = json!(false);
-        let table = Table::load(&doc, &mut planner);
+        let mut table = Table::load(&doc, &mut planner);
         assert!((table.sample(16., 0.25, 0) - 0.125).abs() < 1e-5);
     }
 }

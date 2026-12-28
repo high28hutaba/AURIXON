@@ -5,6 +5,7 @@ use crate::{cubic_sum, cubic_weights};
 use std::slice;
 
 mod spectral;
+pub use spectral::SpectralWork;
 mod controls;
 
 #[cfg(target_arch = "x86_64")]

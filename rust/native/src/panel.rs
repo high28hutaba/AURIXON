@@ -15,6 +15,8 @@ mod browser;
 mod curve_editor;
 #[path = "fx_editor.rs"]
 mod fx_editor;
+#[path = "matrix_editor.rs"]
+mod matrix_editor;
 use crate::library::Kind;
 use browser::{Browser, Pick};
 use std::sync::{
@@ -424,6 +426,7 @@ enum Action {
     Pick(Pick),
     Curve(usize),
     Fx(fx_editor::Operation),
+    Map(matrix_editor::Op),
     Tab(usize),
     Env(usize),
     Lfo(usize),
@@ -437,6 +440,7 @@ enum Action {
     Key(i32),
 }
 pub struct Panel {
+    menu: Option<matrix_editor::Menu>,
     browser: Browser,
     curve: curve_editor::CurveEditor,
     vals: Arc<Values>,
@@ -498,6 +502,7 @@ impl Panel {
         let monitor = model.monitor.lock().unwrap().clone();
         Self {
             vals,
+            menu: None,
             browser: Browser::default(),
             curve: Default::default(),
             model,
@@ -618,6 +623,9 @@ impl Panel {
             })
     }
     pub fn scroll(&mut self, y: f32) {
+        if self.menu.is_some() {
+            return;
+        }
         if self.browser.visible() {
             self.browser.scroll(self.mouse.0, y);
             self.dirty = true;
@@ -660,7 +668,7 @@ impl Panel {
             self.dirty = true;
             return vec![];
         }
-        if self.adding || self.browser.visible() {
+        if self.menu.is_some() || self.adding || self.browser.visible() {
             self.dirty |= old != self.hit();
         }
         if self.pressed != 0 {
@@ -696,6 +704,7 @@ impl Panel {
             Some(Action::Env(i)) => self.env = i,
             Some(Action::Lfo(i)) => self.lfo = i,
             Some(Action::Rand(i)) => self.random = i,
+            Some(Action::Map(op)) => self.map_edit(op, &mut edits),
             Some(Action::Fx(op)) => self.edit_fx(op, &mut edits),
             Some(Action::Add) => self.adding = true,
             Some(Action::Choose(i)) => self.toggle(i, true, &mut edits),
@@ -1060,6 +1069,11 @@ impl Panel {
                 .entry(i)
                 .or_insert_with(|| Table::load(d, &mut realfft::RealFftPlanner::new()));
             let pos = self.vals.get(key(&p("wave_frame")));
+            t.morph(
+                self.vals.get(key(&p("spectral_morph_type"))) as i32,
+                self.vals.get(key(&p("spectral_morph_amount"))),
+                self.vals.get(key(&p("random_amplitude_pattern"))) as u32,
+            );
             for j in 0..267 {
                 points.push((
                     326. + j as f32,
@@ -1555,28 +1569,31 @@ impl Panel {
         for row in 0..19 {
             let i = self.first + row;
             let y = 85. + row as f32 * 36.;
-            let m = &self.doc["settings"]["modulations"][i];
+
             if row % 2 == 0 {
                 self.paint.rect(163., y, 692., 35., BG);
             }
             self.paint
                 .text(&(i + 1).to_string(), 165., y + 22., 37., 12, MUTED);
-            self.paint.text(
-                m["source"].as_str().unwrap_or("-"),
-                204.,
-                y + 22.,
-                165.,
-                12,
-                TEXT,
-            );
-            self.paint.text(
-                m["destination"].as_str().unwrap_or("-"),
-                644.,
-                y + 22.,
-                207.,
-                12,
-                TEXT,
-            );
+            for (dest, x, w, field) in [
+                (false, 204., 165., "source"),
+                (true, 644., 207., "destination"),
+            ] {
+                let label = matrix_editor::label(
+                    self.doc["settings"]["modulations"][i][field]
+                        .as_str()
+                        .unwrap_or_default(),
+                );
+                self.paint.round(x, y + 3., w, 29., 7., PAD);
+                self.paint.text(&label, x, y + 22., w, 12, TEXT);
+                self.bind(
+                    x,
+                    y + 2.,
+                    w,
+                    32.,
+                    Action::Map(matrix_editor::Op::Open(i, dest)),
+                );
+            }
             if let Some(k) = id(&format!("modulation_{}_bipolar", i + 1)) {
                 let n = self.value(k);
                 self.paint.text(
@@ -1624,6 +1641,7 @@ impl Panel {
         let rev = self.model.revision.load(Acquire);
         if rev != self.revision {
             self.revision = rev;
+            self.menu = None;
             self.curve = Default::default();
             self.doc = self.model.doc.lock().unwrap().clone();
             self.monitor = self.model.monitor.lock().unwrap().clone();
@@ -1662,6 +1680,7 @@ impl Panel {
             );
         }
         self.overlay();
+        self.map_overlay();
         &self.paint.pix
     }
 }

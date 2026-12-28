@@ -26,6 +26,117 @@ fn inverse_waveform(work: &mut [f32], plan: &dyn ComplexToReal<f32>) {
     interleaved[SIZE..].fill(0.0);
 }
 
+/// Preallocated scratch shared by the keyframes of a native oscillator.
+/// One job addresses one frame, so cross-frame time skew is handled separately.
+pub struct SpectralWork {
+    amp: Vec<f32>,
+    unit: Vec<f32>,
+    phase: Vec<f32>,
+    pattern: u32,
+    random: Vec<f32>,
+    work: Vec<f32>,
+}
+impl Default for SpectralWork {
+    fn default() -> Self {
+        wave_inverse_plan();
+        Self {
+            amp: vec![0.; SIZE + 8],
+            unit: vec![0.; SIZE + 8],
+            phase: vec![0.; SIZE + 8],
+            pattern: u32::MAX,
+            random: vec![0.; (RAND_STAGES + 1) * (HARMONICS + 1)],
+            work: vec![0.; SIZE * 3],
+        }
+    }
+}
+impl SpectralWork {
+    pub fn render(
+        &mut self,
+        bins: &[Complex32],
+        shape: i32,
+        amount: f32,
+        pattern: u32,
+        limit: usize,
+        wave: &mut [f32],
+    ) {
+        assert_eq!(bins.len(), HARMONICS);
+        assert_eq!(wave.len(), SIZE);
+        let pattern = pattern.min(63);
+        if shape == 6 && self.pattern != pattern {
+            let mut state = 0x49a65a91u32.wrapping_add(pattern);
+            for f in &mut self.random {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                *f = state as i32 as f32 / 2147483648.;
+            }
+            self.pattern = pattern;
+        }
+        for (i, c) in bins.iter().enumerate() {
+            let a = c.norm();
+            self.amp[2 * i] = a;
+            self.amp[2 * i + 1] = a;
+            let inv = if a > 1e-20 { a.recip() } else { 0. };
+            self.unit[2 * i] = c.re * inv;
+            self.unit[2 * i + 1] = c.im * inv;
+            if shape == 10 {
+                self.phase[2 * i] = c.arg();
+            }
+        }
+        let mut scaled = [if amount.is_finite() {
+            amount.clamp(0., 1.)
+        } else {
+            0.5
+        }];
+        super::controls::scale_track(&mut scaled, 1, shape, true, false);
+        // All reads here use the supplied slices. The pointer path in
+        // fill_spectrum is only used for multi-frame jobs.
+        let job = SpectralJob {
+            amplitudes: std::ptr::null(),
+            normalized: std::ptr::null(),
+            phases: std::ptr::null(),
+            random: std::ptr::null(),
+            frame_count: 1,
+            frame_stride: SIZE + 8,
+            frame: 0,
+            lanes: 4,
+            harmonic: HARMONICS - 2,
+            shape,
+            amount: scaled[0],
+        };
+        self.work.fill(0.);
+        fill_spectrum(
+            &job,
+            Spectrum {
+                amplitudes: &self.amp,
+                normalized: &self.unit,
+            },
+            &self.phase,
+            &self.random,
+            &mut self.work,
+        );
+        self.work[2 * limit.min(HARMONICS - 1)..COMPLEX_FLOATS].fill(0.);
+        inverse_waveform(&mut self.work, wave_inverse_plan());
+        wave.copy_from_slice(&self.work[..SIZE]);
+    }
+}
+#[test]
+fn native_morph_bounds_and_identity() {
+    let mut bins = vec![Complex32::default(); HARMONICS];
+    bins[1].im = -(SIZE as f32) / 2.;
+    let mut out = vec![0.; SIZE];
+    let mut work = SpectralWork::default();
+    for mode in 1..=10 {
+        for amount in [0., 0.25, 0.5, 0.75, 1.] {
+            work.render(&bins, mode, amount, 63, SIZE / 2, &mut out);
+            assert!(out.iter().all(|v| v.is_finite()));
+            if mode == 2 && amount == 0.5 {
+                assert!((out[SIZE / 4] - 1.).abs() < 1e-4);
+            }
+        }
+    }
+}
+
 #[repr(C)]
 struct SpectralJob {
     amplitudes: *const f32,

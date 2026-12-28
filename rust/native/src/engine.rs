@@ -110,7 +110,81 @@ const SF_LEVEL: usize = 22;
 const SF_POS: usize = 27;
 const SMP_POS: usize = 32;
 const FRAME: usize = 37;
-const AMOUNT: usize = 42;
+const OSC_TUNE: usize = 42;
+const SAMPLER_PITCH: usize = 47;
+const SAMPLER_TUNE: usize = 52;
+const AMOUNT: usize = 57;
+pub(crate) const TARGETS: [&str; AMOUNT] = [
+    "osc_1_level",
+    "osc_2_level",
+    "osc_3_level",
+    "osc_4_level",
+    "osc_5_level",
+    "sample_level",
+    "sample_2_level",
+    "sample_3_level",
+    "sample_4_level",
+    "sample_5_level",
+    "filter_1_cutoff",
+    "filter_2_cutoff",
+    "filter_3_cutoff",
+    "filter_4_cutoff",
+    "osc_1_transpose",
+    "osc_2_transpose",
+    "osc_3_transpose",
+    "osc_4_transpose",
+    "osc_5_transpose",
+    "voice_transpose",
+    "voice_tune",
+    "volume",
+    "soundfont_level",
+    "soundfont_2_level",
+    "soundfont_3_level",
+    "soundfont_4_level",
+    "soundfont_5_level",
+    "soundfont_position",
+    "soundfont_2_position",
+    "soundfont_3_position",
+    "soundfont_4_position",
+    "soundfont_5_position",
+    "sample_position",
+    "sample_2_position",
+    "sample_3_position",
+    "sample_4_position",
+    "sample_5_position",
+    "osc_1_wave_frame",
+    "osc_2_wave_frame",
+    "osc_3_wave_frame",
+    "osc_4_wave_frame",
+    "osc_5_wave_frame",
+    "osc_1_tune",
+    "osc_2_tune",
+    "osc_3_tune",
+    "osc_4_tune",
+    "osc_5_tune",
+    "sample_transpose",
+    "sample_2_transpose",
+    "sample_3_transpose",
+    "sample_4_transpose",
+    "sample_5_transpose",
+    "sample_tune",
+    "sample_2_tune",
+    "sample_3_tune",
+    "sample_4_tune",
+    "sample_5_tune",
+];
+
+pub(crate) struct Routing(Vec<Route>, Vec<Route>);
+impl Routing {
+    pub fn prepare(settings: &Value) -> Self {
+        Self(Route::load(settings, false), Route::load(settings, true))
+    }
+    pub fn swap(&mut self, engine: &mut Engine) {
+        std::mem::swap(&mut self.0, &mut engine.routes);
+        std::mem::swap(&mut self.1, &mut engine.block_controls);
+    }
+}
+
 struct Route {
     source: Source,
     row: usize,
@@ -127,50 +201,7 @@ impl Route {
         let Some(mods) = doc["modulations"].as_array() else {
             return Vec::new();
         };
-        let names = [
-            "osc_1_level",
-            "osc_2_level",
-            "osc_3_level",
-            "osc_4_level",
-            "osc_5_level",
-            "sample_level",
-            "sample_2_level",
-            "sample_3_level",
-            "sample_4_level",
-            "sample_5_level",
-            "filter_1_cutoff",
-            "filter_2_cutoff",
-            "filter_3_cutoff",
-            "filter_4_cutoff",
-            "osc_1_transpose",
-            "osc_2_transpose",
-            "osc_3_transpose",
-            "osc_4_transpose",
-            "osc_5_transpose",
-            "voice_transpose",
-            "voice_tune",
-            "volume",
-            "soundfont_level",
-            "soundfont_2_level",
-            "soundfont_3_level",
-            "soundfont_4_level",
-            "soundfont_5_level",
-            "soundfont_position",
-            "soundfont_2_position",
-            "soundfont_3_position",
-            "soundfont_4_position",
-            "soundfont_5_position",
-            "sample_position",
-            "sample_2_position",
-            "sample_3_position",
-            "sample_4_position",
-            "sample_5_position",
-            "osc_1_wave_frame",
-            "osc_2_wave_frame",
-            "osc_3_wave_frame",
-            "osc_4_wave_frame",
-            "osc_5_wave_frame",
-        ];
+        let names = &TARGETS;
         let mut routes: Vec<Self> = mods
             .iter()
             .take(64)
@@ -315,6 +346,7 @@ struct Osc {
     c: Channel,
     frame: usize,
     phase: usize,
+    morph: [usize; 3],
     table: Table,
 }
 struct Sampler {
@@ -426,6 +458,12 @@ impl Engine {
                     c: Channel::new(&p, "midi_track"),
                     frame: key(&format!("{p}_wave_frame")),
                     phase: key(&format!("{p}_phase")),
+                    morph: [
+                        "spectral_morph_type",
+                        "spectral_morph_amount",
+                        "random_amplitude_pattern",
+                    ]
+                    .map(|s| key(&format!("{p}_{s}"))),
                     table: Table::load(&doc["wavetables"][i], &mut planner),
                 }
             }),
@@ -730,7 +768,7 @@ impl Engine {
         let retune = self
             .routes
             .iter()
-            .any(|r| (PITCH..=FINE).contains(&r.target));
+            .any(|r| (PITCH..=FINE).contains(&r.target) || (OSC_TUNE..AMOUNT).contains(&r.target));
         let rotate = v.get(keys.rotate) >= 0.5;
         let width = v.get(keys.stereo);
         let phase = if rotate {
@@ -741,6 +779,10 @@ impl Engine {
         let (cross, main) = phase.sin_cos();
         let inverse = if rotate { -cross } else { cross };
         let transpose = v.get(keys.transpose) + v.get(keys.tune);
+        for osc in &mut self.osc {
+            let [kind, amount, pattern] = osc.morph.map(|i| v.get(i));
+            osc.table.morph(kind as i32, amount, pattern as u32);
+        }
         let osc_gains = self.osc.each_ref().map(|s| s.c.gains(v));
         let stacks = self
             .osc
@@ -780,7 +822,7 @@ impl Engine {
                     formant: v.get(s.formant) > 0.5,
                 }
             });
-            let mut global_step = 1.;
+            let mut sample_step = [1f32; 5];
             let mut last_pitch = [f32::NAN; 5];
             for (frame, ((left, right), dry)) in
                 l.iter_mut().zip(r.iter_mut()).zip(&mut direct).enumerate()
@@ -824,11 +866,19 @@ impl Engine {
                 }
                 if retune && frame % 8 == 0 {
                     let offset = 96. * levels[GLOBAL_PITCH][0] + 2. * levels[FINE][0];
-                    global_step = (offset.clamp(-98., 98.) / 12.).exp2() as f64;
+                    for i in 0..5 {
+                        if sample_gains[i] != [0.; 2] {
+                            let semis = offset
+                                + 96. * levels[SAMPLER_PITCH + i][0]
+                                + 2. * levels[SAMPLER_TUNE + i][0];
+                            sample_step[i] = (semis.clamp(-196., 196.) / 12.).exp2();
+                        }
+                    }
                     for (i, s) in self.osc.iter().enumerate() {
                         if osc_gains[i] != [0.; 2] {
-                            let note =
-                                s.c.pitch(v, pitch + offset, 60.) + 96. * levels[PITCH + i][0];
+                            let note = s.c.pitch(v, pitch + offset, 60.)
+                                + 96. * levels[PITCH + i][0]
+                                + 2. * levels[OSC_TUNE + i][0];
                             if last_pitch[i] != note {
                                 steps[i]
                                     .tune(crate::legacy::hz(note.clamp(-120., 210.)) / self.rate);
@@ -842,7 +892,7 @@ impl Engine {
                     if osc_gains[i] != [0.; 2] {
                         let pair = &mut bus[osc_bus[i]];
                         let x = steps[i].next(
-                            &self.osc[i].table,
+                            &mut self.osc[i].table,
                             &mut voice.phases[i],
                             256. * levels[FRAME + i][0],
                         );
@@ -852,7 +902,7 @@ impl Engine {
                     if sample_gains[i] != [0.; 2] {
                         let pair = &mut bus[sample_bus[i]];
                         let mut params = playback[i];
-                        params.step *= global_step as f32;
+                        params.step *= sample_step[i];
                         let x = self.smp[i].sample.next_frame(
                             &mut voice.positions[i],
                             params,
