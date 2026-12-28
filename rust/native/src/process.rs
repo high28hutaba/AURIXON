@@ -5,6 +5,7 @@ use params::{index, Values, MIDI};
 use state::Patch;
 
 pub struct Processor {
+    pub(crate) link: bridge::Link,
     values: Values,
     patch: Mutex<Patch>,
     audio: Mutex<Runtime>,
@@ -17,6 +18,7 @@ enum Command {
     Off(i16, i16, i32),
 }
 struct Runtime {
+    mouse: i32,
     engine: Engine,
     commands: Vec<(i32, usize, Command)>,
 }
@@ -24,9 +26,11 @@ impl Processor {
     pub const CID: TUID = uid(0xABCDEF01, 0x9182FAEB, 0x41757278, 0x41757278);
     pub fn new() -> Self {
         Self {
+            link: Default::default(),
             values: Values::default(),
             patch: Mutex::new(Patch::default()),
             audio: Mutex::new(Runtime {
+                mouse: 0,
                 engine: Engine::default(),
                 commands: Vec::with_capacity(16384),
             }),
@@ -201,7 +205,11 @@ impl IAudioProcessorTrait for Processor {
         let Ok(mut runtime) = self.audio.try_lock() else {
             return kResultOk;
         };
-        let Runtime { engine, commands } = &mut *runtime;
+        let Runtime {
+            engine,
+            commands,
+            mouse,
+        } = &mut *runtime;
         if let Some(ctx) = data.processContext.as_ref() {
             if ctx.state & (ProcessContext_::StatesAndFlags_::kTempoValid as u32) != 0
                 && (1.0..=1000.).contains(&ctx.tempo)
@@ -215,6 +223,17 @@ impl IAudioProcessorTrait for Processor {
             {
                 engine.set_beat(ctx.projectTimeMusic);
             }
+        }
+        let monitor = &self.link.monitor;
+        let held = monitor.key.load(std::sync::atomic::Ordering::Relaxed);
+        if held != *mouse {
+            if *mouse > 0 {
+                engine.note_off(0, (*mouse - 1) as i16, i32::MAX);
+            }
+            if held > 0 {
+                engine.note_on(&self.values, 0, (held - 1) as i16, i32::MAX, 0.85);
+            }
+            *mouse = held;
         }
         commands.clear();
         let mut overflow = false;
@@ -294,6 +313,8 @@ impl IAudioProcessorTrait for Processor {
         }
         if let Some((l, r)) = buffers {
             engine.render(&self.values, &mut l[start..], &mut r[start..]);
+            monitor.publish(l, r);
+            engine.show_notes(monitor);
         }
         if overflow {
             engine.reset();

@@ -3,11 +3,36 @@ use super::*;
 use params::{index, schema, Values, MIDI};
 use state::Patch;
 use std::sync::Arc;
-pub struct Controller(Arc<Values>, editor::Host);
+pub struct Controller(Arc<Values>, editor::Host, pub(crate) Arc<panel::Model>);
+impl IPluginBaseTrait for Controller {
+    unsafe fn initialize(&self, _: *mut FUnknown) -> tresult {
+        kResultOk
+    }
+    unsafe fn terminate(&self) -> tresult {
+        self.1.take();
+        kResultOk
+    }
+}
+impl IConnectionPointTrait for Controller {
+    unsafe fn connect(&self, _: *mut IConnectionPoint) -> tresult {
+        kResultOk
+    }
+    unsafe fn disconnect(&self, _: *mut IConnectionPoint) -> tresult {
+        kResultOk
+    }
+    unsafe fn notify(&self, m: *mut IMessage) -> tresult {
+        if let Some(m) = bridge::lookup(m) {
+            *self.2.monitor.lock().unwrap() = m;
+            kResultOk
+        } else {
+            kResultFalse
+        }
+    }
+}
 impl Controller {
     pub const CID: TUID = uid(0xABCDEF01, 0x1234ABCD, 0x41757278, 0x41757278);
     pub fn new() -> Self {
-        Self(Arc::default(), Default::default())
+        Self(Arc::default(), Default::default(), Default::default())
     }
 }
 impl Class for Controller {
@@ -34,6 +59,7 @@ impl IEditControllerTrait for Controller {
             return kResultFalse;
         };
         self.0.restore(&patch.document["settings"]);
+        self.2.restore(patch.document);
         kResultOk
     }
     unsafe fn setState(&self, _: *mut IBStream) -> tresult {
@@ -115,6 +141,6 @@ impl IEditControllerTrait for Controller {
         if name.is_null() || std::ffi::CStr::from_ptr(name).to_bytes() != b"editor" {
             return ptr::null_mut();
         }
-        editor::View::create(self.0.clone(), self.1.clone())
+        editor::View::create(self.0.clone(), self.1.clone(), self.2.clone())
     }
 }

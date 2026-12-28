@@ -11,6 +11,7 @@ use std::{
     sync::Mutex,
 };
 use vst3::{uid, Class, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*};
+mod bridge;
 mod controller;
 mod editor;
 mod effects;
@@ -22,6 +23,8 @@ mod lfo;
 mod panel;
 mod params;
 mod process;
+mod skin;
+mod skin_keys;
 mod state;
 mod unison;
 use controller::Controller;
@@ -58,33 +61,27 @@ fn copy_wstring(src: &str, dst: &mut [TChar]) {
     }
 }
 
-// Processor and controller communicate via host state and parameter queues.
-// Implement the optional connection point for hosts that query both halves.
-macro_rules! base {
-    ($ty:ty) => {
-        impl IPluginBaseTrait for $ty {
-            unsafe fn initialize(&self, _: *mut FUnknown) -> tresult {
-                kResultOk
-            }
-            unsafe fn terminate(&self) -> tresult {
-                kResultOk
-            }
-        }
-        impl IConnectionPointTrait for $ty {
-            unsafe fn connect(&self, _: *mut IConnectionPoint) -> tresult {
-                kResultOk
-            }
-            unsafe fn disconnect(&self, _: *mut IConnectionPoint) -> tresult {
-                kResultOk
-            }
-            unsafe fn notify(&self, _: *mut IMessage) -> tresult {
-                kResultFalse
-            }
-        }
-    };
+impl IPluginBaseTrait for Processor {
+    unsafe fn initialize(&self, ctx: *mut FUnknown) -> tresult {
+        self.link.init(ctx);
+        kResultOk
+    }
+    unsafe fn terminate(&self) -> tresult {
+        kResultOk
+    }
 }
-base!(Processor);
-base!(Controller);
+impl IConnectionPointTrait for Processor {
+    unsafe fn connect(&self, other: *mut IConnectionPoint) -> tresult {
+        self.link.connect(other);
+        kResultOk
+    }
+    unsafe fn disconnect(&self, _: *mut IConnectionPoint) -> tresult {
+        kResultOk
+    }
+    unsafe fn notify(&self, _: *mut IMessage) -> tresult {
+        kResultFalse
+    }
+}
 
 struct Factory {}
 

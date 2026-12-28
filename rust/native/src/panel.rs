@@ -1,42 +1,135 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Editor and hit testing share the same logical coordinate system.
 use crate::{
+    bridge::Monitor,
+    sources::{Sample, Table},
+};
+use crate::{
     editor::Edit,
     params::{key, schema, Values},
+};
+use serde_json::Value;
+use std::sync::{
+    atomic::{AtomicU64, Ordering::*},
+    Mutex,
 };
 use std::{
     collections::HashMap,
     sync::{Arc, OnceLock},
 };
 use tiny_skia::*;
-pub const W: u32 = 1080;
-pub const H: u32 = 652;
-const BG: u32 = 0x10141c;
-const SURFACE: u32 = 0x191f2a;
-const LINE: u32 = 0x303848;
-const DIM: u32 = 0x9ca9be;
-const INK: u32 = 0xe9eef9;
-const ICE: u32 = 0x60e0cc;
-const LILAC: u32 = 0xb49aff;
-const GOLD: u32 = 0xfaba75;
-const SKY: u32 = 0x72baff;
-const TABS: [(&str, u32); 4] = [
-    ("Voice", ICE),
-    ("Effects", GOLD),
-    ("Motion", LILAC),
-    ("Global", SKY),
+pub const W: u32 = 1404;
+pub const H: u32 = 826;
+const BG: u32 = 0x25292b;
+const BODY: u32 = 0x4c4f51;
+const SIDE: u32 = 0x3d4043;
+const PAD: u32 = 0x2c3033;
+const GRAPH: u32 = 0x1e2124;
+const TEXT: u32 = 0xe2e3e4;
+const MUTED: u32 = 0x959799;
+const PURPLE: u32 = 0xaa8aff;
+const GREEN: u32 = 0x4effdc;
+const YELLOW: u32 = 0xffce79;
+#[derive(Default)]
+pub struct Model {
+    pub monitor: Mutex<Arc<Monitor>>,
+    revision: AtomicU64,
+    doc: Mutex<Arc<Value>>,
+}
+impl Model {
+    pub fn restore(&self, d: Value) {
+        *self.doc.lock().unwrap() = Arc::new(d);
+        self.revision.fetch_add(1, Release);
+    }
+}
+const MODULES: [&str; 22] = [
+    "osc_1",
+    "osc_2",
+    "osc_3",
+    "osc_4",
+    "osc_5",
+    "sample",
+    "sample_2",
+    "sample_3",
+    "filter_1",
+    "filter_2",
+    "filter_3",
+    "filter_4",
+    "arp_1",
+    "chord_1",
+    "scale_1",
+    "soundfont",
+    "soundfont_2",
+    "soundfont_3",
+    "soundfont_4",
+    "soundfont_5",
+    "sample_4",
+    "sample_5",
 ];
+const ORDER: [usize; 22] = [
+    0, 1, 2, 3, 4, 15, 16, 17, 18, 19, 5, 6, 7, 20, 21, 8, 9, 10, 11, 12, 13, 14,
+];
+fn module_name(i: usize) -> String {
+    match i {
+        0..=4 => format!("OSC {}", i + 1),
+        5..=7 => format!("SMP {}", i - 4),
+        20..=21 => format!("SMP {}", i - 16),
+        8..=11 => format!("FILTER {}", i - 7),
+        15..=19 => format!("SoundFont {}", i - 14),
+        _ => MODULES[i].split('_').next().unwrap().to_uppercase(),
+    }
+}
+fn id(s: &str) -> Option<usize> {
+    static MAP: OnceLock<HashMap<&str, usize>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        schema()
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.name, i))
+            .collect()
+    })
+    .get(s)
+    .copied()
+}
+fn shorten(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(n - 1).collect::<String>())
+    }
+}
+const SKY: u32 = 0x72baff;
 fn color(x: u32) -> Color {
     Color::from_rgba8((x >> 16) as u8, (x >> 8) as u8, x as u8, 255)
 }
 struct PaintBox {
+    colors: HashMap<u32, u32>,
     pix: Pixmap,
     glyphs: HashMap<(char, u8), (fontdue::Metrics, Vec<u8>)>,
 }
 impl PaintBox {
+    fn tint(&self, c: u32) -> u32 {
+        self.colors.get(&c).copied().unwrap_or(c)
+    }
+    fn font(size: u8) -> &'static fontdue::Font {
+        static SMALL: OnceLock<fontdue::Font> = OnceLock::new();
+        static LARGE: OnceLock<fontdue::Font> = OnceLock::new();
+        let (cache, bytes) = if size >= 14 {
+            (
+                &LARGE,
+                include_bytes!("../../../fonts/Lato-Light.ttf").as_slice(),
+            )
+        } else {
+            (
+                &SMALL,
+                include_bytes!("../../../fonts/Lato-Regular.ttf").as_slice(),
+            )
+        };
+        cache.get_or_init(|| fontdue::Font::from_bytes(bytes, Default::default()).unwrap())
+    }
     fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32) {
         let mut p = Paint::default();
-        p.set_color(color(c));
+        p.set_color(color(self.tint(c)));
         if let Some(r) = Rect::from_xywh(x, y, w, h) {
             self.pix.fill_rect(r, &p, Transform::identity(), None);
         }
@@ -51,7 +144,7 @@ impl PaintBox {
             }
         }
         let mut paint = Paint::default();
-        paint.set_color(color(c));
+        paint.set_color(color(self.tint(c)));
         if let Some(line) = path.finish() {
             self.pix.stroke_path(
                 &line,
@@ -68,14 +161,8 @@ impl PaintBox {
         }
     }
     fn label(&mut self, text: &str, x: f32, y: f32, max: f32, size: u8, c: u32, center: bool) {
-        static FONT: OnceLock<fontdue::Font> = OnceLock::new();
-        let f = FONT.get_or_init(|| {
-            fontdue::Font::from_bytes(
-                include_bytes!("../../../fonts/Lato-Regular.ttf").as_slice(),
-                Default::default(),
-            )
-            .unwrap()
-        });
+        let f = Self::font(size);
+        let c = self.tint(c);
         let mut width = 0.;
         let mut chars = Vec::new();
         for ch in text.chars() {
@@ -114,183 +201,281 @@ impl PaintBox {
             left += m.advance_width.round() as i32;
         }
     }
-    fn dial(&mut self, i: usize, n: f64, x: f32, y: f32, w: f32, c: u32, title: &str) {
-        let p = &schema()[i];
-        let mid = x + w / 2.;
-        let val = p.text(n);
-        let display = if let Some((a, b)) = val.split_once('.') {
-            if b.len() >= 5 && b.as_bytes()[..5].iter().all(u8::is_ascii_digit) {
-                format!("{}.{}{}", a, &b[..2], &b[5..])
-            } else {
-                val
+    fn vertical(&mut self, text: &str, mx: usize, my: usize) {
+        let (x, y, max, size, c, center) = (0., 11., 94., 11, TEXT, true);
+        let f = Self::font(size);
+        let c = self.tint(c);
+        let mut width = 0.;
+        let mut chars = Vec::new();
+        for ch in text.chars() {
+            let (m, _) = self
+                .glyphs
+                .entry((ch, size))
+                .or_insert_with(|| f.rasterize(ch, size as f32));
+            let advance = m.advance_width.round();
+            if width + advance > max {
+                break;
             }
-        } else {
-            val
-        };
-        let arc = |u: f32| {
-            let t = (0.75 + 1.50 * u) * std::f32::consts::PI;
-            (mid + 22. * t.cos(), y + 36. + 22. * t.sin())
-        };
-        self.stroke((0..=60).map(|s| arc(s as f32 / 60.)), 3., LINE);
-        if n > 0. {
-            self.stroke((0..=60).map(|s| arc(n as f32 * s as f32 / 60.)), 3., c);
+            width += advance;
+            chars.push(ch);
         }
-        let (xp, yp) = arc(n as f32);
+        let mut left = (x + if center { (max - width) * 0.5 } else { 0. }).round() as i32;
+        for ch in chars {
+            let (m, mask) = &self.glyphs[&(ch, size)];
+            let top = y as i32 - m.ymin - m.height as i32;
+            for (i, &a) in mask.iter().enumerate() {
+                if a == 0 {
+                    continue;
+                }
+                let dx = left + m.xmin + (i % m.width) as i32;
+                let dy = top + (i / m.width) as i32;
+                let (dx, dy) = (mx as i32 + dy - 7, my as i32 + 47 - dx);
+                if dx < 0 || dy < 0 || dx >= W as i32 || dy >= H as i32 {
+                    continue;
+                }
+                let off = 4 * (dy as usize * W as usize + dx as usize);
+                for k in 0..3 {
+                    let dest = &mut self.pix.data_mut()[off + k];
+                    *dest = (((*dest as u32) * (255 - a as u32)
+                        + ((c >> (16 - 8 * k)) & 255) * a as u32)
+                        / 255) as u8;
+                }
+            }
+            left += m.advance_width.round() as i32;
+        }
+    }
+    fn round(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: u32) {
+        let r = r.min(w * 0.5).min(h * 0.5);
+        let mut p = PathBuilder::new();
+        p.move_to(x + r, y);
+        p.line_to(x + w - r, y);
+        p.quad_to(x + w, y, x + w, y + r);
+        p.line_to(x + w, y + h - r);
+        p.quad_to(x + w, y + h, x + w - r, y + h);
+        p.line_to(x + r, y + h);
+        p.quad_to(x, y + h, x, y + h - r);
+        p.line_to(x, y + r);
+        p.quad_to(x, y, x + r, y);
+        let mut brush = Paint::default();
+        brush.set_color(color(self.tint(c)));
+        if let Some(p) = p.finish() {
+            self.pix
+                .fill_path(&p, &brush, FillRule::Winding, Transform::identity(), None);
+        }
+    }
+    fn dot(&mut self, x: f32, y: f32, r: f32, c: u32) {
+        if let Some(p) = PathBuilder::from_circle(x, y, r) {
+            let mut brush = Paint::default();
+            brush.set_color(color(self.tint(c)));
+            self.pix
+                .fill_path(&p, &brush, FillRule::Winding, Transform::identity(), None)
+        }
+    }
+    fn text(&mut self, s: &str, x: f32, y: f32, w: f32, size: u8, c: u32) {
+        self.label(s, x, y, w, size, c, true)
+    }
+    fn knob(&mut self, x: f32, y: f32, r: f32, n: f32, c: u32, bipolar: bool) {
+        self.dot(x, y, r + 2., PAD);
+        self.dot(x, y, r, 0x151719);
+        self.dot(x, y, r - 2., BG);
+        let arc = |u: f32| {
+            let t = (0.72 + 1.56 * u) * std::f32::consts::PI;
+            (x + (r - 1.) * t.cos(), y + (r - 1.) * t.sin())
+        };
+        self.stroke((0..=56).map(|j| arc(j as f32 / 56.)), 1., 0x575a5b);
+        let start = if bipolar { 0.5 } else { 0. };
+        if (n - start).abs() > 0.001 {
+            self.stroke(
+                (0..=56).map(|j| arc(start + (n - start) * j as f32 / 56.)),
+                1.6,
+                c,
+            )
+        }
+        let (a, b) = arc(n);
         self.stroke(
-            [
-                (mid + (xp - mid) * 0.4, y + 36. + (yp - y - 36.) * 0.4),
-                (mid + (xp - mid) * 0.72, y + 36. + (yp - y - 36.) * 0.72),
-            ],
-            2.,
-            INK,
+            [(x + (a - x) * 0.68, y + (b - y) * 0.68), (a, b)],
+            1.4,
+            TEXT,
         );
-        self.label(title, x + 3., y + 76., w - 6., 12, INK, true);
-        self.label(&display, x + 3., y + 94., w - 6., 12, c, true);
+    }
+    fn selector(&mut self, x: f32, y: f32, w: f32, s: &str) {
+        self.round(x, y, w, 18., 4., PAD);
+        for (l, f) in [(x + 7., 1.), (x + w - 7., -1.)] {
+            self.stroke(
+                [(l + 4. * f, y + 5.), (l, y + 9.), (l + 4. * f, y + 13.)],
+                1.6,
+                MUTED,
+            );
+        }
+        self.text(s, x + 15., y + 13., w - 30., 11, TEXT);
+    }
+    fn graph(&mut self, pts: &[(f32, f32)], bottom: f32, c: u32) {
+        if pts.len() < 2 {
+            return;
+        }
+        let mut p = PathBuilder::new();
+        p.move_to(pts[0].0, bottom);
+        for &(x, y) in pts {
+            p.line_to(x, y);
+        }
+        p.line_to(pts.last().unwrap().0, bottom);
+        p.close();
+        let mut paint = Paint::default();
+        let tint = self.tint(c);
+        paint.set_color_rgba8(
+            (tint >> 16) as u8,
+            (tint >> 8) as u8,
+            tint as u8,
+            if c == GREEN { 76 } else { 60 },
+        );
+        if let Some(p) = p.finish() {
+            self.pix
+                .fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None)
+        }
+        if c == GREEN {
+            for (w, opacity) in [(18., 4), (14., 7), (11., 10), (8., 15), (6., 20), (4., 28)] {
+                let mut p = PathBuilder::new();
+                p.move_to(pts[0].0, pts[0].1);
+                for &(x, y) in &pts[1..] {
+                    p.line_to(x, y)
+                }
+                let mut glow = Paint::default();
+                glow.set_color_rgba8((tint >> 16) as u8, (tint >> 8) as u8, tint as u8, opacity);
+                if let Some(path) = p.finish() {
+                    self.pix.stroke_path(
+                        &path,
+                        &glow,
+                        &Stroke {
+                            width: w,
+                            ..Default::default()
+                        },
+                        Transform::identity(),
+                        None,
+                    )
+                }
+            }
+        }
+        self.stroke(pts.iter().copied(), 2.2, c);
     }
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
     Tab(usize),
-    Group(usize),
+    Env(usize),
+    Lfo(usize),
+    Rand(usize),
     Param(usize),
-    Page(i32),
-}
-#[derive(Default)]
-struct Group {
-    title: String,
-    params: Vec<usize>,
-}
-fn classify(name: &str) -> (usize, String) {
-    let mut words = name.split('_');
-    let first = words.next().unwrap_or_default();
-    let next = words.next().unwrap_or_default();
-    let num = next.parse::<usize>().unwrap_or(1);
-    let (tab, prefix) = match first {
-        "osc" => (0, "Oscillator"),
-        "sample" => (0, "Sampler"),
-        "soundfont" => (0, "SoundFont"),
-        "filter" if next != "fx" => (0, "Filter"),
-        "env" => (2, "Envelope"),
-        "lfo" => (2, "LFO"),
-        "random" => (2, "Random"),
-        "modulation" => return (2, format!("Matrix {:02}", num)),
-        "chord" | "scale" | "arp" => return (0, first.to_uppercase()),
-        "effect" | "filter" | "chorus" | "compressor" | "delay" | "distortion" | "eq"
-        | "flanger" | "phaser" | "reverb" => return (1, first.to_uppercase()),
-        t if t.ends_with("fx") => {
-            return (
-                1,
-                format!("{} {:02}", t.trim_end_matches("fx").to_uppercase(), num),
-            )
-        }
-        _ => {
-            return (
-                3,
-                match first {
-                    "macro" => "Macros",
-                    "voice" => "Voice",
-                    "portamento" => "Glide",
-                    _ => "Engine",
-                }
-                .into(),
-            )
-        }
-    };
-    (tab, format!("{prefix} {num}"))
+    Step(usize, i32),
+    Remove(usize),
+    Add,
+    Choose(usize),
+    Key(i32),
 }
 pub struct Panel {
     vals: Arc<Values>,
+    model: Arc<Model>,
+    monitor: Arc<Monitor>,
+    doc: Arc<Value>,
+    revision: u64,
     paint: PaintBox,
-    tabs: [Vec<Group>; 4],
-    tab: usize,
-    group: usize,
-    first: usize,
-    page: usize,
-    hits: Vec<(f32, f32, f32, f32, Action)>,
     watch: Vec<(usize, f64)>,
-    dirty: bool,
+    hits: Vec<(f32, f32, f32, f32, Action)>,
     mouse: (f32, f32),
     drag: Option<(usize, f32, f64)>,
+    dirty: bool,
+    tab: usize,
+    env: usize,
+    lfo: usize,
+    random: usize,
+    first: usize,
+    adding: bool,
+    pressed: i32,
+    wave: HashMap<usize, Table>,
+    sample: HashMap<usize, Sample>,
+    notes: [u64; 2],
+    peaks: [f32; 2],
+    scope: [f32; 32],
 }
 impl Panel {
-    pub fn new(vals: Arc<Values>) -> Self {
-        let mut tabs: [Vec<Group>; 4] = Default::default();
-        for (i, p) in schema().iter().enumerate() {
-            if p.name.is_empty() || p.id >= crate::params::MIDI || p.flags & 2 != 0 {
-                continue;
-            }
-            let (tab, title) = classify(p.name);
-            let groups = &mut tabs[tab];
-            let j = groups
+    pub fn accepts(file: &std::path::Path) -> bool {
+        file.extension().and_then(|s| s.to_str()).is_some_and(|s| {
+            ["aurixonskin", "vitaltheme", "vitalskin"]
                 .iter()
-                .position(|g| g.title == title)
-                .unwrap_or_else(|| {
-                    groups.push(Group {
-                        title,
-                        params: Vec::new(),
-                    });
-                    groups.len() - 1
-                });
-            groups[j].params.push(i);
-        }
-        for groups in &mut tabs {
-            groups.sort_by_key(
-                |g| match g.title.split_whitespace().next().unwrap_or_default() {
-                    "Oscillator" | "Envelope" | "EFFECT" | "Engine" => 0,
-                    "SoundFont" | "LFO" => 1,
-                    "Sampler" | "Random" => 2,
-                    "Filter" => 3,
-                    _ => 4,
-                },
-            );
-            for g in groups {
-                g.params.sort_by_key(|&i| {
-                    let n = schema()[i].name;
-                    [
-                        "_on",
-                        "_level",
-                        "_pan",
-                        "_transpose",
-                        "_tune",
-                        "_wave_frame",
-                        "_position",
-                        "_program",
-                        "_cutoff",
-                        "_resonance",
-                        "_mix",
-                        "_unison_voices",
-                        "_unison_detune",
-                    ]
-                    .iter()
-                    .position(|s| n.ends_with(s))
-                    .unwrap_or(90)
-                })
+                .any(|ext| s.eq_ignore_ascii_case(ext))
+        })
+    }
+    pub fn skin(&mut self, data: &[u8]) -> bool {
+        let Ok(doc) = crate::skin::read(data) else {
+            return false;
+        };
+        self.paint.colors.clear();
+        for (base, name) in [
+            (BG, "Background"),
+            (BODY, "Body"),
+            (SIDE, "Body Heading Background"),
+            (PAD, "Text Component Background"),
+            (TEXT, "Body Text"),
+            (GRAPH, "Widget Background"),
+            (MUTED, "Icon Button Off"),
+            (PURPLE, "Rotary Arc"),
+            (GREEN, "Modulation Meter"),
+            (0xe7c2ff, "Power Button On"),
+        ] {
+            if let Some(rgb) = doc[name]
+                .as_str()
+                .and_then(|s| u32::from_str_radix(s, 16).ok())
+            {
+                self.paint.colors.insert(base, rgb & 0xffffff);
             }
         }
+        self.dirty = true;
+        true
+    }
+    pub fn new(vals: Arc<Values>, model: Arc<Model>) -> Self {
+        let monitor = model.monitor.lock().unwrap().clone();
         Self {
             vals,
+            model,
+            monitor,
+            doc: Default::default(),
+            revision: u64::MAX,
             paint: PaintBox {
+                colors: HashMap::new(),
                 pix: Pixmap::new(W, H).unwrap(),
                 glyphs: HashMap::new(),
             },
-            tabs,
-            tab: 0,
-            group: 0,
-            first: 0,
-            page: 0,
-            hits: vec![],
             watch: vec![],
-            dirty: true,
+            hits: vec![],
             mouse: (0., 0.),
             drag: None,
+            dirty: true,
+            tab: 0,
+            env: 1,
+            lfo: 1,
+            random: 1,
+            first: 0,
+            adding: false,
+            pressed: 0,
+            wave: HashMap::new(),
+            sample: HashMap::new(),
+            notes: [0; 2],
+            peaks: [0.; 2],
+            scope: [0.; 32],
         }
     }
-    pub fn changed(&self) -> bool {
-        self.dirty
-            || self
-                .watch
-                .iter()
-                .any(|&(i, v)| v != self.vals.normalized(i))
+    fn value(&mut self, i: usize) -> f32 {
+        let n = self.vals.normalized(i);
+        self.watch.push((i, n));
+        n as f32
+    }
+    fn get(&mut self, name: &str) -> f32 {
+        id(name).map_or(0., |i| {
+            let n = self.value(i);
+            schema()[i].plain(n as f64) as f32
+        })
+    }
+    fn bind(&mut self, x: f32, y: f32, w: f32, h: f32, a: Action) {
+        self.hits.push((x, y, w, h, a))
     }
     fn hit(&self) -> Option<Action> {
         let (x, y) = self.mouse;
@@ -300,50 +485,122 @@ impl Panel {
             .find(|&&(a, b, w, h, _)| x >= a && x < a + w && y >= b && y < b + h)
             .map(|r| r.4)
     }
+    fn mask(&mut self) -> u32 {
+        let mut mask = (self.get("voice_rack_slots") as i32).max(0) as u32;
+        if self.vals.get(key("voice_rack_slots")) < 0. {
+            mask = 1;
+        }
+        mask |= (self.get("voice_extra_sampler_slots") as u32) << 20;
+        for (i, &s) in MODULES.iter().enumerate() {
+            if self.get(&format!("{s}_on")) >= 0.5
+                || i >= 15 && i < 20 && self.get(&format!("{s}_present")) >= 0.5
+            {
+                mask |= 1 << i
+            }
+        }
+        mask
+    }
+    fn set(&self, name: &str, x: f64, edits: &mut Vec<Edit>) {
+        if let Some(i) = id(name) {
+            let v = schema()[i].norm(x);
+            self.vals.set(i, v);
+            edits.extend([Edit::Begin(i), Edit::Set(i, v), Edit::End(i)]);
+        }
+    }
+    fn toggle(&mut self, i: usize, on: bool, edits: &mut Vec<Edit>) {
+        let mut bits = self.mask();
+        if on {
+            bits |= 1 << i
+        } else {
+            bits &= !(1 << i)
+        }
+        let s = MODULES[i];
+        let x = if on { 1. } else { 0. };
+        if i < 15 {
+            self.set("voice_rack_slots", (bits & 32767) as f64, edits)
+        } else if i < 20 {
+            self.set(&format!("{s}_present"), x, edits)
+        } else {
+            self.set("voice_extra_sampler_slots", (bits >> 20) as f64, edits)
+        }
+        if on && matches!(i, 12 | 13) {
+            self.set(if i == 12 { "chord_1_on" } else { "arp_1_on" }, 0., edits)
+        }
+        self.set(&format!("{s}_on"), x, edits);
+        self.first = if on {
+            ORDER
+                .iter()
+                .filter(|&&j| bits & (1 << j) != 0)
+                .position(|j| *j == i)
+                .unwrap_or(0)
+                .saturating_sub(3)
+        } else {
+            0
+        };
+        self.adding = false;
+    }
+    pub fn changed(&self) -> bool {
+        self.dirty
+            || self.model.revision.load(Acquire) != self.revision
+            || self
+                .watch
+                .iter()
+                .any(|&(i, v)| self.vals.normalized(i) != v)
+            || (0..2).any(|i| {
+                self.monitor.notes[i].load(Relaxed) != self.notes[i]
+                    || self.monitor.peaks[i].load(Relaxed) != 0
+                    || self.peaks[i] > 0.
+            })
+    }
     pub fn scroll(&mut self, y: f32) {
-        let step = if y > 0. {
+        if self.adding {
+            return;
+        }
+        let delta = if y > 0. {
             -1
         } else if y < 0. {
             1
         } else {
             return;
         };
-        if self.mouse.0 < 204. {
-            self.first = self
-                .first
-                .saturating_add_signed(step)
-                .min(self.tabs[self.tab].len().saturating_sub(14))
+        if self.mouse.0 > 876. {
+            if self.mouse.1 < 265. {
+                self.env = self.env.saturating_add_signed(delta).clamp(1, 6)
+            } else {
+                self.lfo = self.lfo.saturating_add_signed(delta).clamp(1, 8)
+            }
         } else {
-            self.change_page(step)
+            self.first = self.first.saturating_add_signed(delta)
         }
         self.dirty = true;
     }
-    fn change_page(&mut self, step: isize) {
-        self.page = self
-            .page
-            .saturating_add_signed(step)
-            .min((self.tabs[self.tab][self.group].params.len() - 1) / 20);
-    }
     pub fn release(&mut self) -> Option<Edit> {
+        if self.pressed != 0 {
+            self.pressed = 0;
+            self.monitor.key.store(0, Release);
+            self.dirty = true
+        }
         self.drag.take().map(|(i, _, _)| Edit::End(i))
     }
     pub fn motion(&mut self, x: f32, y: f32) -> Vec<Edit> {
         let old = self.hit();
         self.mouse = (x, y);
-        self.dirty |= old != self.hit();
+        if self.adding {
+            self.dirty |= old != self.hit();
+        }
+        if self.pressed != 0 {
+            if let Some(Action::Key(k)) = self.hit() {
+                self.pressed = k + 1;
+                self.monitor.key.store(k + 1, Release);
+                self.dirty = true;
+            }
+        }
         if let Some((i, start, n)) = self.drag {
             let p = &schema()[i];
-            let factor = if p.steps > 0 {
-                (p.steps as f64 * 7.).max(60.)
-            } else {
-                155.
-            };
-            let next = (n + (start - y) as f64 / factor).clamp(0., 1.);
-            let v = if p.steps > 0 {
-                p.norm(p.plain(next))
-            } else {
-                next
-            };
+            let pos = if p.name == "volume" { -x } else { y };
+            let v = (n + (start - pos) as f64 / if p.name == "volume" { 224. } else { 145. })
+                .clamp(0., 1.);
+            let v = if p.steps > 0 { p.norm(p.plain(v)) } else { v };
             if self.vals.normalized(i) != v {
                 self.vals.set(i, v);
                 return vec![Edit::Set(i, v)];
@@ -351,286 +608,1054 @@ impl Panel {
         }
         vec![]
     }
-    pub fn press(&mut self, reset: bool) -> Vec<Edit> {
+    pub fn press(&mut self, right: bool) -> Vec<Edit> {
         let mut edits: Vec<_> = self.release().into_iter().collect();
         self.dirty = true;
         match self.hit() {
-            Some(Action::Tab(t)) => {
-                self.tab = t;
-                self.first = 0;
-                self.page = 0;
-                self.group = 0;
+            Some(Action::Tab(i)) => {
+                self.tab = i;
+                self.first = 0
             }
-            Some(Action::Group(g)) => {
-                self.group = g;
-                self.page = 0;
+            Some(Action::Env(i)) => self.env = i,
+            Some(Action::Lfo(i)) => self.lfo = i,
+            Some(Action::Rand(i)) => self.random = i,
+            Some(Action::Add) => self.adding = true,
+            Some(Action::Choose(i)) => self.toggle(i, true, &mut edits),
+            Some(Action::Remove(i)) if right => self.toggle(i, false, &mut edits),
+            Some(Action::Key(k)) => {
+                self.pressed = k + 1;
+                self.monitor.key.store(k + 1, Release);
             }
-            Some(Action::Page(d)) => self.change_page(d as isize),
+            Some(Action::Step(i, step)) => {
+                let p = &schema()[i];
+                let max = p.plain(1.) as i32;
+                let min = p.plain(0.) as i32;
+                let n =
+                    (self.vals.get(i) as i32 + step - min).rem_euclid((max - min + 1).max(1)) + min;
+                self.set(p.name, n as f64, &mut edits);
+            }
             Some(Action::Param(i)) => {
                 let p = &schema()[i];
                 let n = self.vals.normalized(i);
                 edits.push(Edit::Begin(i));
-                if reset || p.steps == 1 {
-                    let v = if reset {
+                if right || p.steps == 1 {
+                    let v = if right {
                         p.default
+                    } else if n < 0.5 {
+                        1.
                     } else {
-                        if n < 0.5 {
-                            1.
-                        } else {
-                            0.
-                        }
+                        0.
                     };
                     self.vals.set(i, v);
                     edits.extend([Edit::Set(i, v), Edit::End(i)]);
                 } else {
-                    self.drag = Some((i, self.mouse.1, n))
+                    self.drag = Some((
+                        i,
+                        if p.name == "volume" {
+                            -self.mouse.0
+                        } else {
+                            self.mouse.1
+                        },
+                        n,
+                    ))
                 }
             }
-            None => {}
+            _ => self.adding = false,
         }
         edits
+    }
+    fn dial(&mut self, name: &str, x: f32, y: f32, r: f32, label: &str, width: f32, c: u32) {
+        let Some(i) = id(name) else { return };
+        let v = self.value(i);
+        self.paint.knob(x, y, r, v, c, schema()[i].plain(0.) < 0.);
+        if !label.is_empty() {
+            self.paint
+                .round(x - width / 2., y + r + 3., width, 18., 9., SIDE);
+            self.paint
+                .text(label, x - width / 2., y + r + 16., width, 10, TEXT);
+        }
+        self.bind(
+            x - width / 2.,
+            y - r - 3.,
+            width,
+            r * 2. + 5.,
+            Action::Param(i),
+        );
+    }
+    fn selector(&mut self, name: &str, x: f32, y: f32, w: f32) {
+        let Some(i) = id(name) else { return };
+        let n = self.value(i);
+        let s = schema()[i].text(n as f64);
+        self.paint.selector(
+            x,
+            y,
+            w,
+            &if s == "None" {
+                "---".into()
+            } else {
+                s.to_uppercase()
+            },
+        );
+        self.bind(x, y, w, 18., Action::Param(i));
+        for (l, d) in [(x, -1), (x + w - 21., 1)] {
+            self.bind(l, y, 21., 18., Action::Step(i, d));
+        }
+    }
+    fn number(&mut self, name: &str, x: f32, y: f32, w: f32, unit: &str) {
+        let Some(i) = id(name) else { return };
+        let n = self.value(i);
+        let v = schema()[i].plain(n as f64);
+        let display = if name.ends_with("_unison_detune") {
+            format!("{:.0}%", v * v)
+        } else if name.ends_with("_phase") && unit.is_empty() {
+            format!("{:.0}", v * 360.)
+        } else {
+            match unit {
+                "%" => format!("{:.0}%", v * 100.),
+                "choice" => schema()[i].text(n as f64),
+                _ => format!("{v:.0}{unit}"),
+            }
+        };
+        self.paint.text(&display, x, y, w, 14, TEXT);
+        self.bind(x, y - 20., w, 31., Action::Param(i));
+    }
+    fn header(&mut self) {
+        let b = &mut self.paint;
+        let mut tab_hits = vec![];
+        for (i, (title, x, w)) in [
+            ("VOICE", 12., 103.),
+            ("EFFECTS", 115., 103.),
+            ("MATRIX", 218., 103.),
+            ("ADVANCE", 321., 110.),
+        ]
+        .iter()
+        .copied()
+        .enumerate()
+        {
+            if self.tab == i {
+                b.rect(x, 3., w, 3., PURPLE);
+            }
+            b.text(
+                title,
+                x,
+                34.,
+                w,
+                19,
+                if self.tab == i { PURPLE } else { TEXT },
+            );
+            tab_hits.push((x, 2., w, 47., Action::Tab(i)));
+        }
+        self.hits.extend(tab_hits);
+        b.text("LEGACY", 432., 31., 56., 11, TEXT);
+        b.round(497., 12., 405., 30., 13., PAD);
+        b.text(
+            self.doc["preset_name"].as_str().unwrap_or("Init Preset"),
+            522.,
+            34.,
+            355.,
+            19,
+            TEXT,
+        );
+        for (x, s) in [(507., 1.), (891., -1.)] {
+            b.stroke([(x + s * 8., 22.), (x, 27.), (x + s * 8., 32.)], 1.5, MUTED);
+        }
+        b.stroke(
+            [(915., 28.), (915., 34.), (931., 34.), (931., 28.)],
+            1.,
+            MUTED,
+        );
+        b.stroke([(923., 20.), (923., 30.)], 1., MUTED);
+        b.stroke([(919., 26.), (923., 30.), (927., 26.)], 1., MUTED);
+        for y in [22., 27., 32.] {
+            b.rect(941., y, 16., 1., MUTED);
+        }
+        for i in 0..2 {
+            let y = 15. + i as f32 * 6.;
+            b.rect(988., y, 224., 5., 0x17191a);
+            let a = self.peaks[i]
+                .max(f32::from_bits(self.monitor.peaks[i].swap(0, Relaxed)))
+                .clamp(0., 2.);
+            if a > 0.001 {
+                b.rect(
+                    988.,
+                    y,
+                    224. * (1. + a.log10() / 3.).clamp(0., 1.),
+                    5.,
+                    GREEN,
+                );
+            }
+            self.peaks[i] = if a < 0.002 { 0. } else { a * 0.84 };
+        }
+        for j in 0..9 {
+            b.rect(988. + j as f32 * 28., 31., 1., 3., MUTED);
+        }
+        b.round(1225., 7., 165., 40., 9., 0x171819);
+        self.scope = std::array::from_fn(|i| {
+            f32::from_bits(self.monitor.trace[i].load(Relaxed)).clamp(-1., 1.)
+        });
+        b.stroke(
+            self.scope
+                .iter()
+                .enumerate()
+                .map(|(i, v)| (1225. + i as f32 * 5.3, 27. - 18. * v)),
+            1.2,
+            0x8467a7,
+        );
+        let i = key("volume");
+        let x = 988. + 224. * self.value(i);
+        self.paint
+            .stroke([(x - 3., 38.), (x, 35.), (x + 3., 38.)], 1.6, TEXT);
+        self.bind(982., 10., 235., 32., Action::Param(i));
+    }
+    fn macros(&mut self) {
+        for j in 0..9 {
+            let y = 51. + 72. * j as f32;
+            self.paint.round(12., y + 1., 79., 69., 4., GRAPH);
+            self.paint.round(12., y, 79., 68., 4., BODY);
+            self.paint.round(98., y, 55., 68., 4., PAD);
+            if j > 0 {
+                self.paint
+                    .stroke([(142., y + 62.), (148., y + 56.)], 4., 0x505456)
+            }
+            let title = if j == 0 {
+                "ALL".to_string()
+            } else {
+                format!("MACRO {j}")
+            };
+            self.paint.text(&title, 12., y + 59., 79., 10, TEXT);
+            let n = if j == 0 {
+                "macro_all".to_string()
+            } else {
+                format!("macro_control_{j}")
+            };
+            self.dial(&n, 51., y + 26., 14., "", 63., PURPLE);
+        }
+        self.paint.round(12., 749., 141., 70., 4., BODY);
+        for (x, name, title) in [(47., "pitch_wheel", "PITCH"), (118., "mod_wheel", "MOD")] {
+            self.paint.round(x - 24., 700., 48., 47., 3., 0x202427);
+            self.paint.text(title, x - 24., 711., 48., 10, TEXT);
+            let i = key(name);
+            let n = self.value(i);
+            self.paint.round(x - 12., 753., 24., 61., 5., PAD);
+            for j in 0..7 {
+                self.paint.round(
+                    x - 10.,
+                    755. + 8. * j as f32,
+                    20.,
+                    9.,
+                    3.,
+                    if j % 2 == 0 { MUTED } else { 0x7b7c7e },
+                );
+            }
+            self.paint
+                .round(x - 10., 805. - 50. * n, 20., 8., 3., 0xd8c7ff);
+            self.bind(x - 28., 748., 56., 69., Action::Param(i));
+        }
+    }
+    fn channel(&mut self, i: usize, y: f32) {
+        let pre = MODULES[i];
+        let p = |s: &str| format!("{pre}_{s}");
+        let osc = i < 5;
+        let sf = (15..20).contains(&i);
+        let on = id(&p("on")).unwrap();
+        let active = self.value(on) > 0.5;
+        self.paint.round(163., y + 1., 692., 138., 4., 0x151719);
+        self.paint
+            .round(163., y, 692., 137., 4., if active { BODY } else { SIDE });
+        self.paint.round(163., y, 32., 137., 4., SIDE);
+        if active {
+            let mut brush = Paint::default();
+            let center = Point::from_xy(179., y + 16.);
+            let c = self.paint.tint(PURPLE);
+            let shade = |a| Color::from_rgba8((c >> 16) as u8, (c >> 8) as u8, c as u8, a);
+            if let Some(shader) = RadialGradient::new(
+                center,
+                center,
+                16.,
+                vec![
+                    GradientStop::new(0., shade(240)),
+                    GradientStop::new(0.43, shade(155)),
+                    GradientStop::new(0.68, shade(46)),
+                    GradientStop::new(1., shade(0)),
+                ],
+                SpreadMode::Pad,
+                Transform::identity(),
+            ) {
+                brush.shader = shader;
+                self.paint.pix.fill_rect(
+                    Rect::from_xywh(163., y, 32., 32.).unwrap(),
+                    &brush,
+                    Transform::identity(),
+                    None,
+                );
+            }
+        }
+        self.paint
+            .dot(179., y + 16., 7., if active { 0xe7c2ff } else { BODY });
+        self.bind(163., y, 32., 33., Action::Param(on));
+        let title = module_name(i);
+        self.paint.vertical(&title, 179, y as usize + 78);
+        self.bind(163., y + 33., 32., 104., Action::Remove(i));
+        self.paint
+            .round(200., y + 4., 121., if osc { 39. } else { 107. }, 4., PAD);
+        self.paint.round(238., y + 4., 44., 19., 5., SIDE);
+        self.paint.text("PITCH", 238., y + 17., 44., 10, TEXT);
+        let py = y + if osc { 29. } else { 65. };
+        self.number(&p("transpose"), 201., py, 37., "");
+        self.number(&p("tune"), 282., py, 37., "");
+        for j in 0..12 {
+            let black = matches!(j, 1 | 3 | 6 | 8 | 10);
+            let a = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6][j] as f32;
+            self.paint.dot(
+                243. + a * 5.5 + if black { 2.75 } else { 0. },
+                py + if black { 2. } else { 7. },
+                2.3,
+                0x494d50,
+            );
+        }
+        self.selector(&p("destination"), 200., y + 114., 121.);
+        let index = if i >= 20 {
+            i - 17
+        } else if sf {
+            i - 15
+        } else {
+            i.saturating_sub(5)
+        };
+        let s = &self.doc["settings"];
+        let d = if osc {
+            &s["wavetables"][i]
+        } else if sf {
+            if index == 0 {
+                &s["soundfont"]
+            } else {
+                &s["additional_soundfonts"][index - 1]
+            }
+        } else if index == 0 {
+            &s["sample"]
+        } else {
+            &s["additional_samples"][index - 1]
+        };
+        let title = d["name"]
+            .as_str()
+            .or_else(|| {
+                d["path"]
+                    .as_str()
+                    .and_then(|s| s.rsplit(['/', '\\']).next())
+            })
+            .unwrap_or(if osc {
+                "Init"
+            } else if sf {
+                "SoundFont"
+            } else {
+                "Sample"
+            })
+            .to_owned();
+        let mut points = vec![];
+        if osc {
+            let t = self
+                .wave
+                .entry(i)
+                .or_insert_with(|| Table::load(d, &mut realfft::RealFftPlanner::new()));
+            let pos = self.vals.get(key(&p("wave_frame")));
+            for j in 0..267 {
+                points.push((
+                    326. + j as f32,
+                    y + 70.
+                        - t.sample(pos, (j as f32 / 266. + 0.5).fract(), 0)
+                            .clamp(-1., 1.)
+                            * 29.,
+                ));
+            }
+        } else if !sf {
+            let sample = self.sample.entry(i).or_insert_with(|| Sample::load(d));
+            let mut pos = 0.;
+            for j in 0..267 {
+                let s = sample.next(&mut pos, sample.length() / 267., false, false);
+                points.push((326. + j as f32, y + 70. - s[0].clamp(-1., 1.) * 33.));
+            }
+        }
+        self.paint.round(326., y + 4., 266., 128., 7., GRAPH);
+        self.paint
+            .text(&shorten(&title, 31), 343., y + 22., 232., 14, TEXT);
+        for (x, z) in [(334., 1.), (584., -1.)] {
+            self.paint.stroke(
+                [(x + z * 6., y + 12.), (x, y + 16.), (x + z * 6., y + 20.)],
+                1.2,
+                MUTED,
+            );
+        }
+        if sf {
+            if let Some(k) = id(&p("program")) {
+                self.bind(326., y + 4., 24., 24., Action::Step(k, -1));
+                self.bind(567., y + 4., 24., 24., Action::Step(k, 1));
+                self.number(&p("program"), 350., y + 75., 215., "");
+            }
+        } else {
+            self.paint.graph(&points, y + 70., PURPLE);
+        }
+        if osc {
+            self.paint.text("2D", 329., y + 122., 27., 14, TEXT);
+            self.paint.text("CAP", 373., y + 122., 40., 13, TEXT);
+            self.paint
+                .stroke([(571., y + 123.), (582., y + 112.)], 4., MUTED);
+            self.dial(&p("level"), 229., y + 69., 18., "LEVEL", 58., PURPLE);
+            self.dial(&p("pan"), 292., y + 69., 18., "PAN", 58., PURPLE);
+            let z = key(&p("wave_frame"));
+            let n = self.value(z);
+            self.paint.rect(596., y + 5., 3., 126., PAD);
+            self.paint.rect(596., y + 120. - 112. * n, 3., 12., TEXT);
+            self.bind(587., y + 3., 19., 130., Action::Param(z));
+            for (x, title) in [(603., "UNISON"), (729., "PHASE")] {
+                self.paint.round(x, y + 4., 121., 39., 4., PAD);
+                self.paint.round(x + 37., y + 4., 47., 19., 4., SIDE);
+                self.paint.text(title, x + 37., y + 17., 47., 10, TEXT);
+            }
+            self.number(&p("unison_voices"), 605., y + 29., 36., "v");
+            self.number(&p("unison_detune"), 679., y + 29., 45., "%");
+            self.number(&p("phase"), 729., y + 29., 42., "");
+            self.number(&p("random_phase"), 802., y + 29., 48., "%");
+            self.dial(
+                &p("spectral_morph_amount"),
+                663.,
+                y + 81.,
+                28.,
+                "",
+                105.,
+                PURPLE,
+            );
+            self.dial(
+                &p("distortion_amount"),
+                789.,
+                y + 81.,
+                28.,
+                "",
+                105.,
+                PURPLE,
+            );
+            self.selector(&p("spectral_morph_type"), 603., y + 114., 121.);
+            self.selector(&p("distortion_type"), 729., y + 114., 121.);
+        } else {
+            self.paint.text("POSITION", 326., y + 125., 55., 10, TEXT);
+            if let Some(k) = id(&p("position")) {
+                let n = self.value(k);
+                self.paint.rect(385., y + 119., 198., 4., BODY);
+                self.paint.rect(385. + 190. * n, y + 117., 9., 8., TEXT);
+                self.bind(380., y + 108., 210., 27., Action::Param(k));
+            }
+            self.dial(&p("level"), 624., y + 61., 18., "LEVEL", 54., PURPLE);
+            self.dial(&p("pan"), 683., y + 61., 18., "PAN", 54., PURPLE);
+            self.paint.round(721., y + 4., 128., 128., 5., PAD);
+            for (j, (k, label)) in [
+                ("keytrack", "KEY"),
+                ("random_phase", "RAND"),
+                ("loop", "LOOP"),
+                ("bounce", "PING"),
+                ("formant", "FORM"),
+                (if sf { "fixed_key" } else { "auto_root" }, "ROOT"),
+            ]
+            .iter()
+            .enumerate()
+            {
+                if let Some(q) = id(&p(k)) {
+                    let n = self.value(q);
+                    let x = 724. + (j % 2) as f32 * 62.;
+                    let row = y + 7. + (j / 2) as f32 * 41.;
+                    self.paint.text(
+                        label,
+                        x,
+                        row + 24.,
+                        58.,
+                        12,
+                        if n > 0.5 { PURPLE } else { MUTED },
+                    );
+                    self.bind(x, row, 58., 39., Action::Param(q));
+                }
+            }
+        }
+    }
+    fn modulation(&mut self) {
+        for (y, h, count, sel, label) in [
+            (51., 213., 3, self.env, "ENV"),
+            (268., 284., 4, self.lfo, "LFO"),
+            (556., 143., 2, self.random, "RAND"),
+        ] {
+            let w = if label == "RAND" { 239. } else { 515. };
+            self.paint.round(877., y, w, h, 4., BODY);
+            let start = (sel - 1) / count * count;
+            for i in 0..count {
+                let row = y + 71. * i as f32;
+                let index = start + i + 1;
+                if sel != index {
+                    self.paint.round(877., row, 68., 70., 4., PAD);
+                }
+                self.paint.rect(879., row, 3., 70., GRAPH);
+                self.paint
+                    .text(&format!("{label} {index}"), 880., row + 14., 66., 11, TEXT);
+                self.bind(
+                    877.,
+                    row,
+                    68.,
+                    70.,
+                    match label {
+                        "ENV" => Action::Env(index),
+                        "LFO" => Action::Lfo(index),
+                        _ => Action::Rand(index),
+                    },
+                );
+            }
+        }
+        self.paint.round(950., 56., 437., 137., 8., GRAPH);
+        for j in 1..8 {
+            self.paint.rect(950. + 54.6 * j as f32, 56., 1., 137., PAD);
+        }
+        let names = ["delay", "attack", "hold", "decay", "sustain", "release"];
+        let [delay, a, h, d, s, r] = names.map(|n| self.get(&format!("env_{}_{n}", self.env)));
+        let t = [delay, a, h, d, r].map(|v| v.powi(4));
+        let scale = 424. / (t.iter().sum::<f32>() + 1.).max(4.);
+        let x = 954. + t[0] * scale;
+        let u = x + t[1] * scale;
+        let z = u + t[2] * scale;
+        let sustain = 190. - 130. * s;
+        let q = z + t[3] * scale;
+        let end = q + t[4] * scale;
+        let pts = [
+            (954., 190.),
+            (x, 190.),
+            (u, 60.),
+            (z, 60.),
+            (q, sustain),
+            (end, 190.),
+        ];
+        self.paint.graph(&pts, 190., GREEN);
+        for &(x, y) in &pts[1..6] {
+            self.paint.dot(x, y, 4., GREEN);
+            self.paint.dot(x, y, 2., GRAPH);
+        }
+        for (j, k) in names.iter().enumerate() {
+            self.dial(
+                &format!("env_{}_{k}", self.env),
+                984. + 72.8 * j as f32,
+                219.,
+                18.,
+                &k.to_uppercase(),
+                69.,
+                GREEN,
+            );
+        }
+        self.paint.round(950., 273., 58., 22., 10., PAD);
+        self.paint.text("OFF", 972., 288., 32., 10, TEXT);
+        self.paint.stroke([(956., 289.), (966., 279.)], 4., MUTED);
+        self.paint.round(1012., 273., 68., 22., 9., PAD);
+        self.paint.text("8    -    1", 1012., 289., 68., 14, TEXT);
+        self.paint.stroke(
+            [(1093., 289.), (1100., 289.), (1108., 279.), (1115., 279.)],
+            2.,
+            MUTED,
+        );
+        self.paint.round(1123., 273., 264., 22., 9., PAD);
+        let lfo = &self.doc["settings"]["lfos"][self.lfo - 1];
+        self.paint.text(
+            lfo["name"].as_str().unwrap_or("Triangle"),
+            1144.,
+            289.,
+            222.,
+            15,
+            TEXT,
+        );
+        for (x, k) in [(1133., 1.), (1377., -1.)] {
+            self.paint.stroke(
+                [(x + 6. * k, 279.), (x, 284.), (x + 6. * k, 289.)],
+                1.,
+                MUTED,
+            );
+        }
+        self.paint.round(950., 300., 437., 175., 8., GRAPH);
+        for j in 1..8 {
+            self.paint.rect(950. + 54.6 * j as f32, 300., 1., 175., PAD);
+        }
+        self.paint.rect(950., 387., 437., 1., PAD);
+        let mut points = vec![];
+        if let Some(xy) = lfo["points"].as_array() {
+            for p in xy.chunks_exact(2).take(1024) {
+                points.push((
+                    952. + 432. * p[0].as_f64().unwrap_or(0.).clamp(0., 1.) as f32,
+                    305. + 165. * p[1].as_f64().unwrap_or(0.).clamp(0., 1.) as f32,
+                ));
+            }
+        }
+        if points.len() < 2 {
+            points = vec![(952., 470.), (1168., 305.), (1384., 470.)]
+        }
+        self.paint.graph(&points, 474., GREEN);
+        for w in points.windows(2) {
+            self.paint
+                .dot((w[0].0 + w[1].0) * 0.5, (w[0].1 + w[1].1) * 0.5, 2.6, GREEN);
+        }
+        for (x, y) in points {
+            self.paint.dot(x, y, 4., GREEN);
+            self.paint.dot(x, y, 2., GRAPH);
+        }
+        self.paint.rect(950., 479., 437., 3., GRAPH);
+        for (i, k) in ["smooth_time", "delay_time", "stereo"].iter().enumerate() {
+            self.dial(
+                &format!("lfo_{}_{k}", self.lfo),
+                1159. + 94.5 * i as f32,
+                506.,
+                17.,
+                ["SMOOTH", "DELAY", "STEREO"][i],
+                88.,
+                GREEN,
+            );
+        }
+        for (y, prefix, num, k1, k2) in [
+            (486., "lfo", self.lfo, "sync_type", "MODE"),
+            (633., "random", self.random, "style", "STYLE"),
+        ] {
+            for (i, k) in [k1, "tempo"].iter().enumerate() {
+                let x = 950. + 83. * i as f32;
+                self.paint.round(x, y, 78., 61., 5., SIDE);
+                self.paint.round(x, y, 78., 43., 5., PAD);
+                self.number(&format!("{prefix}_{num}_{k}"), x, y + 27., 78., "choice");
+                self.paint
+                    .text(if i == 0 { k2 } else { "TEMPO" }, x, y + 56., 78., 10, TEXT);
+            }
+        }
+        for (j, label) in ["SYNC", "STEREO"].iter().enumerate() {
+            let x = 950. + 83. * j as f32;
+            let i = key(&format!("random_{}_{}", self.random, label.to_lowercase()));
+            let n = self.value(i);
+            self.paint.round(x, 561., 78., 19., 3., PAD);
+            self.paint.text(
+                label,
+                x,
+                575.,
+                78.,
+                11,
+                if n >= 0.5 { GREEN } else { MUTED },
+            );
+            self.bind(x, 561., 78., 19., Action::Param(i));
+        }
+        self.paint.round(950., 586., 161., 42., 7., GRAPH);
+        self.paint.rect(950., 607., 161., 1., BODY);
+        for (j, title) in [
+            "NOTE", "VELOCITY", "LIFT", "OCT NOTE", "PRESSURE", "SLIDE", "STEREO", "RAND",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let x = 1121. + 68. * (j % 4) as f32;
+            let y = 556. + 72. * (j / 4) as f32;
+            self.paint.round(x, y, 67., 71., 3., PAD);
+            self.paint.text(title, x, y + 14., 67., 11, TEXT);
+        }
+        self.paint.round(877., 703., 239., 71., 4., BODY);
+        self.paint.round(1121., 703., 271., 71., 4., BODY);
+        for (x, name, label) in [
+            (882., "polyphony", "VOICES"),
+            (950., "pitch_bend_range", "BEND"),
+        ] {
+            self.paint.round(x, 708., 63., 61., 5., SIDE);
+            self.paint.round(x, 708., 63., 43., 4., PAD);
+            self.number(name, x, 735., 63., "");
+            self.paint.text(label, x, 764., 63., 10, TEXT);
+        }
+        for (x, name, label) in [
+            (1039., "velocity_track", "VEL TRK"),
+            (1087., "stereo_routing", "SPREAD"),
+            (1153., "portamento_time", "GLIDE"),
+            (1211., "portamento_slope", "SLOPE"),
+        ] {
+            self.dial(name, x, 729., 17., label, 47., PURPLE);
+        }
+        for (j, (k, label)) in [
+            ("portamento_force", "ALWAYS GLIDE"),
+            ("portamento_scale", "OCTAVE SCALE"),
+            ("legato", "LEGATO"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let y = 708. + 21. * j as f32;
+            let i = key(k);
+            let n = self.value(i);
+            self.paint.round(1244., y, 143., 19., 3., PAD);
+            self.paint.text(
+                label,
+                1244.,
+                y + 14.,
+                143.,
+                11,
+                if n > 0.5 { PURPLE } else { MUTED },
+            );
+            self.bind(1244., y, 143., 19., Action::Param(i));
+        }
+    }
+    fn keyboard(&mut self) {
+        self.paint.round(153., 783., 1239., 36., 5., BODY);
+        self.notes = std::array::from_fn(|i| self.monitor.notes[i].load(Relaxed));
+        for black in [false, true] {
+            let mut white = 0;
+            for i in 0..128 {
+                let is_black = matches!(i % 12, 1 | 3 | 6 | 8 | 10);
+                let x = 153. + white as f32 * 16.52;
+                if !is_black {
+                    white += 1;
+                }
+                if is_black != black {
+                    continue;
+                }
+                let (x, w, h) = if black {
+                    (x - 5., 10., 24.)
+                } else {
+                    (x, 16.52, 36.)
+                };
+                let c = if self.pressed == i + 1 {
+                    SKY
+                } else if self.notes[i as usize / 64] & (1 << (i % 64)) != 0 {
+                    GREEN
+                } else if black {
+                    BG
+                } else {
+                    BODY
+                };
+                self.paint
+                    .round(x, 784., w - 0.6, h - 1., if black { 2. } else { 0.5 }, c);
+                if !black {
+                    self.paint.rect(x, 784., 0.8, 35., PAD);
+                }
+                self.bind(x, 784., w, h, Action::Key(i));
+            }
+        }
+    }
+    fn card(&mut self, prefix: &str, title: &str, y: f32, x: f32, w: f32, c: u32) {
+        self.paint.round(x, y, w, 136., 5., BODY);
+        self.paint.round(x, y, 32., 136., 5., SIDE);
+        self.paint.vertical(title, x as usize + 16, y as usize + 77);
+        if let Some(i) = id(&format!("{prefix}_on")) {
+            let n = self.value(i);
+            self.paint
+                .dot(x + 16., y + 16., 7., if n > 0.5 { c } else { PAD });
+            self.bind(x, y, 32., 33., Action::Param(i));
+        }
+        let prefix = format!("{prefix}_");
+        let ids: Vec<_> = schema()
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                p.name.strip_prefix(&prefix).is_some_and(|n| {
+                    n != "on" && !n.chars().next().is_some_and(|c| c.is_ascii_digit())
+                })
+            })
+            .map(|(i, _)| i)
+            .take(12)
+            .collect();
+        let column = (w - 39.) / 6.;
+        for (k, i) in ids.into_iter().enumerate() {
+            let name = schema()[i].name;
+            let label = shorten(&name[prefix.len()..].replace('_', " ").to_uppercase(), 13);
+            self.dial(
+                name,
+                x + 36. + column * ((k % 6) as f32 + 0.5),
+                y + 28. + 66. * (k / 6) as f32,
+                17.,
+                &label,
+                column - 4.,
+                c,
+            );
+        }
+    }
+    fn voice(&mut self) {
+        let mask = self.mask();
+        self.paint.round(163., 51., 692., 68., 3., PURPLE);
+        self.paint
+            .text("+ ADD MODULE", 163., 96., 692., 30, 0x0e1011);
+        self.bind(163., 51., 692., 68., Action::Add);
+        let count = mask.count_ones() as usize;
+        self.first = self.first.min(count.saturating_sub(4));
+        for (j, i) in ORDER
+            .into_iter()
+            .filter(|i| mask & (1 << i) != 0)
+            .skip(self.first)
+            .take(4)
+            .enumerate()
+        {
+            let y = 123. + 141. * j as f32;
+            if (8..15).contains(&i) {
+                self.card(MODULES[i], &module_name(i), y, 163., 692., YELLOW);
+                self.bind(163., y + 33., 32., 103., Action::Remove(i));
+            } else {
+                self.channel(i, y);
+            }
+        }
+        if count > 4 {
+            let s = 650. / count as f32;
+            self.paint
+                .round(861., 123. + self.first as f32 * s, 4., s * 4., 2., MUTED);
+        }
+        if self.adding {
+            self.hits.clear();
+            let b = &mut self.paint;
+            b.round(214., 154., 590., 302., 12., GRAPH);
+            b.text("Add module", 230., 188., 555., 20, TEXT);
+            for (j, (label, indices)) in [
+                ("OSCILLATOR", &ORDER[0..5]),
+                ("SOUNDFONT", &ORDER[5..10]),
+                ("SAMPLER", &ORDER[10..15]),
+                ("FILTER", &ORDER[15..19]),
+                ("ARP", &ORDER[19..20]),
+                ("CHORD", &ORDER[20..21]),
+                ("SCALE", &ORDER[21..22]),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let x = 232. + 186. * (j % 3) as f32;
+                let y = 204. + 81. * (j / 3) as f32;
+                let next = indices.iter().find(|&&i| mask & (1 << i) == 0);
+                b.round(x, y, 180., 75., 6., if next.is_some() { PAD } else { BG });
+                b.text(
+                    label,
+                    x,
+                    y + 42.,
+                    180.,
+                    14,
+                    if next.is_some() { PURPLE } else { MUTED },
+                );
+                if let Some(&i) = next {
+                    self.hits.push((x, y, 180., 75., Action::Choose(i)));
+                }
+            }
+        }
+    }
+    fn effects(&mut self) {
+        let fx = [
+            "chorus",
+            "compressor",
+            "delay",
+            "distortion",
+            "eq",
+            "filter_fx",
+            "flanger",
+            "phaser",
+            "reverb",
+            "shiftfx",
+            "colorfx",
+            "gainfx",
+            "drivefx",
+            "limitfx",
+            "grainfx",
+            "reversefx",
+            "allpassfx",
+        ];
+        let mut slots = vec![];
+        for j in 0..136 {
+            let val = self.doc["settings"][format!("effect_slot_{j}")]
+                .as_f64()
+                .unwrap_or(0.) as usize;
+            if val == 0 {
+                continue;
+            }
+            let slot = aurixon_dsp::rack::aurixon_effect_for_slot(val as i32);
+            if let Some(p) = fx.get(slot.kind as usize) {
+                slots.push(if slot.instance == 0 {
+                    p.to_string()
+                } else {
+                    format!("{p}_{}", slot.instance + 1)
+                });
+            }
+        }
+        self.paint.round(12., 51., 237., 719., 6., GRAPH);
+        self.paint.text("EFFECTS", 19., 77., 107., 16, TEXT);
+        self.selector("effect_chain_bypass", 126., 62., 112.);
+        self.number("effect_chain_mix", 38., 105., 162., "%");
+        self.first = self.first.min(slots.len().saturating_sub(5));
+        for (i, s) in slots.iter().enumerate().skip(self.first).take(5) {
+            let y = 51. + 144. * (i - self.first) as f32;
+            let c = [GREEN, PURPLE, YELLOW, SKY][i % 4];
+            self.paint.round(22., y + 69., 218., 33., 6., PAD);
+            self.paint.dot(38., y + 85., 5., c);
+            self.paint
+                .text(&s.to_uppercase(), 49., y + 90., 176., 13, TEXT);
+            self.card(s, &s.to_uppercase(), y, 258., 599., c);
+            if let Some(k) = id(&format!("{s}_on")) {
+                self.bind(22., y + 69., 218., 33., Action::Param(k));
+            }
+        }
+    }
+    fn matrix(&mut self) {
+        self.paint.round(163., 51., 692., 722., 4., GRAPH);
+        self.paint.rect(163., 51., 692., 33., PAD);
+        for (x, w, s) in [
+            (164., 39., "#"),
+            (205., 167., "SOURCE"),
+            (375., 76., "BIPOLAR"),
+            (454., 189., "AMOUNT"),
+            (644., 207., "DESTINATION"),
+        ] {
+            self.paint.text(s, x, 72., w, 13, TEXT);
+        }
+        self.first = self.first.min(45);
+        for row in 0..19 {
+            let i = self.first + row;
+            let y = 85. + row as f32 * 36.;
+            let m = &self.doc["settings"]["modulations"][i];
+            if row % 2 == 0 {
+                self.paint.rect(163., y, 692., 35., BG);
+            }
+            self.paint
+                .text(&(i + 1).to_string(), 165., y + 22., 37., 12, MUTED);
+            self.paint.text(
+                m["source"].as_str().unwrap_or("-"),
+                204.,
+                y + 22.,
+                165.,
+                12,
+                TEXT,
+            );
+            self.paint.text(
+                m["destination"].as_str().unwrap_or("-"),
+                644.,
+                y + 22.,
+                207.,
+                12,
+                TEXT,
+            );
+            if let Some(k) = id(&format!("modulation_{}_bipolar", i + 1)) {
+                let n = self.value(k);
+                self.paint.text(
+                    "↔",
+                    375.,
+                    y + 23.,
+                    76.,
+                    16,
+                    if n > 0.5 { PURPLE } else { MUTED },
+                );
+                self.bind(375., y, 76., 34., Action::Param(k))
+            }
+            if let Some(k) = id(&format!("modulation_{}_amount", i + 1)) {
+                let n = self.value(k);
+                self.paint.rect(465., y + 16., 167., 3., BODY);
+                self.paint.dot(465. + 167. * n, y + 17., 5., GREEN);
+                self.bind(454., y, 189., 34., Action::Param(k))
+            }
+        }
+    }
+    fn advanced(&mut self) {
+        let rows = schema()
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| !p.name.is_empty() && p.id < crate::params::MIDI && p.flags & 2 == 0)
+            .collect::<Vec<_>>();
+        self.first = self.first.min(rows.len().saturating_sub(20));
+        for (j, (i, p)) in rows.into_iter().skip(self.first).take(20).enumerate() {
+            let y = 51. + 36. * j as f32;
+            self.paint.round(163., y, 692., 34., 4., PAD);
+            self.paint
+                .label(p.label, 178., y + 22., 372., 13, TEXT, false);
+            let n = self.value(i);
+            self.paint.rect(560., y + 16., 140., 3., BODY);
+            self.paint.dot(560. + 140. * n, y + 17., 4., PURPLE);
+            self.paint
+                .text(&p.text(n as f64), 709., y + 22., 140., 12, TEXT);
+            self.bind(163., y, 692., 34., Action::Param(i));
+        }
     }
     pub fn draw(&mut self) -> &Pixmap {
         if !self.changed() {
             return &self.paint.pix;
         }
-        let hover = self.hit();
-        self.hits.clear();
+        let rev = self.model.revision.load(Acquire);
+        if rev != self.revision {
+            self.revision = rev;
+            self.doc = self.model.doc.lock().unwrap().clone();
+            self.monitor = self.model.monitor.lock().unwrap().clone();
+            self.wave.clear();
+            self.sample.clear();
+            self.first = 0;
+            self.adding = false;
+        }
+        self.paint.pix.fill(color(self.paint.tint(BG)));
         self.watch.clear();
+        self.hits.clear();
         self.dirty = false;
-        let c = TABS[self.tab].1;
-        let b = &mut self.paint;
-        b.pix.fill(color(BG));
-        b.rect(0., 0., 1080., 60., SURFACE);
-        b.stroke([(22., 40.), (35., 18.), (48., 40.), (36., 34.)], 3., c);
-        b.label("A U R I X O N", 62., 36., 145., 16, INK, false);
-        for (i, (title, tint)) in TABS.iter().enumerate() {
-            let x = 222. + 110. * i as f32;
-            let a = Action::Tab(i);
-            if i == self.tab {
-                b.rect(x + 14., 57., 82., 3., *tint);
-            }
-            b.label(
-                title,
+        self.header();
+        self.modulation();
+        self.keyboard();
+        if self.tab != 1 {
+            self.macros();
+        }
+        match self.tab {
+            0 => self.voice(),
+            1 => self.effects(),
+            2 => self.matrix(),
+            _ => self.advanced(),
+        }
+        if let Some((i, _, _)) = self.drag {
+            let x = self.mouse.0.clamp(4., W as f32 - 163.);
+            let y = (self.mouse.1 - 39.).clamp(3., H as f32 - 32.);
+            self.paint.round(x, y, 158., 28., 5., 0x111315);
+            self.paint.text(
+                &schema()[i].text(self.vals.normalized(i)),
                 x,
-                36.,
-                110.,
-                15,
-                if i == self.tab {
-                    *tint
-                } else if hover == Some(a) {
-                    INK
-                } else {
-                    DIM
-                },
-                true,
-            );
-            self.hits.push((x, 0., 110., 60., a));
-        }
-        b.label("M A S T E R", 815., 35., 90., 11, DIM, false);
-        let vol = key("volume");
-        let n = self.vals.normalized(vol);
-        self.watch.push((vol, n));
-        b.rect(905., 29., 144., 4., LINE);
-        b.rect(905., 29., 144. * n as f32, 4., c);
-        b.rect(903. + 144. * n as f32, 23., 4., 16., INK);
-        self.hits.push((900., 10., 160., 40., Action::Param(vol)));
-        let groups = &self.tabs[self.tab];
-        let group = &groups[self.group];
-        b.rect(14., 76., 188., 528., SURFACE);
-        b.label("MODULES", 30., 104., 110., 12, DIM, false);
-        b.label(
-            &format!("{:02}", groups.len()),
-            163.,
-            104.,
-            30.,
-            12,
-            c,
-            false,
-        );
-        for (j, g) in groups.iter().enumerate().skip(self.first).take(14) {
-            let y = 120. + (j - self.first) as f32 * 34.;
-            let a = Action::Group(j);
-            if self.group == j || hover == Some(a) {
-                b.rect(21., y, 174., 32., LINE);
-            }
-            if self.group == j {
-                b.rect(21., y, 3., 32., c);
-            }
-            b.label(
-                &g.title,
-                35.,
-                y + 21.,
-                140.,
-                14,
-                if self.group == j { INK } else { DIM },
-                false,
-            );
-            if let Some(&i) = g
-                .params
-                .iter()
-                .find(|&&i| schema()[i].name.ends_with("_on"))
-            {
-                let n = self.vals.normalized(i);
-                self.watch.push((i, n));
-                b.rect(177., y + 13., 6., 6., if n >= 0.5 { c } else { BG });
-            }
-            self.hits.push((20., y, 176., 32., a));
-        }
-        if groups.len() > 14 {
-            let step = 476. / groups.len() as f32;
-            b.rect(199., 120. + self.first as f32 * step, 2., 14. * step, c);
-        }
-        b.rect(216., 76., 578., 528., SURFACE);
-        b.label(&group.title, 238., 115., 375., 23, INK, false);
-        let pages = group.params.len().div_ceil(20);
-        if pages > 1 {
-            b.label(
-                &format!("{}   /   {}", self.page + 1, pages),
-                670.,
-                111.,
-                62.,
+                y + 19.,
+                158.,
                 13,
-                DIM,
-                true,
+                TEXT,
             );
-            for (x, d) in [(640., -1), (737., 1)] {
-                let a = Action::Page(d);
-                let s = d as f32;
-                b.rect(x, 87., 32., 34., if hover == Some(a) { LINE } else { BG });
-                b.stroke(
-                    [
-                        (x + 16. - s * 3., 98.),
-                        (x + 16. + s * 3., 104.),
-                        (x + 16. - s * 3., 110.),
-                    ],
-                    1.6,
-                    c,
-                );
-                self.hits.push((x, 87., 32., 34., a));
-            }
         }
-        b.rect(236., 136., 538., 1., LINE);
-        for (j, &i) in group
-            .params
-            .iter()
-            .skip(self.page * 20)
-            .take(20)
-            .enumerate()
-        {
-            let x = 225. + 112. * (j % 5) as f32;
-            let y = 147. + 112. * (j / 5) as f32;
-            let a = Action::Param(i);
-            let p = &schema()[i];
-            let n = self.vals.normalized(i);
-            self.watch.push((i, n));
-            if hover == Some(a) {
-                b.rect(x + 2., y, 108., 107., LINE);
-            }
-            let label = p.label.strip_prefix(&group.title).unwrap_or(p.label).trim();
-            b.dial(i, n, x, y, 112., c, label);
-            self.hits.push((x, y, 112., 108., a));
-        }
-        b.rect(808., 76., 258., 528., SURFACE);
-        b.label("AMP ENVELOPE", 827., 104., 170., 12, LILAC, false);
-        b.rect(822., 119., 230., 112., BG);
-        for j in 1..8 {
-            b.rect(822. + 28.75 * j as f32, 119., 1., 112., SURFACE);
-        }
-        let [at, de, su, re] = ["attack", "decay", "sustain", "release"].map(|suffix| {
-            let i = key(&format!("env_1_{suffix}"));
-            let n = self.vals.normalized(i);
-            self.watch.push((i, n));
-            n as f32
-        });
-        let total = at + de + re + 0.45;
-        let scale = 208. / total;
-        b.stroke(
-            [
-                (832., 220.),
-                (832. + at * scale, 129.),
-                (832. + (at + de) * scale, 220. - 91. * su),
-                (1040. - re * scale, 220. - 91. * su),
-                (1040., 220.),
-            ],
-            2.,
-            LILAC,
-        );
-        for (j, suffix) in ["attack", "decay", "sustain", "release"].iter().enumerate() {
-            let i = key(&format!("env_1_{suffix}"));
-            let x = 822. + 115. * (j % 2) as f32;
-            let y = 237. + 104. * (j / 2) as f32;
-            b.dial(i, self.vals.normalized(i), x, y, 115., LILAC, suffix);
-            self.hits.push((x, y, 115., 102., Action::Param(i)));
-        }
-        b.rect(826., 454., 222., 1., LINE);
-        for j in 0..4 {
-            let i = key(&format!("macro_control_{}", j + 1));
-            let y = 478. + 33. * j as f32;
-            let n = self.vals.normalized(i);
-            self.watch.push((i, n));
-            b.label(
-                &format!("Macro {}", j + 1),
-                828.,
-                y + 5.,
-                76.,
-                13,
-                DIM,
-                false,
-            );
-            b.rect(906., y, 137., 3., LINE);
-            b.rect(906., y, 137. * n as f32, 3., SKY);
-            b.rect(905. + 137. * n as f32, y - 4., 3., 11., SKY);
-            self.hits.push((824., y - 12., 230., 26., Action::Param(i)));
-        }
-        let info = if let Some(Action::Param(i)) = hover {
-            format!(
-                "{}     /     {}",
-                schema()[i].label,
-                schema()[i].text(self.vals.normalized(i))
-            )
-        } else {
-            "Scroll modules or control pages".to_string()
-        };
-        b.label(&info, 22., 633., 620., 13, INK, false);
-        b.label(
-            "Drag vertically to adjust     /     Right-click to reset",
-            752.,
-            633.,
-            320.,
-            12,
-            DIM,
-            false,
-        );
-        &b.pix
+        &self.paint.pix
     }
 }
 #[test]
-fn pages_and_automatable_drags() {
+fn desktop_controls() {
     let v = Arc::new(Values::default());
-    let mut p = Panel::new(v.clone());
+    let m = Arc::new(Model::default());
+    let mut p = Panel::new(v.clone(), m.clone());
     let img = p.draw();
     if let Ok(dest) = std::env::var("AURIXON_PANEL_IMAGE") {
         img.save_png(dest).unwrap();
     }
-    assert!(p.tabs.iter().all(|t| !t.is_empty()));
     assert!(!p.changed());
-    p.motion(280., 180.);
-    let edits = p.press(false);
+    assert!(p.skin(include_bytes!(
+        "../../../factory/skins/Graphite.aurixonskin"
+    )));
+    assert_eq!(p.paint.tint(BG), 0x1c2023);
+    assert!(!p.skin(b"invalid"));
+    p.draw();
+    p.motion(179., 139.);
+    let e = p.press(false);
     assert!(matches!(
-        edits.as_slice(),
+        e.as_slice(),
         [Edit::Begin(_), Edit::Set(_, _), Edit::End(_)]
     ));
-    p.motion(932., 478.);
+    p.motion(51., 149.);
     p.press(false);
-    p.motion(932., 400.);
-    assert!(matches!(p.release(), Some(Edit::End(_))));
+    p.motion(51., 80.);
+    p.release();
     assert!(v.normalized(key("macro_control_1")) > 0.4);
-    for tab in 0..4 {
-        p.draw();
-        p.motion(245. + 110. * tab as f32, 30.);
+    p.motion(630., 798.);
+    p.press(false);
+    assert!(p.monitor.key.load(Relaxed) > 0);
+    p.release();
+    assert_eq!(p.monitor.key.load(Relaxed), 0);
+    p.motion(465., 77.);
+    p.press(false);
+    p.draw();
+    p.motion(490., 230.);
+    p.press(false);
+    p.draw();
+    assert_eq!(v.get(key("soundfont_present")), 1.);
+    for i in 0..4 {
+        p.motion(48. + 103. * i as f32, 26.);
         p.press(false);
         p.draw();
-        assert_eq!(p.tab, tab);
+        assert_eq!(p.tab, i)
+    }
+    m.restore(serde_json::json!({"settings":{"voice_rack_slots":32767}}));
+    p.tab = 0;
+    p.draw();
+    for _ in 0..20 {
+        p.scroll(-1.);
+        p.draw();
     }
 }

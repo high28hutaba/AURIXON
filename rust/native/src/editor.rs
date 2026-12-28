@@ -126,14 +126,16 @@ const PLATFORM: &[u8] = b"X11EmbedWindowID";
 const PLATFORM: &[u8] = b"NSView";
 
 pub struct View {
+    model: Arc<panel::Model>,
     values: Arc<Values>,
     host: Host,
     bridge: RefCell<Option<Bridge>>,
     window: RefCell<Option<Window>>,
 }
 impl View {
-    pub fn create(values: Arc<Values>, host: Host) -> *mut IPlugView {
+    pub fn create(values: Arc<Values>, host: Host, model: Arc<panel::Model>) -> *mut IPlugView {
         ComWrapper::new(Self {
+            model,
             values,
             host,
             bridge: RefCell::default(),
@@ -187,6 +189,7 @@ impl IPlugViewTrait for View {
             return kResultFalse;
         };
         let values = self.values.clone();
+        let model = self.model.clone();
         #[cfg(target_os = "macos")]
         let size = dpi::LogicalSize::new(W as f64, H as f64);
         #[cfg(not(target_os = "macos"))]
@@ -196,7 +199,7 @@ impl IPlugViewTrait for View {
             .with_parent(&parent)
             .with_size(size)
             .with_resizable(false);
-        match Window::create(settings, move |ctx| Canvas::new(ctx, values, tx)) {
+        match Window::create(settings, move |ctx| Canvas::new(ctx, values, tx, model)) {
             Ok(w) if w.show().is_ok() => {
                 self.window.replace(Some(w));
                 kResultOk
@@ -266,14 +269,19 @@ struct Canvas {
     _timer: TimerHandle,
 }
 impl Canvas {
-    fn new(ctx: WindowContext, values: Arc<Values>, tx: Sender) -> Result<Self, HandlerError> {
+    fn new(
+        ctx: WindowContext,
+        values: Arc<Values>,
+        tx: Sender,
+        model: Arc<panel::Model>,
+    ) -> Result<Self, HandlerError> {
         let d = softbuffer::Context::new(ctx.clone())?;
         let surface = softbuffer::Surface::new(&d, ctx.clone())?;
         let timer = ctx.create_timer(Duration::from_millis(40))?;
         Ok(Self {
             ctx,
             surface: RefCell::new(surface),
-            panel: RefCell::new(Panel::new(values)),
+            panel: RefCell::new(Panel::new(values, model)),
             tx,
             _timer: timer,
         })
@@ -320,6 +328,39 @@ impl WindowHandler for Canvas {
         let sz = self.ctx.size().physical;
         let mut p = self.panel.borrow_mut();
         let edits = match e {
+            Event::Window(WindowEvent::Unfocused | WindowEvent::WillClose) => {
+                p.release().into_iter().collect()
+            }
+            Event::Mouse(
+                MouseEvent::DragEntered {
+                    data: DropData::Files(ref files),
+                    ..
+                }
+                | MouseEvent::DragMoved {
+                    data: DropData::Files(ref files),
+                    ..
+                },
+            ) if files.len() == 1 && Panel::accepts(&files[0]) => {
+                return EventStatus::AcceptDrop(DropEffect::Copy)
+            }
+            Event::Mouse(MouseEvent::DragDropped {
+                data: DropData::Files(files),
+                ..
+            }) if files.len() == 1 && Panel::accepts(&files[0]) => {
+                if let Ok(f) = std::fs::File::open(&files[0]) {
+                    use std::io::Read;
+                    let mut buf = Vec::new();
+                    if f.take(2_097_153).read_to_end(&mut buf).is_ok()
+                        && buf.len() <= 2_097_152
+                        && p.skin(&buf)
+                    {
+                        drop(p);
+                        self.ctx.request_redraw();
+                        return EventStatus::AcceptDrop(DropEffect::Copy);
+                    }
+                }
+                return EventStatus::Ignored;
+            }
             Event::Mouse(MouseEvent::CursorMoved { position, .. }) => p.motion(
                 (position.x * W as f64 / sz.width.max(1) as f64) as f32,
                 (position.y * H as f64 / sz.height.max(1) as f64) as f32,

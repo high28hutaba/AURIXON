@@ -35,8 +35,8 @@ impl Voice {
     }
 }
 impl Envelope {
-    fn new(v: &Values, ids: [usize; 9]) -> Self {
-        let [delay, attack, hold, decay, sustain, release, ap, dp, rp] = ids.map(|i| v.get(i));
+    fn new(read: impl Fn(usize) -> f32, ids: [usize; 9]) -> Self {
+        let [delay, attack, hold, decay, sustain, release, ap, dp, rp] = ids.map(read);
         Self {
             delay: delay.powi(4),
             attack: attack.powi(4),
@@ -120,7 +120,7 @@ struct Route {
     power: f32,
 }
 impl Route {
-    fn load(doc: &Value) -> Vec<Self> {
+    fn load(doc: &Value, block_controls: bool) -> Vec<Self> {
         let Some(mods) = doc["modulations"].as_array() else {
             return Vec::new();
         };
@@ -181,7 +181,17 @@ impl Route {
                     return None;
                 };
                 let name = m["destination"].as_str()?;
-                let target = if let Some(pos) = names.iter().position(|&n| n == name) {
+                let target = if block_controls {
+                    if !matches!(source, Source::Macro(_))
+                        || names.contains(&name)
+                        || name.starts_with("modulation_")
+                    {
+                        return None;
+                    }
+                    crate::params::schema()
+                        .iter()
+                        .position(|p| p.name == name && !p.name.is_empty())?
+                } else if let Some(pos) = names.iter().position(|&n| n == name) {
                     pos
                 } else {
                     AMOUNT
@@ -208,6 +218,9 @@ impl Route {
                 })
             })
             .collect();
+        if block_controls {
+            return routes;
+        }
         // Resolve dependencies once, including modulation of a modulation
         // amount. A cycle is only visited once and cannot recurse.
         for i in 0..routes.len() {
@@ -233,6 +246,17 @@ impl Route {
         let x = if self.bipolar { value * 2. - 1. } else { value };
         curve(x.abs(), self.power).copysign(x) * depth * if self.bipolar { 0.5 } else { 1. }
     }
+}
+fn macro_value(v: &Values, controls: &[Route], i: usize) -> f32 {
+    let mut n = v.normalized(i);
+    for r in controls {
+        if r.target == i && !r.muted {
+            if let Source::Macro(m) = r.source {
+                n += r.delta(v.get(m), r.depth) as f64;
+            }
+        }
+    }
+    crate::params::schema()[i].plain(n) as f32
 }
 struct Channel {
     destination: usize,
@@ -335,6 +359,7 @@ impl Default for Keys {
 pub struct Engine {
     soundfonts: Vec<crate::soundfont::Slot>,
     routes: Vec<Route>,
+    block_controls: Vec<Route>,
     keyboard: crate::keyboard::Keys,
     rack: Rack,
     pub beats_per_second: f32,
@@ -359,7 +384,8 @@ impl Engine {
     pub fn from_settings(doc: &Value) -> Self {
         let mut planner = realfft::RealFftPlanner::new();
         Self {
-            routes: Route::load(doc),
+            routes: Route::load(doc, false),
+            block_controls: Route::load(doc, true),
             soundfonts: crate::soundfont::Slot::load_all(doc),
             keyboard: Default::default(),
             rack: Rack::load(doc),
@@ -401,6 +427,17 @@ impl Engine {
                     }),
                 }
             }),
+        }
+    }
+    pub fn show_notes(&self, m: &crate::bridge::Monitor) {
+        let mut bits = [0u64; 2];
+        for v in &self.voices {
+            if v.active && v.held && (0..128).contains(&v.key) {
+                bits[v.key as usize / 64] |= 1u64 << (v.key % 64);
+            }
+        }
+        for (v, b) in m.notes.iter().zip(bits) {
+            v.store(b, std::sync::atomic::Ordering::Relaxed);
         }
     }
     pub fn set_beat(&mut self, beat: f64) {
@@ -565,7 +602,14 @@ impl Engine {
             self.voices.fill(Voice::default());
             return;
         }
-        let envelopes = keys.env.each_ref().map(|ids| Envelope::new(v, *ids));
+        // Macro destinations on envelopes and FX are in normalized space.
+        // Apply them before the parameter's display curve, leaving saved values alone.
+        for route in &mut self.block_controls {
+            route.update(v);
+        }
+        let controls = &self.block_controls;
+        let read = |i| macro_value(v, controls, i);
+        let envelopes = keys.env.each_ref().map(|ids| Envelope::new(read, *ids));
         let mut base = [0.; AMOUNT];
         let mut banks: [Option<crate::soundfont::Controls>; 5] = from_fn(|_| None);
         let mut scan = [false; 5];
@@ -779,7 +823,8 @@ impl Engine {
                 voice.age += 1. / self.rate as f64;
             }
         }
-        self.rack.render(v, l, r, self.rate, self.beats_per_second);
+        self.rack
+            .render(read, l, r, self.rate, self.beats_per_second);
         for (((left, right), dry), modulation) in
             l.iter_mut().zip(r.iter_mut()).zip(&direct).zip(master_mod)
         {
@@ -799,6 +844,22 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn macro_controls_shape_envelopes_and_effects_without_changing_saved_values() {
+        let doc = serde_json::json!({"macro_control_1":0.5,"env_2_attack":0.0,"reverb_decay_time":0.0,
+        "modulation_1_amount":0.5,"modulation_2_amount":0.25,
+        "modulations":[{"source":"macro_control_1","destination":"env_2_attack"},{"source":"macro_control_1","destination":"reverb_decay_time"}]});
+        let v = Values::default();
+        v.restore(&doc);
+        let mut routes = Route::load(&doc, true);
+        for r in &mut routes {
+            r.update(&v)
+        }
+        let a = key("env_2_attack");
+        assert!((macro_value(&v, &routes, a) - 0.594605).abs() < 1e-4);
+        assert!((macro_value(&v, &routes, key("reverb_decay_time")) - 1.5).abs() < 1e-4);
+        assert_eq!(v.get(a), 0.);
+    }
     #[test]
     fn matrix_levels_obey_bypass_and_bipolar() {
         let doc = serde_json::json!({"osc_1_on":1,"osc_1_level":0,"env_2_sustain":1,"modulation_3_amount":1,

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use crate::params::{key, Values};
+use crate::params::key;
+#[cfg(test)]
+use crate::params::Values;
 use aurixon_dsp::{
     allpass::*, aurixon_dsp_limit, color::*, rack::aurixon_effect_for_slot, starin::*, tone::*,
 };
@@ -89,14 +91,14 @@ impl Slot {
     }
     fn process(
         &mut self,
-        v: &Values,
+        read: impl Fn(usize) -> f32 + Copy,
         input: &Audio,
         output: &mut Audio,
         n: usize,
         rate: f32,
         bps: f32,
     ) {
-        let get = |i: usize| v.get(self.controls[i]);
+        let get = |i: usize| read(self.controls[i]);
         if let Unit::Desktop(s) = &mut self.unit {
             return s.process(get, &input[..n], &mut output[..n], rate, bps);
         }
@@ -227,8 +229,15 @@ impl Rack {
             slot.reset()
         }
     }
-    pub fn render(&mut self, v: &Values, l: &mut [f32], r: &mut [f32], rate: f32, bps: f32) {
-        if self.slots.is_empty() || v.get(self.bypass) >= 0.5 {
+    pub fn render(
+        &mut self,
+        read: impl Fn(usize) -> f32 + Copy,
+        l: &mut [f32],
+        r: &mut [f32],
+        rate: f32,
+        bps: f32,
+    ) {
+        if self.slots.is_empty() || read(self.bypass) >= 0.5 {
             return;
         }
         let n = l.len();
@@ -239,12 +248,12 @@ impl Rack {
         }
         let (mut src, mut dst) = (&mut a, &mut b);
         for slot in &mut self.slots {
-            if v.get(slot.on) >= 0.5 {
-                slot.process(v, src, dst, n, rate, bps);
+            if read(slot.on) >= 0.5 {
+                slot.process(read, src, dst, n, rate, bps);
                 std::mem::swap(&mut src, &mut dst);
             }
         }
-        let mix = v.get(self.mix);
+        let mix = read(self.mix);
         for i in 0..n {
             l[i] += mix * (src[i][0] - l[i]);
             r[i] += mix * (src[i][1] - r[i]);
@@ -264,12 +273,12 @@ mod tests {
         assert_eq!(rack.slots.len(), 1);
         let mut l = [0.5; 11];
         let mut r = l;
-        rack.render(&v, &mut l, &mut r, 48000., 2.);
+        rack.render(|i| v.get(i), &mut l, &mut r, 48000., 2.);
         assert!((l[10] - 0.25059).abs() < 0.001, "{}", l[10]);
         assert_eq!(l, r);
         let before = l;
         v.set(key("effect_chain_bypass"), 1.);
-        rack.render(&v, &mut l, &mut r, 48000., 2.);
+        rack.render(|i| v.get(i), &mut l, &mut r, 48000., 2.);
         assert_eq!(l, before);
     }
     #[test]
@@ -280,7 +289,7 @@ mod tests {
             let mut input = [[0.; 4]; BLOCK];
             input[0] = [0.5; 4];
             let mut output = [[f32::NAN; 4]; BLOCK];
-            slot.process(&v, &input, &mut output, 127, 44100., 2.5);
+            slot.process(|i| v.get(i), &input, &mut output, 127, 44100., 2.5);
             assert!(
                 output[..127].iter().flatten().all(|x| x.is_finite()),
                 "{id}"
