@@ -25,7 +25,7 @@ python tests/native_bank.py "$CANDIDATE" "$STOCK"
 
 The fixed-phase check uses a single test tone to detect changes to level and waveform alignment. It overrides phase randomization and unison in memory. For the separate DAW check, use an isolated REAPER profile with only the candidate plug-in directory on the VST path, render a copy of original.rpp and check both channels and the note-off tail. Keep project files and audio local.
 
-Native processing currently covers Wave Source playback with stepped or linear frame selection, oscillator stacks, transpose snap, PCM sample playback, envelope modulation of oscillator and sample levels and the eight newer rack types. The nine older rack effects, voice filters and unported modulation routes are retained as settings but do not yet process audio.
+Native processing includes Wave Source playback, unison, transpose snap, PCM playback, per-voice filter routing and the 17 effect types across 136 slot IDs. The first nine effects have native implementations with differences from the desktop signal path. Reverb, modulation effects and alternate filter models are approximations. The LFO reader supports custom point shapes, tempo sync and host seeking. Matrix support includes envelope, macro and LFO routing to source levels, filter cutoff, pitch, master volume and other modulation depths. Unported routes are preserved as settings. Check the actual rendered levels and tails before using these builds. The original output ceiling is above digital full scale.
 
 ## Theme conversion
 

@@ -8,6 +8,7 @@ pub const BLOCK: usize = 128;
 type Audio = [[f32; 4]; BLOCK];
 
 enum Unit {
+    Desktop(Box<crate::legacy::Fx>),
     Shift(Box<FrequencyShifter>),
     Color(Box<ColorRetuner>),
     Gain,
@@ -25,6 +26,10 @@ impl Slot {
     fn from_id(id: i32) -> Option<Self> {
         let spec = aurixon_effect_for_slot(id);
         let (prefix, names, unit) = match spec.kind {
+            0..=8 => {
+                let (p, s, u) = crate::legacy::create(spec.kind as i32);
+                (p, s, Unit::Desktop(Box::new(u)))
+            }
             9 => (
                 "shiftfx",
                 "shift mix",
@@ -71,6 +76,7 @@ impl Slot {
         // Each pointer belongs exclusively to this slot for the duration of the call.
         unsafe {
             match &mut self.unit {
+                Unit::Desktop(s) => s.reset(),
                 Unit::Shift(s) => aurixon_dsp_frequency_shift_reset(&mut **s),
                 Unit::Color(s) => aurixon_dsp_color_reset(&mut **s),
                 Unit::Gain => (),
@@ -91,6 +97,9 @@ impl Slot {
         bps: f32,
     ) {
         let get = |i: usize| v.get(self.controls[i]);
+        if let Unit::Desktop(s) = &mut self.unit {
+            return s.process(get, &input[..n], &mut output[..n], rate, bps);
+        }
         let a = input.as_ptr().cast();
         let b = output.as_mut_ptr().cast();
         let x = [[get(0); 4]; BLOCK];
@@ -102,6 +111,7 @@ impl Slot {
         assert!(n <= BLOCK);
         unsafe {
             match &mut self.unit {
+                Unit::Desktop(_) => unreachable!(),
                 Unit::Shift(s) => {
                     aurixon_dsp_frequency_shift(&mut **s, a, b, first, second, n, 4, rate)
                 }
@@ -265,7 +275,7 @@ mod tests {
     #[test]
     fn all_instances() {
         let v = Values::default();
-        for id in 73..=136 {
+        for id in 1..=136 {
             let mut slot = Slot::from_id(id).unwrap();
             let mut input = [[0.; 4]; BLOCK];
             input[0] = [0.5; 4];

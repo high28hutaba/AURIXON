@@ -208,6 +208,13 @@ impl IAudioProcessorTrait for Processor {
             {
                 engine.beats_per_second = ctx.tempo as f32 / 60.;
             }
+            let musical = ProcessContext_::StatesAndFlags_::kProjectTimeMusicValid as u32;
+            let playing = ProcessContext_::StatesAndFlags_::kPlaying as u32;
+            if ctx.state & (musical | playing) == musical | playing
+                && ctx.projectTimeMusic.is_finite()
+            {
+                engine.set_beat(ctx.projectTimeMusic);
+            }
         }
         commands.clear();
         let mut overflow = false;

@@ -20,6 +20,7 @@ struct Voice {
     release: Option<f64>,
     phases: [[f32; 16]; 5],
     positions: [f64; 5],
+    filters: [crate::filters::Memory; 4],
 }
 impl Voice {
     fn release(&mut self) {
@@ -54,7 +55,7 @@ impl Envelope {
         let level = if t < 0. {
             0.
         } else if t < self.attack {
-            curve(t / self.attack, self.ap)
+            curve(t / self.attack, -self.ap)
         } else if t < self.attack + self.hold {
             1.
         } else if t < self.attack + self.hold + self.decay {
@@ -93,16 +94,30 @@ struct Envelope {
 }
 // Matrix rows keep their original indices, including gaps and bypassed rows.
 // Resolve all control IDs while loading a patch, never during note rendering.
-struct LevelRoute {
-    env: usize,
+#[derive(Clone, Copy)]
+enum Source {
+    Env(usize),
+    Lfo(usize),
+    Macro(usize),
+}
+const CUTOFF: usize = 10;
+const PITCH: usize = 14;
+const GLOBAL_PITCH: usize = 19;
+const FINE: usize = 20;
+const MASTER: usize = 21;
+const AMOUNT: usize = 22;
+struct Route {
+    source: Source,
+    row: usize,
     target: usize,
     ids: [usize; 5],
     depth: f32,
+    muted: bool,
     right: f32,
     bipolar: bool,
     power: f32,
 }
-impl LevelRoute {
+impl Route {
     fn load(doc: &Value) -> Vec<Self> {
         let Some(mods) = doc["modulations"].as_array() else {
             return Vec::new();
@@ -118,45 +133,93 @@ impl LevelRoute {
             "sample_3_level",
             "sample_4_level",
             "sample_5_level",
+            "filter_1_cutoff",
+            "filter_2_cutoff",
+            "filter_3_cutoff",
+            "filter_4_cutoff",
+            "osc_1_transpose",
+            "osc_2_transpose",
+            "osc_3_transpose",
+            "osc_4_transpose",
+            "osc_5_transpose",
+            "voice_transpose",
+            "voice_tune",
+            "volume",
         ];
-        mods.iter()
+        let mut routes: Vec<Self> = mods
+            .iter()
             .take(64)
             .enumerate()
             .filter_map(|(i, m)| {
-                let env = m["source"]
-                    .as_str()?
-                    .strip_prefix("env_")?
-                    .parse::<usize>()
-                    .ok()?;
-                if !(1..=6).contains(&env) {
+                let src = m["source"].as_str()?;
+                let numbered = |name: &str, n: usize| {
+                    src.strip_prefix(name)?
+                        .parse::<usize>()
+                        .ok()?
+                        .checked_sub(1)
+                        .filter(|i| *i < n)
+                };
+                let source = if let Some(j) = numbered("env_", 6) {
+                    Source::Env(j)
+                } else if let Some(j) = numbered("lfo_", 8) {
+                    Source::Lfo(j)
+                } else if let Some(j) = numbered("macro_control_", 8) {
+                    Source::Macro(key(&format!("macro_control_{}", j + 1)))
+                } else {
                     return None;
-                }
+                };
                 let name = m["destination"].as_str()?;
-                let target = names.iter().position(|&n| n == name)?;
+                let target = if let Some(pos) = names.iter().position(|&n| n == name) {
+                    pos
+                } else {
+                    AMOUNT
+                        + name
+                            .strip_prefix("modulation_")?
+                            .strip_suffix("_amount")?
+                            .parse::<usize>()
+                            .ok()?
+                            .checked_sub(1)
+                            .filter(|j| *j < 64)?
+                };
                 let ids = ["amount", "bypass", "bipolar", "power", "stereo"]
                     .map(|s| key(&format!("modulation_{}_{s}", i + 1)));
                 Some(Self {
-                    env: env - 1,
+                    source,
+                    row: i,
                     target,
                     ids,
                     depth: 0.,
+                    muted: false,
                     right: 1.,
                     bipolar: false,
                     power: 0.,
                 })
             })
-            .collect()
+            .collect();
+        // Resolve dependencies once, including modulation of a modulation
+        // amount. A cycle is only visited once and cannot recurse.
+        for i in 0..routes.len() {
+            if let Some(j) = (i..routes.len()).find(|&j| {
+                !routes[i..]
+                    .iter()
+                    .any(|r| r.target == AMOUNT + routes[j].row)
+            }) {
+                routes.swap(i, j);
+            }
+        }
+        routes
     }
     fn update(&mut self, v: &Values) {
         let [amount, bypass, bipolar, power, stereo] = self.ids.map(|i| v.get(i));
+        self.muted = bypass >= 0.5;
         self.depth = if bypass >= 0.5 { 0. } else { amount };
         self.bipolar = bipolar >= 0.5;
         self.power = -power;
         self.right = if stereo >= 0.5 { -1. } else { 1. };
     }
-    fn delta(&self, value: f32) -> f32 {
+    fn delta(&self, value: f32, depth: f32) -> f32 {
         let x = if self.bipolar { value * 2. - 1. } else { value };
-        curve(x.abs(), self.power).copysign(x) * self.depth * if self.bipolar { 0.5 } else { 1. }
+        curve(x.abs(), self.power).copysign(x) * depth * if self.bipolar { 0.5 } else { 1. }
     }
 }
 struct Channel {
@@ -258,14 +321,17 @@ impl Default for Keys {
     }
 }
 pub struct Engine {
-    routes: Vec<LevelRoute>,
+    routes: Vec<Route>,
     rack: Rack,
     pub beats_per_second: f32,
     pub rate: f32,
     osc: [Osc; 5],
     smp: [Sampler; 5],
     keys: Keys,
-    voices: [Voice; 64],
+    voices: Vec<Voice>,
+    filters: [crate::filters::Ids; 4],
+    lfos: [crate::lfo::Lfo; 8],
+    clock: f64,
     pedal: [bool; 16],
     bend: [f32; 16],
     seed: u32,
@@ -279,12 +345,15 @@ impl Engine {
     pub fn from_settings(doc: &Value) -> Self {
         let mut planner = realfft::RealFftPlanner::new();
         Self {
-            routes: LevelRoute::load(doc),
+            routes: Route::load(doc),
             rack: Rack::load(doc),
             beats_per_second: 2.,
             rate: 44100.,
             keys: Keys::default(),
-            voices: [Voice::default(); 64],
+            voices: vec![Voice::default(); 64],
+            filters: from_fn(crate::filters::Ids::new),
+            lfos: from_fn(|i| crate::lfo::Lfo::new(i, doc)),
+            clock: 0.,
             pedal: [false; 16],
             bend: [0.; 16],
             seed: 123456,
@@ -318,9 +387,13 @@ impl Engine {
             }),
         }
     }
+    pub fn set_beat(&mut self, beat: f64) {
+        self.clock = beat / self.beats_per_second as f64;
+    }
     pub fn reset(&mut self) {
         self.voices.fill(Voice::default());
         self.rack.reset();
+        self.clock = 0.;
         self.pedal.fill(false);
         self.bend.fill(0.);
     }
@@ -410,21 +483,28 @@ impl Engine {
     }
     fn block(&mut self, v: &Values, l: &mut [f32], r: &mut [f32]) {
         let mut direct = [[0.; 2]; BLOCK];
+        let filters = crate::filters::Routing::new(&self.filters, v);
+        let lfos = self
+            .lfos
+            .each_ref()
+            .map(|l| l.reader(v, self.beats_per_second));
+        let time = self.clock;
+        self.clock += l.len() as f64 / self.rate as f64;
         let osc_bus = self
             .osc
             .each_ref()
-            .map(|s| (v.get(s.c.destination) == 4.) as usize);
+            .map(|s| filters.bus(v.get(s.c.destination)));
         let sample_bus = self
             .smp
             .each_ref()
-            .map(|s| (v.get(s.c.destination) == 4.) as usize);
+            .map(|s| filters.bus(v.get(s.c.destination)));
         let keys = &self.keys;
         if v.get(keys.bypass) >= 0.5 {
             self.voices.fill(Voice::default());
             return;
         }
         let envelopes = keys.env.each_ref().map(|ids| Envelope::new(v, *ids));
-        let mut base = [0.; 10];
+        let mut base = [0.; MASTER + 1];
         for i in 0..5 {
             base[i] = v.get(self.osc[i].c.level);
             base[5 + i] = v.get(self.smp[i].c.level);
@@ -432,12 +512,47 @@ impl Engine {
         for route in &mut self.routes {
             route.update(v)
         }
-        let db = v.get(keys.volume).sqrt() - 80.;
-        let volume = if db <= -80. {
-            0.
-        } else {
-            10f32.powf(db / 20.) * v.get(keys.amplitude)
+        let master = v.get(keys.volume);
+        let amplitude = v.get(keys.amplitude);
+        let mut master_mod = [[0.; 2]; BLOCK];
+        // Synced master routes keep running during release tails even when
+        // no voices are left. Voice-local routes override this below.
+        for route in self
+            .routes
+            .iter()
+            .filter(|r| r.target == MASTER && !r.muted)
+        {
+            if let Source::Lfo(i) = route.source {
+                if lfos[i].synced() {
+                    for (j, pair) in master_mod[..l.len()].iter_mut().enumerate() {
+                        let t = time + j as f64 / self.rate as f64;
+                        let delta = route.delta(lfos[i].value(t, t.max(0.)), route.depth);
+                        pair[0] += delta;
+                        pair[1] += delta * route.right;
+                    }
+                }
+            }
+        }
+        let master_gain = |delta: f32| {
+            let raw = (master + 7399.44 * delta).clamp(0., 7399.44);
+            if raw <= 0. {
+                0.
+            } else {
+                crate::legacy::db(raw.sqrt() - 80.) * amplitude
+            }
         };
+        let static_gain = master_gain(0.);
+        let last = self
+            .voices
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.active)
+            .min_by(|a, b| a.1.age.total_cmp(&b.1.age))
+            .map(|(i, _)| i);
+        let retune = self
+            .routes
+            .iter()
+            .any(|r| (PITCH..=FINE).contains(&r.target));
         let rotate = v.get(keys.rotate) >= 0.5;
         let width = v.get(keys.stereo);
         let phase = if rotate {
@@ -454,7 +569,7 @@ impl Engine {
             .each_ref()
             .map(|s| s.unison.prepare(v, v.get(s.frame)));
         let sample_gains = self.smp.each_ref().map(|s| s.c.gains(v));
-        for voice in self.voices.iter_mut().filter(|x| x.active) {
+        for (index, voice) in self.voices.iter_mut().enumerate().filter(|(_, x)| x.active) {
             let pitch = voice.key as f32
                 + transpose
                 + (self.bend[voice.channel as usize] + v.get(keys.wheel)) * v.get(keys.bend);
@@ -471,25 +586,60 @@ impl Engine {
                     s.sample.rate * ((s.c.pitch(v, pitch, 60.) - 60.) / 12.).exp2() / self.rate;
                 (step as f64, v.get(s.repeat) > 0.5, v.get(s.bounce) > 0.5)
             });
-            for ((left, right), dry) in l.iter_mut().zip(r.iter_mut()).zip(&mut direct) {
+            let mut global_step = 1.;
+            let mut last_pitch = [f32::NAN; 5];
+            for (frame, ((left, right), dry)) in
+                l.iter_mut().zip(r.iter_mut()).zip(&mut direct).enumerate()
+            {
                 voice.envelope(&envelopes[0]);
                 if !voice.active {
                     break;
                 }
                 let mut levels = base.map(|x| [x, x]);
-                let mut evaluated = [None; 6];
+                let mut evaluated = [None; 14];
+                let mut amounts = [0.; 64];
                 for route in &self.routes {
-                    if route.depth == 0. {
+                    let depth = (route.depth + amounts[route.row]).clamp(-1., 1.);
+                    if route.muted || depth == 0. {
                         continue;
                     }
-                    let signal = *evaluated[route.env]
-                        .get_or_insert_with(|| envelopes[route.env].value(voice));
-                    let delta = route.delta(signal);
+                    let signal = match route.source {
+                        Source::Env(i) => {
+                            *evaluated[i].get_or_insert_with(|| envelopes[i].value(voice))
+                        }
+                        Source::Lfo(i) => *evaluated[i + 6].get_or_insert_with(|| {
+                            lfos[i].value(time + frame as f64 / self.rate as f64, voice.age)
+                        }),
+                        Source::Macro(i) => v.get(i),
+                    };
+                    let delta = route.delta(signal, depth);
+                    if route.target >= AMOUNT {
+                        amounts[route.target - AMOUNT] += 2. * delta;
+                        continue;
+                    }
                     let pair = &mut levels[route.target];
                     pair[0] += delta;
                     pair[1] += delta * route.right;
                 }
-                let mut bus = [[0.; 2]; 2];
+                if Some(index) == last {
+                    master_mod[frame] = levels[MASTER];
+                }
+                if retune && frame % 8 == 0 {
+                    let offset = 96. * levels[GLOBAL_PITCH][0] + 2. * levels[FINE][0];
+                    global_step = (offset.clamp(-98., 98.) / 12.).exp2() as f64;
+                    for (i, s) in self.osc.iter().enumerate() {
+                        if osc_gains[i] != [0.; 2] {
+                            let note =
+                                s.c.pitch(v, pitch + offset, 60.) + 96. * levels[PITCH + i][0];
+                            if last_pitch[i] != note {
+                                steps[i]
+                                    .tune(crate::legacy::hz(note.clamp(-120., 210.)) / self.rate);
+                                last_pitch[i] = note;
+                            }
+                        }
+                    }
+                }
+                let mut bus = [[0.; 2]; 7];
                 for i in 0..5 {
                     if osc_gains[i] != [0.; 2] {
                         let pair = &mut bus[osc_bus[i]];
@@ -500,10 +650,12 @@ impl Engine {
                     if sample_gains[i] != [0.; 2] {
                         let pair = &mut bus[sample_bus[i]];
                         let (step, repeat, bounce) = playback[i];
-                        let x =
-                            self.smp[i]
-                                .sample
-                                .next(&mut voice.positions[i], step, repeat, bounce);
+                        let x = self.smp[i].sample.next(
+                            &mut voice.positions[i],
+                            step * global_step,
+                            repeat,
+                            bounce,
+                        );
                         pair[0] +=
                             x[0] * sample_gains[i][0] * levels[5 + i][0].clamp(0., 1.).powi(2);
                         pair[1] +=
@@ -511,7 +663,15 @@ impl Engine {
                     }
                 }
                 let amp = voice.level * velocity;
-                let [pair, bypass] = bus;
+                filters.run(
+                    &mut bus,
+                    &mut voice.filters,
+                    &levels[CUTOFF..PITCH],
+                    pitch,
+                    self.rate,
+                );
+                let pair = bus[0];
+                let bypass = bus[1];
                 dry[0] += bypass[0] * amp;
                 dry[1] += bypass[1] * amp;
                 *left += pair[0] * amp;
@@ -520,10 +680,19 @@ impl Engine {
             }
         }
         self.rack.render(v, l, r, self.rate, self.beats_per_second);
-        for ((left, right), dry) in l.iter_mut().zip(r.iter_mut()).zip(&direct) {
+        for (((left, right), dry), modulation) in
+            l.iter_mut().zip(r.iter_mut()).zip(&direct).zip(master_mod)
+        {
+            let volume = if modulation == [0.; 2] {
+                [static_gain; 2]
+            } else if modulation[0] == modulation[1] {
+                [master_gain(modulation[0]); 2]
+            } else {
+                modulation.map(master_gain)
+            };
             let (x, y) = (*left + dry[0], *right + dry[1]);
-            *left = ((x * main + y * cross) * volume).clamp(-2.1, 2.1);
-            *right = ((y * main + x * inverse) * volume).clamp(-2.1, 2.1);
+            *left = ((x * main + y * cross) * volume[0]).clamp(-2.1, 2.1);
+            *right = ((y * main + x * inverse) * volume[1]).clamp(-2.1, 2.1);
         }
     }
 }
@@ -616,5 +785,47 @@ mod tests {
         assert!(audio.voices[1].release.is_none());
         audio.control(1, 64, 0.);
         assert!(audio.voices[1].release.is_some());
+    }
+
+    #[test]
+    fn nested_amount_and_sync_follow_transport() {
+        let doc = serde_json::json!({"osc_1_on":1,"osc_1_level":0,"env_2_sustain":1,"env_2_attack":0,
+            "lfo_1_sync_type":1, "lfo_1_sync":1,"lfo_1_tempo":8,"lfo_1_phase":0,"lfo_1_delay_time":0,"lfo_1_fade_time":0,
+            "lfos":[{"points":[0,1,0.5,1,0.5,0,1,0],"powers":[0,0,0,0]}],
+            "modulation_1_amount":0,"modulation_2_amount":0.5,
+            "modulations":[{"source":"env_2","destination":"osc_1_level"},{"source":"lfo_1","destination":"modulation_1_amount"}]});
+        let v = Values::default();
+        v.restore(&doc);
+        let mut engine = Engine::from_settings(&doc);
+        engine.note_on(&v, 0, 60, 0, 1.);
+        let mut read = |beat| {
+            engine.set_beat(beat);
+            let mut l = [0.; 512];
+            let mut r = l;
+            engine.render(&v, &mut l, &mut r);
+            l.iter().map(|s| s.abs()).fold(0., f32::max)
+        };
+        assert_eq!(read(2.), 0.);
+        assert!(read(1.6) > 0.01);
+        v.set(key("modulation_2_bypass"), 1.);
+        assert_eq!(read(1.6), 0.);
+    }
+    #[test]
+    fn voice_filters_can_chain_without_feeding_direct_out() {
+        let render = |dest, link, on| {
+            let doc = serde_json::json!({"osc_1_destination":dest,"osc_1_on":1,"osc_1_random_phase":0,
+                "filter_1_on":on,"filter_1_cutoff":96,"filter_1_resonance":0,
+                "filter_2_on":1,"filter_2_cutoff":8,"filter_2_resonance":0,"filter_2_filter_input":link});
+            let v = Values::default();
+            v.restore(&doc);
+            let mut engine = Engine::from_settings(&doc);
+            engine.note_on(&v, 0, 72, 0, 1.);
+            let mut l = [0.; 1024];
+            let mut r = l;
+            engine.render(&v, &mut l, &mut r);
+            l.iter().map(|s| s * s).sum::<f32>()
+        };
+        assert!(render(0, 1, 1) < 0.05 * render(0, 0, 1));
+        assert_eq!(render(4, 1, 1), render(4, 0, 0));
     }
 }
