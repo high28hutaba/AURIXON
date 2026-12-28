@@ -15,6 +15,7 @@ mod controller;
 mod effects;
 mod engine;
 mod filters;
+mod keyboard;
 mod legacy;
 mod lfo;
 mod params;

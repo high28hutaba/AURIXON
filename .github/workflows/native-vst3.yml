@@ -71,6 +71,7 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then host=(xvfb-run -a python); fi
           "${host[@]}" tests/desktop_vst3_smoke.py "$plugin"
           "${host[@]}" tests/native_rack.py "$plugin"
+          "${host[@]}" tests/native_keys.py "$plugin"
           "${host[@]}" tests/native_bank.py "$plugin"
       - name: Store isolated test bundle
         shell: bash

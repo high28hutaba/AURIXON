@@ -20,8 +20,12 @@ Run the original project fixture in tests/desktop_reaper_project.lua in an isola
 python tests/desktop_reaper_state.py "$STOCK" "$CANDIDATE" "$FIXTURE/original.rpp" "$FIXTURE/original.chunk"
 python tests/native_phase_check.py "$STOCK" "$CANDIDATE" "$FIXTURE/original.chunk"
 python tests/native_rack.py "$CANDIDATE"
+python tests/native_keys.py "$CANDIDATE"
+python tests/native_levels.py "$STOCK" "$CANDIDATE" --fixed-phase
 python tests/native_bank.py "$CANDIDATE" "$STOCK"
 ```
+
+The keyboard test exercises the MIDI input, scale and chord expansion and arpeggiator timing with irregular host blocks. The levels command reports each patch separately and can compare median RMS using `--repeats 3`. Random start overrides apply only in memory. Pass `--limit-db` with the desired tolerance to flag regressions. Matching levels alone does not establish identical sound.
 
 The fixed-phase check uses a single test tone to detect changes to level and waveform alignment. It overrides phase randomization and unison in memory. For the separate DAW check, use an isolated REAPER profile with only the candidate plug-in directory on the VST path, render a copy of original.rpp and check both channels and the note-off tail. Keep project files and audio local.
 

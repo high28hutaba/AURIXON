@@ -8,7 +8,7 @@ mod fft;
 mod host_process;
 pub mod host_value;
 mod midi;
-mod notes;
+pub mod notes;
 mod oscillator;
 pub mod rack;
 mod sampler;

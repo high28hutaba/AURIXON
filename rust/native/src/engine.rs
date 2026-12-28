@@ -322,6 +322,7 @@ impl Default for Keys {
 }
 pub struct Engine {
     routes: Vec<Route>,
+    keyboard: crate::keyboard::Keys,
     rack: Rack,
     pub beats_per_second: f32,
     pub rate: f32,
@@ -346,6 +347,7 @@ impl Engine {
         let mut planner = realfft::RealFftPlanner::new();
         Self {
             routes: Route::load(doc),
+            keyboard: Default::default(),
             rack: Rack::load(doc),
             beats_per_second: 2.,
             rate: 44100.,
@@ -394,6 +396,7 @@ impl Engine {
         self.voices.fill(Voice::default());
         self.rack.reset();
         self.clock = 0.;
+        self.keyboard.reset();
         self.pedal.fill(false);
         self.bend.fill(0.);
     }
@@ -401,6 +404,18 @@ impl Engine {
         if !(0..16).contains(&ch) || !(0..128).contains(&k) {
             return;
         }
+        if self.keyboard.enabled(v) {
+            for pitch in self.keyboard.release(ch, k, id).into_iter().flatten() {
+                self.stop(ch, pitch, -3);
+            }
+            for pitch in self.keyboard.press(v, ch, k, id, vel).into_iter().flatten() {
+                self.start(v, ch, pitch, -3, vel);
+            }
+        } else {
+            self.start(v, ch, k, id, vel);
+        }
+    }
+    fn start(&mut self, v: &Values, ch: i16, k: i16, id: i32, vel: f32) {
         let mut random = || {
             self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
             (self.seed >> 8) as f32 / 16777216.
@@ -436,6 +451,12 @@ impl Engine {
         };
     }
     pub fn note_off(&mut self, ch: i16, k: i16, id: i32) {
+        for pitch in self.keyboard.release(ch, k, id).into_iter().flatten() {
+            self.stop(ch, pitch, -3);
+        }
+        self.stop(ch, k, id);
+    }
+    fn stop(&mut self, ch: i16, k: i16, id: i32) {
         if let Some(v) = self
             .voices
             .iter_mut()
@@ -443,7 +464,13 @@ impl Engine {
                 v.active
                     && v.held
                     && v.channel == ch
-                    && if id >= 0 { v.id == id } else { v.key == k }
+                    && if id >= 0 {
+                        v.id == id
+                    } else if id == -1 {
+                        v.id >= -1 && v.key == k
+                    } else {
+                        v.id == id && v.key == k
+                    }
             })
             .max_by(|a, b| a.age.total_cmp(&b.age))
         {
@@ -454,6 +481,9 @@ impl Engine {
         }
     }
     pub fn control(&mut self, ch: usize, cc: usize, n: f32) {
+        if cc == 120 || cc == 123 {
+            self.keyboard.clear_channel(ch as i16);
+        }
         match cc {
             129 => self.bend[ch] = 2. * n - 1.,
             64 => self.pedal[ch] = n >= 0.5,
@@ -477,8 +507,22 @@ impl Engine {
         }
     }
     pub fn render(&mut self, v: &Values, l: &mut [f32], r: &mut [f32]) {
-        for (left, right) in l.chunks_mut(BLOCK).zip(r.chunks_mut(BLOCK)) {
-            self.block(v, left, right);
+        let mut offset = 0;
+        while offset < l.len() {
+            let (n, off, on) = self.keyboard.segment(
+                v,
+                self.rate,
+                self.beats_per_second,
+                (l.len() - offset).min(BLOCK),
+            );
+            if let Some((ch, k)) = off {
+                self.stop(ch, k, -2);
+            }
+            if let Some(event) = on {
+                self.start(v, event.channel, event.key, event.id, event.velocity);
+            }
+            self.block(v, &mut l[offset..offset + n], &mut r[offset..offset + n]);
+            offset += n;
         }
     }
     fn block(&mut self, v: &Values, l: &mut [f32], r: &mut [f32]) {
@@ -827,5 +871,57 @@ mod tests {
         };
         assert!(render(0, 1, 1) < 0.05 * render(0, 0, 1));
         assert_eq!(render(4, 1, 1), render(4, 0, 0));
+    }
+
+    #[test]
+    fn overlapping_chords_keep_shared_notes_until_last_key_up() {
+        let v = Values::default();
+        v.set(key("chord_1_on"), 1.);
+        let mut engine = Engine::default();
+        engine.note_on(&v, 0, 60, 21, 1.);
+        engine.note_on(&v, 0, 64, 22, 1.);
+        let held = |e: &Engine| {
+            e.voices
+                .iter()
+                .filter(|x| x.held)
+                .map(|x| x.key)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(held(&engine), vec![60, 64, 67, 68, 71]);
+        v.set(key("chord_1_on"), 0.);
+        engine.note_off(0, 60, 21);
+        assert_eq!(held(&engine), vec![64, 68, 71]);
+        engine.note_off(0, 64, 22);
+        assert!(held(&engine).is_empty());
+    }
+    #[test]
+    fn arp_gate_has_sample_boundaries_across_irregular_blocks() {
+        let v = Values::default();
+        v.set(key("arp_1_on"), 1.);
+        let mut engine = Engine::default();
+        engine.rate = 48000.;
+        engine.note_on(&v, 0, 60, 1, 1.);
+        let mut process = |n: usize, release: bool| {
+            if release {
+                engine.note_off(0, 60, 1);
+            }
+            engine.render(&v, &mut vec![0.; n], &mut vec![0.; n]);
+            engine.voices.iter().find(|v| v.held).map(|v| v.key)
+        };
+        assert_eq!(process(3000, false), Some(60));
+        assert_eq!(process(1, false), None);
+        assert_eq!(process(3000, false), Some(64));
+        assert_eq!(process(1, true), None);
+    }
+    #[test]
+    fn scale_ownership_survives_parameter_changes() {
+        let v = Values::default();
+        v.set(key("scale_1_on"), 1.);
+        let mut engine = Engine::default();
+        engine.note_on(&v, 1, 61, 987, 1.);
+        assert_eq!(engine.voices[0].key, 60);
+        v.set(key("scale_1_root"), 1.);
+        engine.note_off(1, 61, 987);
+        assert!(!engine.voices[0].held);
     }
 }
