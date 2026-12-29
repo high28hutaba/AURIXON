@@ -61,9 +61,12 @@ sleep(0.4)
 note(128, 0)
 print('Engine after note',AudioEngine:processed_samples())
 local peak = ARDOUR.MeterType.MeterMaxPeak
-print("Output meters", meter:meter_level(0, peak), meter:meter_level(1, peak), meter:meter_level(2, peak))
+-- PeakMeter numbers the MIDI lanes before the audio channels.
+local inputs = meter:input_streams()
+print("Meter inputs", inputs:n_midi(), inputs:n_audio())
+assert(inputs:n_audio() == 2)
 for ch=0,1 do
-    local level = meter:meter_level(ch, peak)
+    local level = meter:meter_level(inputs:n_midi() + ch, peak)
     print("Channel", ch, "dB", level)
     assert(level > -90 and level < 12, "unexpected output level")
 end
