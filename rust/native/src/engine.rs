@@ -14,6 +14,9 @@ struct Voice {
     channel: i16,
     id: i32,
     velocity: f32,
+    lift: f32,
+    pressure: Option<f32>,
+    random: f32,
     held: bool,
     age: f64,
     level: f32,
@@ -100,7 +103,36 @@ enum Source {
     Env(usize),
     Lfo(usize),
     Macro(usize),
+    Note,
+    Octave,
+    Velocity,
+    Lift,
+    Pressure,
+    Slide,
+    Wheel(usize),
+    Bend,
+    Stereo,
+    Random,
 }
+pub const EXPRESSIONS: [&str; 10] = [
+    "note",
+    "note_in_octave",
+    "velocity",
+    "lift",
+    "aftertouch",
+    "slide",
+    "mod_wheel",
+    "pitch_wheel",
+    "stereo",
+    "random",
+];
+#[derive(Default, Clone, Copy)]
+struct Expression {
+    wheel: Option<f32>,
+    pressure: f32,
+    slide: f32,
+}
+
 const CUTOFF: usize = 10;
 const PITCH: usize = 14;
 const GLOBAL_PITCH: usize = 19;
@@ -228,7 +260,19 @@ impl Route {
                 } else if let Some(j) = numbered("macro_control_", 8) {
                     Source::Macro(key(&format!("macro_control_{}", j + 1)))
                 } else {
-                    return None;
+                    match src {
+                        "note" => Source::Note,
+                        "note_in_octave" => Source::Octave,
+                        "velocity" => Source::Velocity,
+                        "lift" => Source::Lift,
+                        "aftertouch" => Source::Pressure,
+                        "slide" => Source::Slide,
+                        "mod_wheel" => Source::Wheel(key("mod_wheel")),
+                        "pitch_wheel" => Source::Bend,
+                        "stereo" => Source::Stereo,
+                        "random" => Source::Random,
+                        _ => return None,
+                    }
                 };
                 let name = m["destination"].as_str()?;
                 let target = if block_controls {
@@ -430,6 +474,7 @@ pub struct Engine {
     pub(crate) clock: f64,
     pedal: [bool; 16],
     bend: [f32; 16],
+    expression: [Expression; 16],
     seed: u32,
 }
 impl Default for Engine {
@@ -459,6 +504,7 @@ impl Engine {
             clock: 0.,
             pedal: [false; 16],
             bend: [0.; 16],
+            expression: Default::default(),
             seed: 123456,
             osc: from_fn(|i| {
                 let p = format!("osc_{}", i + 1);
@@ -569,6 +615,7 @@ impl Engine {
         self.keyboard.reset();
         self.pedal.fill(false);
         self.bend.fill(0.);
+        self.expression.fill(Expression::default());
     }
     pub fn note_on(&mut self, v: &Values, ch: i16, k: i16, id: i32, vel: f32) {
         if !(0..16).contains(&ch) || !(0..128).contains(&k) {
@@ -586,6 +633,7 @@ impl Engine {
         }
     }
     fn start(&mut self, v: &Values, ch: i16, k: i16, id: i32, vel: f32) {
+        let note_seed = self.seed;
         let mut random = || {
             self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
             (self.seed >> 8) as f32 / 16777216.
@@ -610,6 +658,8 @@ impl Engine {
             channel: ch,
             id,
             velocity: vel,
+            // Do not consume an extra oscillator random phase from the legacy sequence.
+            random: ((note_seed.wrapping_mul(0x9e3779b1) >> 8) as f32) / 16777216.,
             held: true,
             phases: from_fn(|i| {
                 let amount = v.get(self.osc[i].c.random);
@@ -624,12 +674,38 @@ impl Engine {
         };
     }
     pub fn note_off(&mut self, ch: i16, k: i16, id: i32) {
-        for pitch in self.keyboard.release(ch, k, id).into_iter().flatten() {
-            self.stop(ch, pitch, -3);
+        self.release_key(ch, k, id, 0.)
+    }
+    pub fn release_key(&mut self, ch: i16, k: i16, id: i32, lift: f32) {
+        if !(0..16).contains(&ch) || (id < 0 && !(0..128).contains(&k)) {
+            return;
         }
-        self.stop(ch, k, id);
+        for pitch in self.keyboard.release(ch, k, id).into_iter().flatten() {
+            self.stop_with_velocity(ch, pitch, -3, lift);
+        }
+        self.stop_with_velocity(ch, k, id, lift);
+    }
+    pub fn key_pressure(&mut self, ch: i16, key: i16, id: i32, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
+        for voice in &mut self.voices {
+            if voice.active
+                && voice.channel == ch
+                && if id >= 0 {
+                    voice.id == id
+                } else {
+                    voice.key == key
+                }
+            {
+                voice.pressure = Some(value.clamp(0., 1.));
+            }
+        }
     }
     fn stop(&mut self, ch: i16, k: i16, id: i32) {
+        self.stop_with_velocity(ch, k, id, 0.)
+    }
+    fn stop_with_velocity(&mut self, ch: i16, k: i16, id: i32, lift: f32) {
         if let Some(v) = self
             .voices
             .iter_mut()
@@ -648,19 +724,32 @@ impl Engine {
             .max_by(|a, b| a.age.total_cmp(&b.age))
         {
             v.held = false;
+            v.lift = if lift.is_finite() {
+                lift.clamp(0., 1.)
+            } else {
+                0.
+            };
             if !self.pedal[ch as usize] {
                 v.release()
             }
         }
     }
     pub fn control(&mut self, ch: usize, cc: usize, n: f32) {
+        if ch >= 16 || !n.is_finite() {
+            return;
+        }
+        let n = n.clamp(0., 1.);
         if cc == 120 || cc == 123 {
             self.keyboard.clear_channel(ch as i16);
         }
         match cc {
+            1 => self.expression[ch].wheel = Some(n),
+            74 => self.expression[ch].slide = n,
+            128 => self.expression[ch].pressure = n,
             129 => self.bend[ch] = 2. * n - 1.,
             64 => self.pedal[ch] = n >= 0.5,
             121 => {
+                self.expression[ch] = Default::default();
                 self.bend[ch] = 0.;
                 self.pedal[ch] = false;
             }
@@ -672,9 +761,15 @@ impl Engine {
             .filter(|v| v.active && v.channel as usize == ch)
         {
             match cc {
+                121 => {
+                    v.pressure = None;
+                    if !v.held {
+                        v.release();
+                    }
+                }
                 120 => v.active = false,
                 123 => v.release(),
-                64 | 121 if !self.pedal[ch] && !v.held => v.release(),
+                64 if !self.pedal[ch] && !v.held => v.release(),
                 _ => {}
             }
         }
@@ -869,6 +964,7 @@ impl Engine {
             .map(|s| s.unison.prepare(v, v.get(s.frame)));
         let sample_gains = self.smp.each_ref().map(|s| s.c.gains(v));
         for (index, voice) in self.voices.iter_mut().enumerate().filter(|(_, x)| x.active) {
+            let expr = self.expression[voice.channel as usize];
             let pitch = voice.key as f32
                 + transpose
                 + (self.bend[voice.channel as usize] + v.get(keys.wheel)) * v.get(keys.bend);
@@ -930,6 +1026,20 @@ impl Engine {
                             )
                         }),
                         Source::Macro(i) => v.get(i),
+                        Source::Note => (pitch / 127.).clamp(0., 1.),
+                        Source::Octave => voice.key.rem_euclid(12) as f32 / 12.,
+                        Source::Velocity => voice.velocity,
+                        Source::Lift => voice.lift,
+                        Source::Pressure => voice.pressure.unwrap_or(expr.pressure),
+                        Source::Slide => expr.slide,
+                        Source::Wheel(i) => expr.wheel.unwrap_or_else(|| v.get(i)),
+                        Source::Bend => {
+                            0.5 + 0.5
+                                * (self.bend[voice.channel as usize] + v.get(keys.wheel))
+                                    .clamp(-1., 1.)
+                        }
+                        Source::Stereo => 1.,
+                        Source::Random => voice.random,
                     };
                     let delta = route.delta(signal, depth);
                     if route.target >= AMOUNT {
@@ -938,7 +1048,12 @@ impl Engine {
                     }
                     let pair = &mut levels[route.target];
                     pair[0] += delta;
-                    pair[1] += delta * route.right;
+                    let right = if matches!(route.source, Source::Stereo) {
+                        route.delta(0., depth)
+                    } else {
+                        delta
+                    };
+                    pair[1] += right * route.right;
                 }
                 if Some(index) == last {
                     master_mod[frame] = levels[MASTER];
@@ -1066,6 +1181,54 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expression_tracks_key_channel_and_release() {
+        let routes: Vec<_> = EXPRESSIONS
+            .iter()
+            .map(|name| serde_json::json!({"source":name,"destination":"osc_1_level"}))
+            .collect();
+        let doc = serde_json::json!({"modulations":routes});
+        let mut e = Engine::from_settings(&doc);
+        assert_eq!(e.routes.len(), EXPRESSIONS.len());
+        let v = Values::default();
+        e.note_on(&v, 1, 60, 10, 0.25);
+        e.note_on(&v, 1, 64, 11, 0.75);
+        e.control(1, 1, 0.4);
+        e.control(1, 74, 0.33);
+        e.control(1, 128, 0.1);
+        e.key_pressure(1, 60, 10, 0.8);
+        e.release_key(1, -1, 11, 0.9);
+        let first = e.voices.iter().find(|x| x.id == 10).unwrap();
+        let second = e.voices.iter().find(|x| x.id == 11).unwrap();
+        assert_eq!(first.pressure, Some(0.8));
+        assert!(second.pressure.is_none());
+        assert_eq!(second.lift, 0.9);
+        assert_ne!(first.random, second.random);
+        assert_eq!(e.expression[1].wheel, Some(0.4));
+        assert_eq!(e.expression[1].slide, 0.33);
+        assert_eq!(e.expression[0].pressure, 0.);
+        e.control(1, 121, 0.);
+        assert!(e.expression[1].wheel.is_none());
+        assert!(e.voices.iter().all(|voice| voice.pressure.is_none()));
+    }
+    #[test]
+    fn modulation_from_pressure_is_audible_only_on_addressed_channel() {
+        let doc = serde_json::json!({"oversampling":0,"osc_1_on":1,"osc_1_level":0,"osc_1_destination":4,
+          "modulation_1_amount":1,"modulations":[{"source":"aftertouch","destination":"osc_1_level"}]});
+        let v = Values::default();
+        v.restore(&doc);
+        let mut e = Engine::from_settings(&doc);
+        e.note_on(&v, 3, 60, 9, 1.);
+        let mut peak = |ch| {
+            e.control(ch, 128, 0.75);
+            let mut l = [0.; 512];
+            let mut r = l;
+            e.render(&v, &mut l, &mut r);
+            l.into_iter().map(f32::abs).fold(0., f32::max)
+        };
+        assert_eq!(peak(2), 0.);
+        assert!(peak(3) > 0.01);
+    }
     #[test]
     fn modulation_targets_all_source_slots() {
         let doc = serde_json::json!({"modulations":[{"source":"lfo_1","destination":"sample_position"},{"source":"lfo_2","destination":"sample_5_position"},{"source":"env_2","destination":"osc_5_wave_frame"}]});

@@ -139,8 +139,13 @@ pub fn run() -> Result<(), Error> {
                 &port,
                 "AURIXON",
                 move |_, msg, _| {
-                    if let &[status, a, b] = msg {
-                        if matches!(status & 0xf0, 0x80 | 0x90 | 0xb0 | 0xe0)
+                    if let [status, a, extra @ ..] = msg {
+                        let (status, a) = (*status, *a);
+                        if extra.is_empty() && status & 0xf0 != 0xd0 {
+                            return;
+                        }
+                        let b = extra.first().copied().unwrap_or(0);
+                        if matches!(status & 0xf0, 0x80 | 0x90 | 0xa0 | 0xb0 | 0xd0 | 0xe0)
                             && send.try_send([status, a, b]).is_err()
                         {
                             err.store(true, Ordering::Release);
