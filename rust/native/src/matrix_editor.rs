@@ -28,7 +28,7 @@ pub(super) fn label(name: &str) -> String {
 }
 fn choices(m: Menu) -> Vec<String> {
     if !m.dest {
-        return [("env", 6), ("lfo", 8), ("macro_control", 8)]
+        return [("env", 6), ("lfo", 8), ("macro_control", 8), ("random", 4)]
             .into_iter()
             .flat_map(|(name, n)| (1..=n).map(move |i| format!("{name}_{i}")))
             .chain(crate::engine::EXPRESSIONS.into_iter().map(str::to_owned))

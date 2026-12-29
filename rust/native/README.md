@@ -51,6 +51,12 @@ The same 3.x-style panel and engine run in both targets. The standalone output i
 
 Build with `cargo build --release --locked --manifest-path rust/native/Cargo.toml --bin skin_convert`. Run `skin_convert INPUT` to report the parsed property and section counts. Supply a new output path ending in .aurixonskin to write the converted skin. The converter refuses to overwrite existing files. It supports the desktop skin JSON and palette-based themes, including four-corner gradients and bloom values. It does not execute embedded custom shaders or provide the plug-in editor.
 
+## Performance controls
+
+On VOICE, set VOICES to 1 for last-note priority. LEGATO preserves the current phase and amplitude envelope while notes overlap. GLIDE follows the 3.x time, slope, force and octave-scale controls. Pressing a new key during a slide continues from its current pitch. With more than one voice, the most recently played note on the same MIDI channel supplies the glide source.
+
+Scroll over the RAND tabs to reach sources 3 and 4. The graph shows the last active voice's modulation signal when routed. SYNC shares the random source between voices. Click the caption under the rate value to cycle through time, tempo, dotted, triplet and keyboard tracking. The same rate control is available on the LFO panel. Sustain Envelope, Loop Point and Loop Hold use the LFO phase control to set the boundary.
+
 ## Mac verification
 
 The development workflow packages the AUv2 MusicDevice as AURIXON.component. Its identity is `aumu Aurx Aurx`. Both plug-ins share the same Rust panel, parameter table and synthesis engine. The component restores the existing `jucePluginState` dictionary entry. Use `auval -v aumu Aurx Aurx` after registration in a dedicated macOS test account.

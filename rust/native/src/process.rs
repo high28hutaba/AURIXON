@@ -376,7 +376,7 @@ impl IAudioProcessorTrait for Processor {
         let held = monitor.key.load(std::sync::atomic::Ordering::Relaxed);
         if held != *mouse {
             if *mouse > 0 {
-                engine.note_off(0, (*mouse - 1) as i16, i32::MAX);
+                engine.note_off(&self.values, 0, (*mouse - 1) as i16, i32::MAX);
             }
             if held > 0 {
                 engine.note_on(&self.values, 0, (held - 1) as i16, i32::MAX, 0.85);
@@ -459,7 +459,9 @@ impl IAudioProcessorTrait for Processor {
                 Command::Param(i, v) => self.values.set(i, v),
                 Command::Control(ch, cc, v) => engine.control(ch, cc, v),
                 Command::Key(ch, key, id, v) => engine.note_on(&self.values, ch, key, id, v),
-                Command::Off(ch, key, id, lift) => engine.release_key(ch, key, id, lift),
+                Command::Off(ch, key, id, lift) => {
+                    engine.release_key(&self.values, ch, key, id, lift)
+                }
                 Command::Pressure(ch, key, id, x) => engine.key_pressure(ch, key, id, x),
             }
             start = end;
@@ -536,7 +538,7 @@ impl Instrument {
         let held = monitor.key.load(std::sync::atomic::Ordering::Relaxed);
         if *mouse != held {
             if *mouse > 0 {
-                engine.note_off(0, (*mouse - 1) as i16, i32::MAX);
+                engine.note_off(&self.values, 0, (*mouse - 1) as i16, i32::MAX);
             }
             if held > 0 {
                 engine.note_on(&self.values, 0, (held - 1) as i16, i32::MAX, 0.85);
@@ -547,7 +549,7 @@ impl Instrument {
             let ch = (status & 15) as i16;
             match status & 0xf0 {
                 0x90 if v > 0 => engine.note_on(&self.values, ch, n as i16, -1, v as f32 / 127.),
-                0x80 | 0x90 => engine.release_key(ch, n as i16, -1, v as f32 / 127.),
+                0x80 | 0x90 => engine.release_key(&self.values, ch, n as i16, -1, v as f32 / 127.),
                 0xa0 => engine.key_pressure(ch, n as i16, -1, v as f32 / 127.),
                 0xd0 => engine.control(ch as usize, 128, n as f32 / 127.),
                 0xb0 => engine.control(ch as usize, n as usize, v as f32 / 127.),

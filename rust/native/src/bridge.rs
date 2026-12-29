@@ -21,6 +21,7 @@ pub struct Monitor {
     pub heads: [[AtomicU32; 32]; 10],
     pub head_count: [AtomicU32; 10],
     pub trace: [AtomicU32; 32],
+    pub random: [[AtomicU32; 2]; 4],
 }
 impl Monitor {
     pub fn publish(&self, l: &[f32], r: &[f32]) {

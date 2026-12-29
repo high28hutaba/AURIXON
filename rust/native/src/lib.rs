@@ -27,6 +27,7 @@ mod library;
 mod panel;
 mod params;
 mod process;
+mod random_lfo;
 mod skin;
 mod skin_keys;
 #[cfg(feature = "standalone")]

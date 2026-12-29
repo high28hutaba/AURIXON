@@ -458,6 +458,7 @@ pub struct Panel {
     notes: [u64; 2],
     peaks: [f32; 2],
     scope: [f32; 32],
+    random_history: [[[f32; 2]; 80]; 4],
 }
 impl Panel {
     pub fn accepts(file: &std::path::Path) -> bool {
@@ -524,6 +525,7 @@ impl Panel {
             notes: [0; 2],
             peaks: [0.; 2],
             scope: [0.; 32],
+            random_history: [[[0.5; 2]; 80]; 4],
         }
     }
     fn value(&mut self, i: usize) -> f32 {
@@ -637,8 +639,10 @@ impl Panel {
         if self.mouse.0 > 876. {
             if self.mouse.1 < 265. {
                 self.env = self.env.saturating_add_signed(delta).clamp(1, 6)
-            } else {
+            } else if self.mouse.1 < 552. {
                 self.lfo = self.lfo.saturating_add_signed(delta).clamp(1, 8)
+            } else if self.mouse.0 < 1116. && self.mouse.1 < 700. {
+                self.random = self.random.saturating_add_signed(delta).clamp(1, 4)
             }
         } else {
             self.first = self.first.saturating_add_signed(delta)
@@ -1332,18 +1336,43 @@ impl Panel {
             (486., "lfo", self.lfo, "sync_type", "MODE"),
             (633., "random", self.random, "style", "STYLE"),
         ] {
-            for (i, k) in [k1, "tempo"].iter().enumerate() {
-                let x = 950. + 83. * i as f32;
+            for x in [950., 1033.] {
                 self.paint.round(x, y, 78., 61., 5., SIDE);
                 self.paint.round(x, y, 78., 43., 5., PAD);
-                self.number(&format!("{prefix}_{num}_{k}"), x, y + 27., 78., "choice");
-                self.paint
-                    .text(if i == 0 { k2 } else { "TEMPO" }, x, y + 56., 78., 10, TEXT);
             }
+            self.number(
+                &format!("{prefix}_{num}_{k1}"),
+                950.,
+                y + 27.,
+                78.,
+                "choice",
+            );
+            self.paint.text(k2, 950., y + 56., 78., 10, TEXT);
+            let sync = key(&format!("{prefix}_{num}_sync"));
+            let mode = schema()[sync].plain(self.value(sync) as f64) as usize;
+            let field = match mode {
+                0 => "frequency",
+                4 => "keytrack_transpose",
+                _ => "tempo",
+            };
+            self.number(
+                &format!("{prefix}_{num}_{field}"),
+                1033.,
+                y + 27.,
+                78.,
+                "choice",
+            );
+            let title = ["SECONDS", "TEMPO", "DOTTED", "TRIPLET", "KEYTRACK"][mode.min(4)];
+            self.paint.text(title, 1033., y + 56., 78., 10, TEXT);
+            self.bind(1033., y + 43., 78., 18., Action::Step(sync, 1));
         }
         for (j, label) in ["SYNC", "STEREO"].iter().enumerate() {
             let x = 950. + 83. * j as f32;
-            let i = key(&format!("random_{}_{}", self.random, label.to_lowercase()));
+            let i = key(&format!(
+                "random_{}_{}",
+                self.random,
+                if j == 0 { "sync_type" } else { "stereo" }
+            ));
             let n = self.value(i);
             self.paint.round(x, 561., 78., 19., 3., PAD);
             self.paint.text(
@@ -1358,6 +1387,28 @@ impl Panel {
         }
         self.paint.round(950., 586., 161., 42., 7., GRAPH);
         self.paint.rect(950., 607., 161., 1., BODY);
+        for (series, latest) in self.random_history.iter_mut().zip(&self.monitor.random) {
+            series.rotate_left(1);
+            series[79] = std::array::from_fn(|ch| {
+                let n = latest[ch].load(Relaxed);
+                if n == 0 {
+                    0.5
+                } else {
+                    f32::from_bits(n) - 1.
+                }
+            });
+        }
+        let series = &self.random_history[self.random - 1];
+        for ch in (0..2).rev() {
+            self.paint.stroke(
+                series
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| (952. + i as f32 * 1.98, 625. - v[ch] * 36.)),
+                1.25,
+                if ch == 0 { GREEN } else { PURPLE },
+            );
+        }
         for (j, title) in [
             "NOTE", "VELOCITY", "LIFT", "OCT NOTE", "PRESSURE", "SLIDE", "STEREO", "RAND",
         ]

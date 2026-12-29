@@ -3,7 +3,7 @@ use crate::legacy::cycles;
 use crate::params::{key, Values};
 use serde_json::Value;
 pub struct Lfo {
-    ids: [usize; 9],
+    ids: [usize; 12],
     points: Vec<[f32; 3]>,
     smooth: bool,
 }
@@ -12,6 +12,8 @@ pub struct Reader<'a> {
     shape: &'a Lfo,
     rate: f64,
     phase: f64,
+    stereo: f64,
+    keytrack: Option<f32>,
     delay: f64,
     fade: f64,
     mode: i32,
@@ -35,6 +37,9 @@ impl Lfo {
                 "sync_type",
                 "smooth_mode",
                 "smooth_time",
+                "stereo",
+                "keytrack_transpose",
+                "keytrack_tune",
             ]
             .map(|s| key(&format!("lfo_{}_{s}", i + 1))),
             points,
@@ -42,7 +47,8 @@ impl Lfo {
         }
     }
     pub fn reader(&self, v: &Values, bps: f32, rate: f32) -> Reader<'_> {
-        let [f, s, t, p, d, a, m, smooth, duration] = self.ids.map(|i| v.get(i));
+        let [f, s, t, p, d, a, m, smooth, duration, stereo, transpose, tune] =
+            self.ids.map(|i| v.get(i));
         let half_life = 0.2 * duration.exp2();
         Reader {
             smooth_mix: (smooth != 0.).then(|| {
@@ -55,6 +61,8 @@ impl Lfo {
             shape: self,
             rate: cycles(f, s, t, bps) as f64,
             phase: p as f64,
+            stereo: stereo as f64 * 0.5,
+            keytrack: (s == 4.).then_some(transpose + tune),
             delay: d as f64,
             fade: a as f64,
             mode: m as i32,
@@ -82,43 +90,113 @@ impl Reader<'_> {
     pub fn synced(self) -> bool {
         self.mode == 1
     }
-    pub fn tick(self, time: f64, age: f64, previous: &mut f32) -> f32 {
-        let x = self.value(time, age);
-        if let Some(mix) = self.smooth_mix {
-            *previous += (x - *previous) * mix;
-            *previous
-        } else {
-            x
+    pub fn for_note(mut self, note: f32) -> Self {
+        if let Some(t) = self.keytrack {
+            self.rate = crate::legacy::hz(note + t) as f64;
         }
+        self
     }
-    pub fn value(self, time: f64, age: f64) -> f32 {
-        if age < self.delay {
-            return 0.;
+    pub fn tick(
+        self,
+        time: f64,
+        age: f64,
+        release: Option<f64>,
+        previous: &mut [f32; 2],
+    ) -> [f32; 2] {
+        let mut value = self.value(time, age, release);
+        if let Some(mix) = self.smooth_mix {
+            for ch in 0..2 {
+                previous[ch] += (value[ch] - previous[ch]) * mix;
+                value[ch] = previous[ch];
+            }
         }
-        let t = if self.mode == 1 {
-            time
-        } else {
-            age - self.delay
-        };
-        let x = t * self.rate + self.phase;
-        let phase = if self.mode == 2 {
-            x.min(1.)
-        } else {
-            x.rem_euclid(1.)
-        };
-        let gain = if self.fade > 0. {
-            ((age - self.delay) / self.fade).min(1.)
+        value
+    }
+    pub fn value(self, time: f64, age: f64, release: Option<f64>) -> [f32; 2] {
+        if age < self.delay {
+            return [0.; 2];
+        }
+        let elapsed = age - self.delay;
+        let cycles = elapsed * self.rate;
+        let held = release.map_or(cycles, |r| (r - self.delay).clamp(0., elapsed) * self.rate);
+        let fade = if self.fade > 0. {
+            (elapsed / self.fade).min(1.) as f32
         } else {
             1.
         };
-        let x = self.shape.at(phase as f32);
-        if self.smooth_mix.is_none() && gain < 1. {
-            let initial = self.shape.at(self.phase as f32);
-            initial + (x - initial) * gain as f32
-        } else {
-            x
-        }
+        let sample = |offset: f64| {
+            let point = offset.clamp(0., 1.);
+            let x = match self.mode {
+                1 => (time * self.rate + offset).rem_euclid(1.),
+                2 => (cycles + offset).clamp(0., 1.),
+                3 => (held.min(point) + (cycles - held)).min(1.),
+                4 if cycles < 1. => cycles,
+                4 if point >= 1. => 1.,
+                4 => point + (cycles - 1.).rem_euclid(1. - point),
+                5 => {
+                    let end = if point > 0. {
+                        held.rem_euclid(point)
+                    } else {
+                        0.
+                    };
+                    (end + (cycles - held)).min(1.)
+                }
+                _ => (cycles + offset).rem_euclid(1.),
+            };
+            let y = self.shape.at(x as f32);
+            if self.smooth_mix.is_none() && fade < 1. {
+                let start = self
+                    .shape
+                    .at(if self.mode >= 3 { 0. } else { point as f32 });
+                start + (y - start) * fade
+            } else {
+                y
+            }
+        };
+        let l = sample(self.phase + self.stereo);
+        [
+            l,
+            if self.stereo == 0. {
+                l
+            } else {
+                sample(self.phase - self.stereo)
+            },
+        ]
     }
+}
+#[test]
+fn held_modes_continue_from_the_release_position() {
+    let lfo = Lfo {
+        ids: [0; 12],
+        points: vec![[0., 0., 0.], [1., 1., 0.]],
+        smooth: false,
+    };
+    let mut r = Reader {
+        shape: &lfo,
+        rate: 1.,
+        phase: 0.25,
+        stereo: 0.,
+        keytrack: None,
+        delay: 0.,
+        fade: 0.,
+        mode: 3,
+        smooth_mix: None,
+    };
+    assert_eq!(r.value(1., 1., None), [0.25; 2]);
+    assert_eq!(r.value(1.5, 1.5, Some(1.)), [0.75; 2]);
+    r.mode = 4;
+    assert_eq!(r.value(1., 1., None), [0.25; 2]);
+    assert_eq!(r.value(1.75, 1.75, None), [0.25; 2]);
+    r.mode = 5;
+    assert_eq!(r.value(0.625, 0.625, None), [0.125; 2]);
+    assert_eq!(r.value(0.875, 0.875, Some(0.625)), [0.375; 2]);
+    r.phase = 0.;
+    assert_eq!(r.value(2., 2., None), [0.; 2]);
+    r.mode = 1;
+    r.stereo = 0.125;
+    assert_eq!(r.value(0.5, 0., None), [0.625, 0.375]);
+    r.keytrack = Some(-12.);
+    assert!((r.for_note(81.).rate - 440.).abs() < 0.01);
 }
 pub fn points(shape: &Value) -> Vec<[f32; 3]> {
     let mut points = Vec::new();

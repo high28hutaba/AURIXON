@@ -7,8 +7,73 @@ use crate::effects::{Rack, BLOCK};
 use serde_json::Value;
 use std::array::from_fn;
 
+#[derive(Clone, Copy)]
+struct HeldNote {
+    ch: i16,
+    key: i16,
+    id: i32,
+    velocity: f32,
+}
+fn matches_key(note: HeldNote, ch: i16, k: i16, id: i32) -> bool {
+    note.ch == ch
+        && if id >= 0 {
+            note.id == id
+        } else {
+            note.key == k
+                && if id == -1 {
+                    note.id >= -1
+                } else {
+                    note.id == id
+                }
+        }
+}
+
+#[derive(Default, Clone, Copy)]
+struct Glide {
+    from: f32,
+    start: f64,
+    duration: f64,
+    power: f32,
+}
+impl Glide {
+    fn new(
+        v: &Values,
+        keys: &Keys,
+        source: Option<f32>,
+        target: i16,
+        overlap: bool,
+        start: f64,
+    ) -> Self {
+        let Some(from) = source else {
+            return Self::default();
+        };
+        let duration = v.get(keys.glide[0]).exp2();
+        if duration <= 0.001 || (!overlap && v.get(keys.glide[2]) < 0.5) || from == target as f32 {
+            return Self::default();
+        }
+        let scale = if v.get(keys.glide[3]) >= 0.5 {
+            (target as f32 - from).abs() / 12.
+        } else {
+            1.
+        };
+        Self {
+            from,
+            start,
+            duration: (duration * scale) as f64,
+            power: -v.get(keys.glide[1]),
+        }
+    }
+    fn pitch(&self, key: i16, age: f64) -> f32 {
+        if age >= self.start + self.duration || self.duration == 0. {
+            return key as f32;
+        }
+        let t = ((age - self.start) / self.duration).clamp(0., 1.) as f32;
+        self.from + (key as f32 - self.from) * curve(t, self.power)
+    }
+}
 #[derive(Default, Clone, Copy)]
 struct Voice {
+    glide: Glide,
     active: bool,
     key: i16,
     channel: i16,
@@ -17,13 +82,14 @@ struct Voice {
     lift: f32,
     pressure: Option<f32>,
     random: f32,
+    random_state: [crate::random_lfo::State; 4],
     held: bool,
     age: f64,
     level: f32,
     release: Option<f64>,
     phases: [[f32; 16]; 5],
     positions: [aurixon_dsp::Playback; 5],
-    smoothed: [f32; 8],
+    smoothed: [[f32; 2]; 8],
     filters: [crate::filters::Memory; 4],
 }
 impl Voice {
@@ -102,6 +168,7 @@ struct Envelope {
 enum Source {
     Env(usize),
     Lfo(usize),
+    Rand(usize),
     Macro(usize),
     Note,
     Octave,
@@ -318,6 +385,8 @@ impl Route {
                     Source::Env(j)
                 } else if let Some(j) = numbered("lfo_", 8) {
                     Source::Lfo(j)
+                } else if let Some(j) = numbered("random_", 4) {
+                    Source::Rand(j)
                 } else if let Some(j) = numbered("macro_control_", 8) {
                     Source::Macro(key(&format!("macro_control_{}", j + 1)))
                 } else {
@@ -494,6 +563,8 @@ struct Keys {
     oversampling: usize,
     env: [[usize; 9]; 6],
     poly: usize,
+    glide: [usize; 4],
+    legato: usize,
     stereo: usize,
     rotate: usize,
     volume: usize,
@@ -525,6 +596,14 @@ impl Default for Keys {
                 .map(|s| key(&format!("env_{}_{s}", i + 1)))
             }),
             poly: key("polyphony"),
+            glide: [
+                "portamento_time",
+                "portamento_slope",
+                "portamento_force",
+                "portamento_scale",
+            ]
+            .map(key),
+            legato: key("legato"),
             stereo: key("stereo_routing"),
             rotate: key("stereo_mode"),
             volume: key("volume"),
@@ -550,8 +629,13 @@ pub struct Engine {
     osc: [Osc; 5],
     smp: [Sampler; 5],
     keys: Keys,
+    random_ids: [crate::random_lfo::Ids; 4],
+    synced_random: [crate::random_lfo::State; 4],
+    random_output: [[f32; 2]; 4],
     decimator: crate::decimator::Cascade,
     voices: Vec<Voice>,
+    mono_stack: Vec<HeldNote>,
+    last_key: [Option<i16>; 16],
     filters: [crate::filters::Ids; 4],
     pub(crate) lfos: [crate::lfo::Lfo; 8],
     pub(crate) clock: f64,
@@ -580,8 +664,13 @@ impl Engine {
                 .clamp(1. / 3., 5.) as f32,
             rate: 44100.,
             keys: Keys::default(),
+            random_ids: from_fn(crate::random_lfo::Ids::new),
+            synced_random: Default::default(),
+            random_output: [[0.5; 2]; 4],
             decimator: Default::default(),
             voices: vec![Voice::default(); 64],
+            mono_stack: Vec::with_capacity(128),
+            last_key: [None; 16],
             filters: from_fn(crate::filters::Ids::new),
             lfos: from_fn(|i| crate::lfo::Lfo::new(i, doc)),
             clock: 0.,
@@ -638,6 +727,11 @@ impl Engine {
     }
     pub fn show_notes(&self, m: &crate::bridge::Monitor) {
         use std::sync::atomic::Ordering::{Relaxed, Release};
+        for (dst, src) in m.random.iter().zip(self.random_output) {
+            for (store, x) in dst.iter().zip(src) {
+                store.store((1. + x).to_bits(), Relaxed);
+            }
+        }
         let mut count = [0usize; 10];
         let mut publish = |i: usize, pos: f32| {
             if count[i] < 32 {
@@ -692,7 +786,10 @@ impl Engine {
     }
     pub fn reset(&mut self) {
         self.voices.fill(Voice::default());
+        self.mono_stack.clear();
+        self.last_key.fill(None);
         self.rack.reset();
+        self.synced_random = Default::default();
         self.decimator = Default::default();
         // Free-running sync time belongs to the host, not the voice pool.
         self.keyboard.reset();
@@ -706,7 +803,7 @@ impl Engine {
         }
         if self.keyboard.enabled(v) {
             for pitch in self.keyboard.release(ch, k, id).into_iter().flatten() {
-                self.stop(ch, pitch, -3);
+                self.stop(v, ch, pitch, -3);
             }
             for pitch in self.keyboard.press(v, ch, k, id, vel).into_iter().flatten() {
                 self.start(v, ch, pitch, -3, vel);
@@ -716,12 +813,49 @@ impl Engine {
         }
     }
     fn start(&mut self, v: &Values, ch: i16, k: i16, id: i32, vel: f32) {
+        let poly = (v.get(self.keys.poly) as usize).clamp(1, 64);
+        let old = self.last_key[ch as usize].replace(k);
+        let overlap = self.voices[..poly]
+            .iter()
+            .any(|x| x.held && x.active && x.channel == ch);
+        let mut from = old.map(f32::from);
+        if poly == 1 {
+            self.voices[1..]
+                .iter_mut()
+                .filter(|x| x.active)
+                .for_each(|x| x.active = false);
+            let current = &mut self.voices[0];
+            if current.active && current.held && current.channel == ch {
+                from = Some(current.glide.pitch(current.key, current.age));
+            }
+            if self.mono_stack.len() == 128 {
+                self.mono_stack.remove(0);
+            }
+            self.mono_stack.push(HeldNote {
+                ch,
+                key: k,
+                id,
+                velocity: vel,
+            });
+            if overlap && v.get(self.keys.legato) >= 0.5 {
+                current.glide = Glide::new(v, &self.keys, from, k, true, current.age);
+                current.key = k;
+                current.id = id;
+                current.velocity = vel;
+                current.pressure = None;
+                current.lift = 0.;
+                return;
+            }
+        } else {
+            self.mono_stack.clear();
+        }
+        let glide = Glide::new(v, &self.keys, from, k, overlap, 0.);
         let note_seed = self.seed;
         let mut random = || {
             self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
             (self.seed >> 8) as f32 / 16777216.
         };
-        let voices = &mut self.voices[..(v.get(self.keys.poly) as usize).clamp(1, 64)];
+        let voices = &mut self.voices[..poly];
         let (idx, target) = voices
             .iter_mut()
             .enumerate()
@@ -736,6 +870,7 @@ impl Engine {
             s.start(v, idx, k, vel);
         }
         *target = Voice {
+            glide,
             active: true,
             key: k,
             channel: ch,
@@ -756,17 +891,17 @@ impl Engine {
             ..Voice::default()
         };
     }
-    pub fn note_off(&mut self, ch: i16, k: i16, id: i32) {
-        self.release_key(ch, k, id, 0.)
+    pub fn note_off(&mut self, values: &Values, ch: i16, k: i16, id: i32) {
+        self.release_key(values, ch, k, id, 0.)
     }
-    pub fn release_key(&mut self, ch: i16, k: i16, id: i32, lift: f32) {
+    pub fn release_key(&mut self, values: &Values, ch: i16, k: i16, id: i32, lift: f32) {
         if !(0..16).contains(&ch) || (id < 0 && !(0..128).contains(&k)) {
             return;
         }
         for pitch in self.keyboard.release(ch, k, id).into_iter().flatten() {
-            self.stop_with_velocity(ch, pitch, -3, lift);
+            self.stop_with_velocity(values, ch, pitch, -3, lift);
         }
-        self.stop_with_velocity(ch, k, id, lift);
+        self.stop_with_velocity(values, ch, k, id, lift);
     }
     pub fn key_pressure(&mut self, ch: i16, key: i16, id: i32, value: f32) {
         if !value.is_finite() {
@@ -785,24 +920,45 @@ impl Engine {
             }
         }
     }
-    fn stop(&mut self, ch: i16, k: i16, id: i32) {
-        self.stop_with_velocity(ch, k, id, 0.)
+    fn stop(&mut self, values: &Values, ch: i16, k: i16, id: i32) {
+        self.stop_with_velocity(values, ch, k, id, 0.)
     }
-    fn stop_with_velocity(&mut self, ch: i16, k: i16, id: i32, lift: f32) {
+    fn stop_with_velocity(&mut self, values: &Values, ch: i16, k: i16, id: i32, lift: f32) {
+        if !self.mono_stack.is_empty() {
+            if values.get(self.keys.poly) > 1. {
+                self.mono_stack.clear();
+            } else if let Some(i) = self
+                .mono_stack
+                .iter()
+                .position(|&n| matches_key(n, ch, k, id))
+            {
+                self.mono_stack.remove(i);
+                if i != self.mono_stack.len() {
+                    return;
+                }
+                if let Some(prior) = self.mono_stack.pop() {
+                    self.start(values, prior.ch, prior.key, prior.id, prior.velocity);
+                    return;
+                }
+            }
+        }
         if let Some(v) = self
             .voices
             .iter_mut()
             .filter(|v| {
                 v.active
                     && v.held
-                    && v.channel == ch
-                    && if id >= 0 {
-                        v.id == id
-                    } else if id == -1 {
-                        v.id >= -1 && v.key == k
-                    } else {
-                        v.id == id && v.key == k
-                    }
+                    && matches_key(
+                        HeldNote {
+                            ch: v.channel,
+                            key: v.key,
+                            id: v.id,
+                            velocity: v.velocity,
+                        },
+                        ch,
+                        k,
+                        id,
+                    )
             })
             .max_by(|a, b| a.age.total_cmp(&b.age))
         {
@@ -824,6 +980,8 @@ impl Engine {
         let n = n.clamp(0., 1.);
         if cc == 120 || cc == 123 {
             self.keyboard.clear_channel(ch as i16);
+            self.mono_stack.retain(|x| x.ch != ch as i16);
+            self.last_key[ch] = None;
         }
         match cc {
             1 => self.expression[ch].wheel = Some(n),
@@ -869,7 +1027,7 @@ impl Engine {
                 (l.len() - offset).min(BLOCK / factor),
             );
             if let Some((ch, k)) = off {
-                self.stop(ch, k, -2);
+                self.stop(v, ch, k, -2);
             }
             if let Some(event) = on {
                 self.start(v, event.channel, event.key, event.id, event.velocity);
@@ -893,6 +1051,7 @@ impl Engine {
         }
     }
     fn block(&mut self, v: &Values, l: &mut [f32], r: &mut [f32], factor: usize) {
+        self.random_output = [[0.5; 2]; 4];
         let mut direct = [[0.; 2]; BLOCK];
         let filters = crate::filters::Routing::new(&self.filters, v);
         let lfos = self
@@ -912,6 +1071,8 @@ impl Engine {
         let keys = &self.keys;
         if v.get(keys.bypass) >= 0.5 {
             self.voices.fill(Voice::default());
+            self.mono_stack.clear();
+            self.last_key.fill(None);
             return;
         }
         // Macro destinations on envelopes and FX are in normalized space.
@@ -957,6 +1118,7 @@ impl Engine {
         let master = v.get(keys.volume);
         let amplitude = v.get(keys.amplitude);
         let mut master_mod = [[0.; 2]; BLOCK];
+        let frame_count = l.len();
         // Synced master routes keep running during release tails even when
         // no voices are left. Voice-local routes override this below.
         for route in self
@@ -968,9 +1130,9 @@ impl Engine {
                 if lfos[i].synced() {
                     for (j, pair) in master_mod[..l.len()].iter_mut().enumerate() {
                         let t = time + j as f64 / self.rate as f64;
-                        let delta = route.delta(lfos[i].value(t, t.max(0.)), route.depth);
-                        pair[0] += delta;
-                        pair[1] += delta * route.right;
+                        let signal = lfos[i].value(t, t.max(0.), None);
+                        pair[0] += route.delta(signal[0], route.depth);
+                        pair[1] += route.delta(signal[1], route.depth) * route.right;
                     }
                 }
             }
@@ -991,6 +1153,31 @@ impl Engine {
             .filter(|(_, v)| v.active)
             .min_by(|a, b| a.1.age.total_cmp(&b.1.age))
             .map(|(i, _)| i);
+        // Shared random sources run once per frame, independent of polyphony.
+        let random = self
+            .random_ids
+            .each_ref()
+            .map(|id| id.read(v, self.beats_per_second));
+        let mut synced = [[[0.; 2]; BLOCK]; 4];
+        let mut used = [false; 4];
+        for route in &self.routes {
+            let Source::Rand(i) = route.source else {
+                continue;
+            };
+            if route.muted || !random[i].shared || used[i] {
+                continue;
+            }
+            used[i] = true;
+            let params = random[i].for_note(last.map_or(60., |slot| self.voices[slot].key as f32));
+            for (j, out) in synced[i][..l.len()].iter_mut().enumerate() {
+                *out = self.synced_random[i].tick(
+                    params,
+                    time + j as f64 / self.rate as f64,
+                    self.rate,
+                    12345 + i as u32,
+                );
+            }
+        }
         let retune = self.routes.iter().any(|r| {
             (PITCH..=FINE).contains(&r.target) || (OSC_TUNE..OSC_PHASE).contains(&r.target)
         });
@@ -1053,29 +1240,41 @@ impl Engine {
         let sample_gains = self.smp.each_ref().map(|s| s.c.pan(v));
         for (index, voice) in self.voices.iter_mut().enumerate().filter(|(_, x)| x.active) {
             let expr = self.expression[voice.channel as usize];
-            let pitch = voice.key as f32
+            let gliding = voice.age < voice.glide.start + voice.glide.duration;
+            let start_key = voice.glide.pitch(voice.key, voice.age);
+            let start_pitch = start_key
                 + transpose
                 + (self.bend[voice.channel as usize] + v.get(keys.wheel)) * v.get(keys.bend);
             for sf in &mut self.soundfonts {
                 if let Some(c) = &banks[sf.index] {
-                    sf.prepare(index, c, pitch, self.rate, voice.release, scan[sf.index]);
+                    sf.prepare(
+                        index,
+                        c,
+                        start_pitch,
+                        self.rate,
+                        voice.release,
+                        scan[sf.index],
+                    );
                 }
             }
+            let random = random.map(|r| r.for_note(start_pitch));
+            let lfos = lfos.map(|r| r.for_note(start_pitch));
             let velocity = 1. + (voice.velocity - 1.) * v.get(keys.velocity);
             let mut steps = stacks;
             for (i, s) in self.osc.iter().enumerate() {
                 if osc_gains[i].is_some() {
-                    steps[i]
-                        .tune(440. * ((s.c.pitch(v, pitch, 60.) - 69.) / 12.).exp2() / self.rate);
+                    steps[i].tune(
+                        440. * ((s.c.pitch(v, start_pitch, 60.) - 69.) / 12.).exp2() / self.rate,
+                    );
                 }
             }
             let playback = self.smp.each_ref().map(|s| {
                 let note = if let Some(root) = s.sample.root.filter(|_| v.get(s.auto_root) > 0.5) {
-                    crate::unison::snap(pitch, v.get(s.c.transpose), v.get(s.c.snap) as u32)
+                    crate::unison::snap(start_pitch, v.get(s.c.transpose), v.get(s.c.snap) as u32)
                         + v.get(s.c.tune)
                         - root
                 } else {
-                    s.c.pitch(v, pitch, 60.) - 60.
+                    s.c.pitch(v, start_pitch, 60.) - 60.
                 };
                 aurixon_dsp::PlayParams {
                     step: s.sample.rate * (note / 12.).exp2() / self.rate,
@@ -1090,6 +1289,7 @@ impl Engine {
             // Only routed destinations change between frames. Avoid filling
             // 112 stereo controls for every oversampled voice sample.
             let mut levels = base.map(|x| [x, x]);
+            let mut pitch = start_pitch;
             for (frame, ((left, right), dry)) in
                 l.iter_mut().zip(r.iter_mut()).zip(&mut direct).enumerate()
             {
@@ -1102,62 +1302,98 @@ impl Engine {
                         levels[r.target] = [base[r.target]; 2];
                     }
                 }
-                let mut evaluated = [None; 14];
-                let mut amounts = [0.; 64];
+                if gliding && frame % 8 == 0 {
+                    pitch = start_pitch + (voice.glide.pitch(voice.key, voice.age) - start_key);
+                }
+                let mut evaluated = [None; 6];
+                let mut shaped = [None; 8];
+                let mut stochastic = [None; 4];
+                let mut amounts = [[0.; 2]; 64];
                 for route in &self.routes {
-                    let depth = (route.depth + amounts[route.row]).clamp(-1., 1.);
-                    if route.muted || depth == 0. {
+                    let depth = amounts[route.row].map(|x| (route.depth + x).clamp(-1., 1.));
+                    if route.muted || depth == [0.; 2] {
                         continue;
                     }
                     let signal = match route.source {
                         Source::Env(i) => {
-                            *evaluated[i].get_or_insert_with(|| envelopes[i].value(voice))
+                            [*evaluated[i].get_or_insert_with(|| envelopes[i].value(voice)); 2]
                         }
-                        Source::Lfo(i) => *evaluated[i + 6].get_or_insert_with(|| {
+                        Source::Lfo(i) => *shaped[i].get_or_insert_with(|| {
                             lfos[i].tick(
                                 time + frame as f64 / self.rate as f64,
                                 voice.age,
+                                voice.release,
                                 &mut voice.smoothed[i],
                             )
                         }),
-                        Source::Macro(i) => v.get(i),
-                        Source::Note => (pitch / 127.).clamp(0., 1.),
-                        Source::Octave => voice.key.rem_euclid(12) as f32 / 12.,
-                        Source::Velocity => voice.velocity,
-                        Source::Lift => voice.lift,
-                        Source::Pressure => voice.pressure.unwrap_or(expr.pressure),
-                        Source::Slide => expr.slide,
-                        Source::Wheel(i) => expr.wheel.unwrap_or_else(|| v.get(i)),
+                        Source::Rand(i) => *stochastic[i].get_or_insert_with(|| {
+                            if random[i].shared {
+                                synced[i][frame]
+                            } else {
+                                voice.random_state[i].tick(
+                                    random[i],
+                                    voice.age,
+                                    self.rate,
+                                    voice.random.to_bits().wrapping_add(i as u32),
+                                )
+                            }
+                        }),
+                        Source::Macro(i) => [v.get(i); 2],
+                        Source::Note => [(pitch / 127.).clamp(0., 1.); 2],
+                        Source::Octave => [voice.key.rem_euclid(12) as f32 / 12.; 2],
+                        Source::Velocity => [voice.velocity; 2],
+                        Source::Lift => [voice.lift; 2],
+                        Source::Pressure => [voice.pressure.unwrap_or(expr.pressure); 2],
+                        Source::Slide => [expr.slide; 2],
+                        Source::Wheel(i) => [expr.wheel.unwrap_or_else(|| v.get(i)); 2],
                         Source::Bend => {
-                            0.5 + 0.5
+                            [0.5 + 0.5
                                 * (self.bend[voice.channel as usize] + v.get(keys.wheel))
-                                    .clamp(-1., 1.)
+                                    .clamp(-1., 1.); 2]
                         }
-                        Source::Stereo => 1.,
-                        Source::Random => voice.random,
+                        Source::Stereo => [1., 0.],
+                        Source::Random => [voice.random; 2],
                     };
-                    let delta = route.delta(signal, depth);
-                    if route.target >= AMOUNT {
-                        amounts[route.target - AMOUNT] += 2. * delta;
-                        continue;
-                    }
-                    let pair = &mut levels[route.target];
-                    pair[0] += delta;
-                    let right = if matches!(route.source, Source::Stereo) {
-                        route.delta(0., depth)
+                    let left = route.delta(signal[0], depth[0]);
+                    let right = if depth[0] == depth[1] && signal[0] == signal[1] {
+                        left
                     } else {
-                        delta
-                    };
-                    pair[1] += right * route.right;
+                        route.delta(signal[1], depth[1])
+                    } * route.right;
+                    if route.target >= AMOUNT {
+                        let pair = &mut amounts[route.target - AMOUNT];
+                        pair[0] += 2. * left;
+                        pair[1] += 2. * right;
+                    } else {
+                        let pair = &mut levels[route.target];
+                        pair[0] += left;
+                        pair[1] += right;
+                    }
                 }
                 if Some(index) == last {
                     master_mod[frame] = levels[MASTER];
+                    if frame + 1 == frame_count {
+                        for (dst, value) in self.random_output.iter_mut().zip(stochastic) {
+                            if let Some(x) = value {
+                                *dst = x;
+                            }
+                        }
+                    }
                 }
-                if retune && frame % 8 == 0 {
+                if (gliding || retune) && frame % 8 == 0 {
                     let offset = 96. * levels[GLOBAL_PITCH][0] + 2. * levels[FINE][0];
                     for i in 0..5 {
                         if sample_gains[i].is_some() {
-                            let semis = offset
+                            let movement = if v.get(self.smp[i].c.track) > 0.5
+                                || (v.get(self.smp[i].auto_root) > 0.5
+                                    && self.smp[i].sample.root.is_some())
+                            {
+                                pitch - start_pitch
+                            } else {
+                                0.
+                            };
+                            let semis = movement
+                                + offset
                                 + 96. * levels[SAMPLER_PITCH + i][0]
                                 + 2. * levels[SAMPLER_TUNE + i][0];
                             sample_step[i] = (semis.clamp(-196., 196.) / 12.).exp2();
@@ -1176,7 +1412,7 @@ impl Engine {
                         }
                     }
                 }
-                if retune_sf && frame % 8 == 0 {
+                if (gliding || retune_sf) && frame % 8 == 0 {
                     let global = 96. * levels[GLOBAL_PITCH][0] + 2. * levels[FINE][0];
                     for sf in &mut self.soundfonts {
                         let i = sf.index;
@@ -1302,6 +1538,82 @@ impl Engine {
 mod tests {
     use super::*;
     #[test]
+    fn mono_legato_resumes_the_previous_id_without_resetting_envelopes() {
+        let v = Values::default();
+        v.restore(&serde_json::json!({"polyphony":1,"legato":1,"portamento_time":-2,"portamento_slope":0,"oversampling":0}));
+        let mut e = Engine::default();
+        e.rate = 48000.;
+        e.note_on(&v, 0, 60, 101, 0.8);
+        e.render(&v, &mut [0.; 128], &mut [0.; 128]);
+        let age = e.voices[0].age;
+        let phases = e.voices[0].phases;
+        e.note_on(&v, 0, 72, 102, 0.9);
+        let x = &e.voices[0];
+        assert_eq!(x.phases, phases);
+        assert_eq!(x.age, age);
+        assert_eq!(x.glide.pitch(x.key, age), 60.);
+        assert_eq!(x.glide.pitch(x.key, age + 0.125), 66.);
+        e.render(&v, &mut [0.; 1200], &mut [0.; 1200]);
+        let old = e.voices[0].glide.pitch(72, e.voices[0].age);
+        assert!((old - 61.2).abs() < 0.001);
+        e.release_key(&v, 0, -1, 102, 0.55);
+        let x = &e.voices[0];
+        assert_eq!((x.id, x.key, x.held), (101, 60, true));
+        assert_eq!(x.glide.pitch(60, x.age), old);
+        e.note_off(&v, 0, 60, 101);
+        assert!(e.voices[0].release.is_some());
+        assert!(e.mono_stack.is_empty());
+    }
+    #[test]
+    fn mono_retrigger_ignores_released_keys_and_glides_only_when_forced() {
+        let v = Values::default();
+        v.restore(&serde_json::json!({"polyphony":1,"legato":0,"portamento_time":-1,"portamento_scale":1}));
+        let mut e = Engine::default();
+        e.note_on(&v, 0, 60, 1, 1.);
+        e.render(&v, &mut [0.; 128], &mut [0.; 128]);
+        e.note_on(&v, 0, 66, 2, 0.9);
+        assert_eq!(e.voices[0].age, 0.);
+        assert_eq!(e.voices[0].glide.duration, 0.25);
+        e.note_off(&v, 0, 60, 1);
+        e.note_off(&v, 0, 66, 2);
+        e.note_on(&v, 0, 72, 3, 1.);
+        assert_eq!(e.voices[0].glide.duration, 0.);
+        e.note_off(&v, 0, 72, 3);
+        v.set(key("portamento_force"), 1.);
+        e.note_on(&v, 0, 60, 4, 1.);
+        assert_eq!(e.voices[0].glide.duration, 0.5);
+        e.control(0, 123, 0.);
+        assert!(e.mono_stack.is_empty());
+        e.note_on(&v, 0, 48, 5, 1.);
+        assert_eq!(e.voices[0].glide.duration, 0.);
+    }
+    #[test]
+    fn rand_source_selects_both_lanes_and_survives_a_block_split() {
+        let doc = serde_json::json!({"oversampling":0,"osc_1_level":0,"osc_1_on":1,"osc_1_destination":4,
+            "random_4_style":1, "random_4_sync_type":1,"random_4_stereo":1,
+            "modulations":[{"source":"random_4","destination":"osc_1_level"}],"modulation_1_amount":1});
+        let v = Values::default();
+        v.restore(&doc);
+        let mut e = Engine::from_settings(&doc);
+        e.note_on(&v, 0, 60, 1, 1.);
+        let mut l = [0.; 512];
+        let mut r = [0.; 512];
+        e.render(&v, &mut l, &mut r);
+        let output = e.random_output[3];
+        assert_ne!(output[0], output[1]);
+        assert_ne!(l, r);
+        // Match the host's fresh output buffers for each additive 1x render.
+        l.fill(0.);
+        r.fill(0.);
+        e.render(&v, &mut l[..31], &mut r[..31]);
+        assert_eq!(e.random_output[3], output);
+        l.fill(0.);
+        r.fill(0.);
+        v.set(key("modulation_1_bypass"), 1.);
+        e.render(&v, &mut l, &mut r);
+        assert!(l.into_iter().chain(r).all(|x| x == 0.));
+    }
+    #[test]
     fn expression_tracks_key_channel_and_release() {
         let routes: Vec<_> = EXPRESSIONS
             .iter()
@@ -1317,7 +1629,7 @@ mod tests {
         e.control(1, 74, 0.33);
         e.control(1, 128, 0.1);
         e.key_pressure(1, 60, 10, 0.8);
-        e.release_key(1, -1, 11, 0.9);
+        e.release_key(&v, 1, -1, 11, 0.9);
         let first = e.voices.iter().find(|x| x.id == 10).unwrap();
         let second = e.voices.iter().find(|x| x.id == 11).unwrap();
         assert_eq!(first.pressure, Some(0.8));
@@ -1475,7 +1787,7 @@ mod tests {
             let mut peak = 0f32;
             for i in 0..300 {
                 if i == 210 {
-                    engine.note_off(0, 60, 1)
+                    engine.note_off(&v, 0, 60, 1)
                 }
                 let mut l = [0.; 128];
                 let mut r = l;
@@ -1556,7 +1868,7 @@ mod tests {
         }
         audio.control(1, 64, 1.);
         for ch in 0..2 {
-            audio.note_off(ch, 60, ch as i32)
+            audio.note_off(&v, ch, 60, ch as i32)
         }
         assert!(audio.voices[0].release.is_some());
         assert!(audio.voices[1].release.is_none());
@@ -1623,9 +1935,9 @@ mod tests {
         };
         assert_eq!(held(&engine), vec![60, 64, 67, 68, 71]);
         v.set(key("chord_1_on"), 0.);
-        engine.note_off(0, 60, 21);
+        engine.note_off(&v, 0, 60, 21);
         assert_eq!(held(&engine), vec![64, 68, 71]);
-        engine.note_off(0, 64, 22);
+        engine.note_off(&v, 0, 64, 22);
         assert!(held(&engine).is_empty());
     }
     #[test]
@@ -1637,7 +1949,7 @@ mod tests {
         engine.note_on(&v, 0, 60, 1, 1.);
         let mut process = |n: usize, release: bool| {
             if release {
-                engine.note_off(0, 60, 1);
+                engine.note_off(&v, 0, 60, 1);
             }
             engine.render(&v, &mut vec![0.; n], &mut vec![0.; n]);
             engine.voices.iter().find(|v| v.held).map(|v| v.key)
@@ -1655,7 +1967,7 @@ mod tests {
         engine.note_on(&v, 1, 61, 987, 1.);
         assert_eq!(engine.voices[0].key, 60);
         v.set(key("scale_1_root"), 1.);
-        engine.note_off(1, 61, 987);
+        engine.note_off(&v, 1, 61, 987);
         assert!(!engine.voices[0].held);
     }
 }
