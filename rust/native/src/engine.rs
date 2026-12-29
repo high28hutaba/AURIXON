@@ -146,7 +146,18 @@ const OSC_TUNE: usize = 42;
 const SAMPLER_PITCH: usize = 47;
 const SAMPLER_TUNE: usize = 52;
 const OSC_PHASE: usize = 57;
-const AMOUNT: usize = 62;
+const OSC_PAN: usize = 62;
+const SMP_PAN: usize = 67;
+const SF_PAN: usize = 72;
+const SF_PITCH: usize = 77;
+const SF_TUNE: usize = 82;
+const SF_TRIM: usize = 87;
+const FILTER_MIX: usize = 92;
+const FILTER_RESONANCE: usize = 96;
+const FILTER_DRIVE: usize = 100;
+const FILTER_BLEND: usize = 104;
+const FILTER_TRACK: usize = 108;
+const AMOUNT: usize = 112;
 pub(crate) const TARGETS: [&str; AMOUNT] = [
     "osc_1_level",
     "osc_2_level",
@@ -210,6 +221,56 @@ pub(crate) const TARGETS: [&str; AMOUNT] = [
     "osc_3_phase",
     "osc_4_phase",
     "osc_5_phase",
+    "osc_1_pan",
+    "osc_2_pan",
+    "osc_3_pan",
+    "osc_4_pan",
+    "osc_5_pan",
+    "sample_pan",
+    "sample_2_pan",
+    "sample_3_pan",
+    "sample_4_pan",
+    "sample_5_pan",
+    "soundfont_pan",
+    "soundfont_2_pan",
+    "soundfont_3_pan",
+    "soundfont_4_pan",
+    "soundfont_5_pan",
+    "soundfont_transpose",
+    "soundfont_2_transpose",
+    "soundfont_3_transpose",
+    "soundfont_4_transpose",
+    "soundfont_5_transpose",
+    "soundfont_tune",
+    "soundfont_2_tune",
+    "soundfont_3_tune",
+    "soundfont_4_tune",
+    "soundfont_5_tune",
+    "soundfont_trim",
+    "soundfont_2_trim",
+    "soundfont_3_trim",
+    "soundfont_4_trim",
+    "soundfont_5_trim",
+    "filter_1_mix",
+    "filter_2_mix",
+    "filter_3_mix",
+    "filter_4_mix",
+    "filter_1_resonance",
+    "filter_2_resonance",
+    "filter_3_resonance",
+    "filter_4_resonance",
+    "filter_1_drive",
+    "filter_2_drive",
+    "filter_3_drive",
+    "filter_4_drive",
+    "filter_1_blend",
+    "filter_2_blend",
+    "filter_3_blend",
+    "filter_4_blend",
+    "filter_1_keytrack",
+    "filter_2_keytrack",
+    "filter_3_keytrack",
+    "filter_4_keytrack",
 ];
 
 pub(crate) struct Routing(Vec<Route>, Vec<Route>);
@@ -350,6 +411,33 @@ fn macro_value(v: &Values, controls: &[Route], i: usize) -> f32 {
     }
     crate::params::schema()[i].plain(n) as f32
 }
+// All three source types use the same equal-power pan law. Keep the
+// unmodulated gains on the fast path, including hard-panned patches.
+#[derive(Clone, Copy)]
+pub(crate) struct Pan {
+    location: f32,
+    gains: [f32; 2],
+}
+impl Pan {
+    pub fn new(location: f32) -> Self {
+        let angle = (location + 1.) * std::f32::consts::FRAC_PI_4;
+        Self {
+            location,
+            gains: [angle.cos(), angle.sin()].map(|x| x * std::f32::consts::SQRT_2),
+        }
+    }
+    pub fn at(&self, delta: [f32; 2]) -> [f32; 2] {
+        if delta == [0.; 2] {
+            return self.gains;
+        }
+        let [l, r] = delta
+            .map(|x| ((self.location + 2. * x).clamp(-1., 1.) + 1.) * std::f32::consts::FRAC_PI_4);
+        [
+            l.cos() * std::f32::consts::SQRT_2,
+            r.sin() * std::f32::consts::SQRT_2,
+        ]
+    }
+}
 struct Channel {
     destination: usize,
     on: usize,
@@ -376,13 +464,8 @@ impl Channel {
             random: id("random_phase"),
         }
     }
-    fn gains(&self, v: &Values) -> [f32; 2] {
-        if v.get(self.on) < 0.5 {
-            return [0.; 2];
-        }
-        let theta = (v.get(self.pan) + 1.) * std::f32::consts::FRAC_PI_4;
-        let gain = std::f32::consts::SQRT_2;
-        [theta.cos() * gain, theta.sin() * gain]
+    fn pan(&self, v: &Values) -> Option<Pan> {
+        (v.get(self.on) >= 0.5).then(|| Pan::new(v.get(self.pan)))
     }
     fn pitch(&self, v: &Values, key: f32, root: f32) -> f32 {
         let base = if v.get(self.track) > 0.5 { key } else { root };
@@ -911,6 +994,11 @@ impl Engine {
         let retune = self.routes.iter().any(|r| {
             (PITCH..=FINE).contains(&r.target) || (OSC_TUNE..OSC_PHASE).contains(&r.target)
         });
+        let retune_sf = self.routes.iter().any(|r| {
+            !r.muted
+                && ((GLOBAL_PITCH..=FINE).contains(&r.target)
+                    || (SF_PITCH..SF_TRIM).contains(&r.target))
+        });
         let rotate = v.get(keys.rotate) >= 0.5;
         let width = v.get(keys.stereo);
         let phase = if rotate {
@@ -957,12 +1045,12 @@ impl Engine {
             *slot = i;
             done[i] = true;
         }
-        let osc_gains = self.osc.each_ref().map(|s| s.c.gains(v));
+        let osc_gains = self.osc.each_ref().map(|s| s.c.pan(v));
         let stacks = self
             .osc
             .each_ref()
             .map(|s| s.unison.prepare(v, v.get(s.frame)));
-        let sample_gains = self.smp.each_ref().map(|s| s.c.gains(v));
+        let sample_gains = self.smp.each_ref().map(|s| s.c.pan(v));
         for (index, voice) in self.voices.iter_mut().enumerate().filter(|(_, x)| x.active) {
             let expr = self.expression[voice.channel as usize];
             let pitch = voice.key as f32
@@ -976,7 +1064,7 @@ impl Engine {
             let velocity = 1. + (voice.velocity - 1.) * v.get(keys.velocity);
             let mut steps = stacks;
             for (i, s) in self.osc.iter().enumerate() {
-                if osc_gains[i] != [0.; 2] {
+                if osc_gains[i].is_some() {
                     steps[i]
                         .tune(440. * ((s.c.pitch(v, pitch, 60.) - 69.) / 12.).exp2() / self.rate);
                 }
@@ -999,6 +1087,9 @@ impl Engine {
             });
             let mut sample_step = [1f32; 5];
             let mut last_pitch = [f32::NAN; 5];
+            // Only routed destinations change between frames. Avoid filling
+            // 112 stereo controls for every oversampled voice sample.
+            let mut levels = base.map(|x| [x, x]);
             for (frame, ((left, right), dry)) in
                 l.iter_mut().zip(r.iter_mut()).zip(&mut direct).enumerate()
             {
@@ -1006,7 +1097,11 @@ impl Engine {
                 if !voice.active {
                     break;
                 }
-                let mut levels = base.map(|x| [x, x]);
+                for r in &self.routes {
+                    if r.target < AMOUNT {
+                        levels[r.target] = [base[r.target]; 2];
+                    }
+                }
                 let mut evaluated = [None; 14];
                 let mut amounts = [0.; 64];
                 for route in &self.routes {
@@ -1061,7 +1156,7 @@ impl Engine {
                 if retune && frame % 8 == 0 {
                     let offset = 96. * levels[GLOBAL_PITCH][0] + 2. * levels[FINE][0];
                     for i in 0..5 {
-                        if sample_gains[i] != [0.; 2] {
+                        if sample_gains[i].is_some() {
                             let semis = offset
                                 + 96. * levels[SAMPLER_PITCH + i][0]
                                 + 2. * levels[SAMPLER_TUNE + i][0];
@@ -1069,7 +1164,7 @@ impl Engine {
                         }
                     }
                     for (i, s) in self.osc.iter().enumerate() {
-                        if osc_gains[i] != [0.; 2] {
+                        if osc_gains[i].is_some() {
                             let note = s.c.pitch(v, pitch + offset, 60.)
                                 + 96. * levels[PITCH + i][0]
                                 + 2. * levels[OSC_TUNE + i][0];
@@ -1081,10 +1176,27 @@ impl Engine {
                         }
                     }
                 }
+                if retune_sf && frame % 8 == 0 {
+                    let global = 96. * levels[GLOBAL_PITCH][0] + 2. * levels[FINE][0];
+                    for sf in &mut self.soundfonts {
+                        let i = sf.index;
+                        if let Some(c) = &banks[i] {
+                            sf.retune(
+                                index,
+                                c,
+                                pitch + global,
+                                self.rate,
+                                levels[SF_PITCH + i][0],
+                                levels[SF_TUNE + i][0],
+                            );
+                        }
+                    }
+                }
                 let mut bus = [[0.; 2]; 7];
                 let mut raw = [[0.; 2]; 16];
                 for i in 0..5 {
-                    if sample_gains[i] != [0.; 2] {
+                    if let Some(pan) = sample_gains[i] {
+                        let gain = pan.at(levels[SMP_PAN + i]);
                         let pair = &mut bus[sample_bus[i]];
                         let mut params = playback[i];
                         params.step *= sample_step[i];
@@ -1094,10 +1206,8 @@ impl Engine {
                             scan_sample[i].then_some(levels[SMP_POS + i][0]),
                         );
                         raw[i + 5] = x;
-                        pair[0] +=
-                            x[0] * sample_gains[i][0] * levels[5 + i][0].clamp(0., 1.).powi(2);
-                        pair[1] +=
-                            x[1] * sample_gains[i][1] * levels[5 + i][1].clamp(0., 1.).powi(2);
+                        pair[0] += x[0] * gain[0] * levels[5 + i][0].clamp(0., 1.).powi(2);
+                        pair[1] += x[1] * gain[1] * levels[5 + i][1].clamp(0., 1.).powi(2);
                     }
                 }
                 for sf in &mut self.soundfonts {
@@ -1109,6 +1219,8 @@ impl Engine {
                             voice.age as f32,
                             voice.release,
                             scan[i].then_some(levels[SF_POS + i][0]),
+                            levels[SF_PAN + i],
+                            levels[SF_TRIM + i],
                             self.rate,
                         );
                         raw[i + 10] = x;
@@ -1119,7 +1231,8 @@ impl Engine {
                     }
                 }
                 for i in order {
-                    if osc_gains[i] != [0.; 2] {
+                    if let Some(pan) = osc_gains[i] {
+                        let gain = pan.at(levels[OSC_PAN + i]);
                         let pair = &mut bus[osc_bus[i]];
                         let x = steps[i].next(
                             &mut self.osc[i].table,
@@ -1130,8 +1243,8 @@ impl Engine {
                             raw[sources[i]],
                         );
                         raw[i] = x;
-                        pair[0] += x[0] * osc_gains[i][0] * levels[i][0].clamp(0., 1.).powi(2);
-                        pair[1] += x[1] * osc_gains[i][1] * levels[i][1].clamp(0., 1.).powi(2);
+                        pair[0] += x[0] * gain[0] * levels[i][0].clamp(0., 1.).powi(2);
+                        pair[1] += x[1] * gain[1] * levels[i][1].clamp(0., 1.).powi(2);
                     }
                 }
                 // 3.x squares the entire voice control before the effect chain.
@@ -1139,7 +1252,14 @@ impl Engine {
                 filters.run(
                     &mut bus,
                     &mut voice.filters,
-                    &levels[CUTOFF..PITCH],
+                    crate::filters::Modulation {
+                        cutoff: &levels[CUTOFF..PITCH],
+                        mix: &levels[FILTER_MIX..FILTER_RESONANCE],
+                        resonance: &levels[FILTER_RESONANCE..FILTER_DRIVE],
+                        drive: &levels[FILTER_DRIVE..FILTER_BLEND],
+                        blend: &levels[FILTER_BLEND..FILTER_TRACK],
+                        track: &levels[FILTER_TRACK..AMOUNT],
+                    },
                     pitch,
                     self.rate,
                 );
@@ -1228,6 +1348,44 @@ mod tests {
         };
         assert_eq!(peak(2), 0.);
         assert!(peak(3) > 0.01);
+    }
+    #[test]
+    fn stereo_pan_routes_clear_and_respect_hard_pan() {
+        let v = Values::default();
+        let doc = serde_json::json!({"oversampling":0,"osc_1_on":1,"osc_1_pan":-1,"osc_1_destination":4,"osc_1_level":0.8,
+        "macro_control_1":1,"modulation_1_amount":1,"modulations":[{"source":"macro_control_1","destination":"osc_1_pan"}]});
+        v.restore(&doc);
+        let mut e = Engine::from_settings(&doc);
+        e.note_on(&v, 0, 60, 0, 1.);
+        let mut peaks = || {
+            let mut l = [0.; 512];
+            let mut r = l;
+            e.render(&v, &mut l, &mut r);
+            [l, r].map(|x| x.into_iter().map(f32::abs).fold(0., f32::max))
+        };
+        let [l, r] = peaks();
+        assert!(l < 0.00001 && r > 0.01, "{l} {r}");
+        v.set(key("modulation_1_bypass"), 1.);
+        let [l, r] = peaks();
+        assert!(r < 0.00001 && l > 0.01, "{l} {r}");
+        assert_eq!(v.get(key("osc_1_pan")), -1.);
+    }
+    #[test]
+    fn destinations_are_unique_and_registered() {
+        for (i, name) in TARGETS.iter().enumerate() {
+            assert!(!TARGETS[..i].contains(name), "{name}");
+            assert!(crate::params::named(name).is_some(), "{name}");
+        }
+        for (start, name) in [
+            (OSC_PAN, "osc_5_pan"),
+            (SMP_PAN, "sample_5_pan"),
+            (SF_PAN, "soundfont_5_pan"),
+            (SF_PITCH, "soundfont_5_transpose"),
+            (SF_TUNE, "soundfont_5_tune"),
+            (SF_TRIM, "soundfont_5_trim"),
+        ] {
+            assert_eq!(TARGETS[start + 4], name);
+        }
     }
     #[test]
     fn modulation_targets_all_source_slots() {

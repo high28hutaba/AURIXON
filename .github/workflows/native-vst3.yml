@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-2025, macos-latest]
+        os: [ubuntu-22.04, windows-2025, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -141,6 +141,6 @@ jobs:
           tar -C stage -czf native-test-${{ runner.os }}.tar.gz .
       - uses: actions/upload-artifact@v4
         with:
-          name: native-test-${{ runner.os }}
+          name: native-test-${{ runner.os }}-${{ runner.arch }}
           path: native-test-*.tar.gz
           retention-days: 7

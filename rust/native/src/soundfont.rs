@@ -230,7 +230,10 @@ pub struct Controls {
     transpose: f32,
     tune: f32,
     snap: u32,
-    pan: [f32; 2],
+    pan: crate::engine::Pan,
+    trim: f32,
+    auto_gain: f32,
+    static_gain: f32,
     repeat: bool,
     bounce: bool,
     random: bool,
@@ -296,14 +299,11 @@ impl Slot {
         let [on, p, destination, level, pan, trim, auto, transpose, tune, snap, fixed, track, random, repeat, bounce, formant] =
             self.ids.map(|j| v.get(j));
         let program = (p as usize).min(self.bank.programs.len() - 1);
-        let (s, c) = ((pan + 1.) * std::f32::consts::FRAC_PI_4).sin_cos();
-        let gain = db(trim)
-            * std::f32::consts::SQRT_2
-            * if auto >= 0.5 {
-                self.bank.programs[program].auto
-            } else {
-                1.
-            };
+        let auto_gain = if auto >= 0.5 {
+            self.bank.programs[program].auto
+        } else {
+            1.
+        };
         Controls {
             enabled: on >= 0.5,
             program,
@@ -315,7 +315,10 @@ impl Slot {
             transpose,
             tune,
             snap: snap as u32,
-            pan: [c * gain, s * gain],
+            pan: crate::engine::Pan::new(pan),
+            trim,
+            auto_gain,
+            static_gain: auto_gain * db(trim),
             random: random >= 0.5,
             repeat: repeat >= 0.5,
             bounce: bounce >= 0.5,
@@ -386,13 +389,30 @@ impl Slot {
                 self.add(index, c, t as f32, true);
             }
         }
+        self.retune(index, c, pitch, rate, 0., 0.);
+    }
+    // Recalculate phase increments only. A bend must never reselect a
+    // region, restart a grain or advance the note's release state.
+    pub fn retune(
+        &mut self,
+        index: usize,
+        c: &Controls,
+        pitch: f32,
+        rate: f32,
+        transpose: f32,
+        tune: f32,
+    ) {
         let n = &mut self.notes[index];
         let key = if c.key >= 0 && !c.track {
             c.key as f32
         } else {
             pitch
         };
-        let pitch = unison::snap(key, c.transpose, c.snap) + c.tune;
+        let pitch = unison::snap(
+            key,
+            (c.transpose + transpose * 96.).clamp(-48., 48.),
+            c.snap,
+        ) + (c.tune + tune * 2.).clamp(-1., 1.);
         for l in &mut n.layers[..n.len] {
             let r = &self.bank.programs[n.program].regions[l.region];
             l.step = (r.rate / rate
@@ -407,10 +427,16 @@ impl Slot {
         t: f32,
         release: Option<f64>,
         scan: Option<f32>,
+        pan: [f32; 2],
+        trim: [f32; 2],
         rate: f32,
     ) -> [f32; 2] {
         let n = &mut self.notes[index];
+        if n.len == 0 {
+            return [0.; 2];
+        }
         let p = &self.bank.programs[n.program];
+        let gains = c.pan.at(pan);
         let mut out = [0.; 2];
         for l in &mut n.layers[..n.len] {
             if l.ended {
@@ -488,7 +514,7 @@ impl Slot {
                 read(l.pos, repeat && !c.bounce)
             };
             for j in 0..2 {
-                out[j] += audio[j] * l.gain[j] * amp * c.pan[j];
+                out[j] += audio[j] * l.gain[j] * amp;
             }
             if scan.is_none() {
                 l.pos += l.direction * l.step;
@@ -512,7 +538,14 @@ impl Slot {
                 }
             }
         }
-        out
+        from_fn(|j| {
+            let scale = if trim[j] == 0. {
+                c.static_gain
+            } else {
+                c.auto_gain * db((c.trim + 48. * trim[j]).clamp(-24., 24.))
+            };
+            out[j] * gains[j] * scale
+        })
     }
 }
 
@@ -590,4 +623,53 @@ impl Preview {
         }
         Some(format!("{program}: {}", p._name))
     }
+}
+
+#[test]
+fn modulation_changes_rate_not_region_or_cursor() {
+    let mut program = Program::new("Fixture".into());
+    program.regions.push(Region {
+        end: 256,
+        ..Default::default()
+    });
+    let mut slot = Slot {
+        bank: Arc::new(Bank {
+            programs: vec![program],
+            data: vec![Pcm::Stereo(vec![[0.1; 2]; 256])],
+        }),
+        index: 0,
+        position_id: 0,
+        ids: [0; 16],
+        notes: vec![Note::default()],
+        seed: 1,
+    };
+    let mut c = slot.controls(&Values::default());
+    c.transpose = 0.;
+    c.tune = 0.;
+    c.snap = 0;
+    c.key = -1;
+    c.trim = 0.;
+    c.auto_gain = 1.;
+    c.static_gain = 1.;
+    c.pan = crate::engine::Pan::new(0.);
+    c.repeat = false;
+    c.bounce = false;
+    c.formant = false;
+    slot.notes[0].len = 1;
+    slot.notes[0].layers[0] = Layer {
+        pos: 24.,
+        direction: 1.,
+        gain: [1.; 2],
+        ..Default::default()
+    };
+    slot.retune(0, &c, 60., 44100., 0.125, 0.);
+    assert_eq!(slot.notes[0].layers[0].pos, 24.);
+    let out = slot.next(0, &c, 0.1, None, None, [0.5; 2], [0.125; 2], 44100.);
+    assert_eq!(slot.notes[0].layers[0].pos, 26.);
+    assert!(out[0].abs() < 1e-6 && (out[1] - 0.1 * std::f32::consts::SQRT_2 * db(6.)).abs() < 1e-5);
+    c.key = 60;
+    c.track = false;
+    slot.retune(0, &c, 72., 44100., 0., 0.);
+    assert_eq!(slot.notes[0].layers[0].step, 1.);
+    assert_eq!(slot.notes[0].layers[0].region, 0);
 }

@@ -45,6 +45,7 @@ impl Ids {
 struct Filter {
     on: bool,
     cut: f32,
+    raw: [f32; 3],
     res: f32,
     drive: f32,
     post: f32,
@@ -55,6 +56,35 @@ struct Filter {
     model: i32,
     q: f32,
     links: u8,
+}
+pub struct Modulation<'a> {
+    pub cutoff: &'a [[f32; 2]],
+    pub mix: &'a [[f32; 2]],
+    pub resonance: &'a [[f32; 2]],
+    pub drive: &'a [[f32; 2]],
+    pub blend: &'a [[f32; 2]],
+    pub track: &'a [[f32; 2]],
+}
+impl Filter {
+    fn modulated(mut self, m: &Modulation<'_>, i: usize, c: usize) -> Self {
+        self.mix = (self.mix + m.mix[i][c]).clamp(0., 1.);
+        self.track = (self.track + 2. * m.track[i][c]).clamp(-1., 1.);
+        let [r, d, b] = self.raw;
+        if m.resonance[i][c] != 0. || m.drive[i][c] != 0. {
+            let r = (r + m.resonance[i][c]).clamp(0., 1.);
+            let d = (d + 20. * m.drive[i][c]).clamp(0., 20.);
+            let gain = db(d);
+            self.res = 2.15 * r.sqrt() + d * 0.055 * r;
+            self.drive = gain / (1. + 2. * r);
+            self.post = 1. / gain.sqrt();
+            self.q = 1. / (0.5 + 15.5 * r.powi(3));
+        }
+        if m.blend[i][c] != 0. {
+            let blend = (b + 2. * m.blend[i][c] - 1.).clamp(-1., 1.);
+            self.blend = [(-blend).max(0.), (1. - blend * blend).sqrt(), blend.max(0.)];
+        }
+        self
+    }
 }
 pub struct Routing {
     filters: [Filter; 4],
@@ -79,6 +109,7 @@ impl Routing {
             Filter {
                 on: on > 0.5,
                 cut,
+                raw: [r, d, b],
                 res: 2.15 * r.sqrt() + d * 0.055 * r,
                 drive: db(d) / scale,
                 post: 1. / db(d).sqrt(),
@@ -145,13 +176,13 @@ impl Routing {
         &self,
         bus: &mut [[f32; 2]; 7],
         memory: &mut [Memory; 4],
-        modulation: &[[f32; 2]],
+        modulation: Modulation<'_>,
         note: f32,
         rate: f32,
     ) {
         for &i in &self.order[..self.count] {
-            let f = self.filters[i];
             for c in 0..2 {
+                let f = self.filters[i].modulated(&modulation, i, c);
                 let mut x = bus[2 + i][c];
                 if i < 2 {
                     x += bus[6][c];
@@ -161,8 +192,10 @@ impl Routing {
                     x += bus[2 + bits.trailing_zeros() as usize][c];
                     bits &= bits - 1;
                 }
-                let freq =
-                    hz((f.cut + modulation[i][c] * 128. + (note - 60.) * f.track).clamp(8., 136.));
+                let freq = hz(
+                    (f.cut + modulation.cutoff[i][c] * 128. + (note - 60.) * f.track)
+                        .clamp(8., 136.),
+                );
                 let [lo, mid, hi] = f.blend;
                 let mut y = x;
                 if f.model == 0 {
@@ -198,4 +231,40 @@ impl Routing {
             }
         }
     }
+}
+
+#[test]
+fn filter_modulation_is_per_channel_and_matches_static_controls() {
+    let ids = from_fn(Ids::new);
+    let v = Values::default();
+    v.restore(&serde_json::json!({"filter_4_resonance":0.25,"filter_4_drive":0,"filter_4_mix":0,"filter_4_keytrack":0,"filter_4_blend":0}));
+    let original = Routing::new(&ids, &v).filters[3];
+    let delta = [[0., 0.5]; 4];
+    let m = Modulation {
+        cutoff: &delta,
+        mix: &delta,
+        resonance: &delta,
+        drive: &delta,
+        blend: &delta,
+        track: &delta,
+    };
+    let l = original.modulated(&m, 3, 0);
+    let r = original.modulated(&m, 3, 1);
+    assert_eq!(
+        (l.drive, l.res, l.blend),
+        (original.drive, original.res, original.blend)
+    );
+    v.restore(&serde_json::json!({"filter_4_resonance":0.75,"filter_4_drive":10,"filter_4_mix":0.5,"filter_4_keytrack":1,"filter_4_blend":1}));
+    let expected = Routing::new(&ids, &v).filters[3];
+    assert_eq!(
+        (r.drive, r.res, r.blend, r.track, r.mix, r.q),
+        (
+            expected.drive,
+            expected.res,
+            expected.blend,
+            expected.track,
+            expected.mix,
+            expected.q
+        )
+    );
 }
