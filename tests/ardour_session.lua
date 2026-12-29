@@ -46,10 +46,14 @@ local function note(status,velocity)
     bytes:add({status, 60, velocity})
     assert(route:to_track():to_midi_track():write_immediate_event(Evoral.EventType.MIDI_EVENT, bytes:size(), bytes:to_array()))
 end
-route:set_meter_point(ARDOUR.MeterPoint.MeterOutput)
+route:to_track():monitoring_control():set_value(1, PBD.GroupControlDisposition.NoGroup)
+route:set_meter_point(ARDOUR.MeterPoint.MeterPostFader)
+local origin = ARDOUR.TransportRequestSource.TRS_UI
+Session:request_roll(origin)
 sleep(0.25)
 local meter = route:peak_meter()
 print("Engine", AudioEngine:running(),AudioEngine:processed_samples(), route:n_outputs():n_audio())
+print("Track, insert and meter active", route:active(), insert:active(),meter:active())
 meter:reset_max()
 sleep(0.15)
 note(144, 90)
@@ -57,11 +61,14 @@ sleep(0.4)
 note(128, 0)
 print('Engine after note',AudioEngine:processed_samples())
 local peak = ARDOUR.MeterType.MeterMaxPeak
+print("Output meters", meter:meter_level(0, peak), meter:meter_level(1, peak), meter:meter_level(2, peak))
 for ch=0,1 do
     local level = meter:meter_level(ch, peak)
     print("Channel", ch, "dB", level)
     assert(level > -90 and level < 12, "unexpected output level")
 end
+Session:request_stop(false,false,origin)
+sleep(0.2)
 if action == "create" then
     assert(Session:save_state("", false, false, false, false, false) == 0)
 end
