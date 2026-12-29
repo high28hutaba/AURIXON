@@ -1,6 +1,10 @@
 -- Run from a blank, dedicated REAPER instance. Never replace a user's active project.
 local root = assert(os.getenv('AURIXON_TEST_DIR')) .. '/'
 local mode = os.getenv('AURIXON_REAPER_VALIDATION')
+local format = os.getenv('AURIXON_REAPER_FORMAT') or 'VST3'
+assert(format == 'VST3' or format == 'AU')
+local au = format == 'AU'
+if au then assert(reaper.GetOS():match('OSX') or reaper.GetOS():match('macOS'), 'AU requires macOS') end
 assert(mode == 'original' or mode == 'candidate' or mode == 'reopened')
 assert(reaper.CountTracks(0) == 0 and reaper.IsProjectDirty(0) == 0)
 local _, current = reaper.EnumProjects(-1, '')
@@ -23,8 +27,8 @@ end
 local function baseline()
   reaper.InsertTrackAtIndex(0, false)
   local track = reaper.GetTrack(0, 0)
-  local fx = reaper.TrackFX_AddByName(track, 'VST3i: AURIXON (AURIXON)', false, -1)
-  if fx < 0 then fx = reaper.TrackFX_AddByName(track, 'AURIXON', false, -1) end
+  local fx = reaper.TrackFX_AddByName(track, au and 'AUi: AURIXON' or 'VST3i: AURIXON (AURIXON)', false, -1)
+  if fx < 0 and not au then fx = reaper.TrackFX_AddByName(track, 'VST3i: AURIXON', false, -1) end
   assert(fx >= 0, 'Cannot load baseline AURIXON')
   for index = 0, reaper.TrackFX_GetNumParams(track, fx) - 1 do
     local _, name = reaper.TrackFX_GetParamName(track, fx, index)
@@ -59,7 +63,9 @@ local function verify()
   assert(reaper.TrackFX_GetCount(track)==1)
   assert(not reaper.TrackFX_GetOffline(track,0), 'FX did not load')
   local ok, identity=reaper.TrackFX_GetNamedConfigParm(track,0,'fx_ident')
-  assert(ok and identity:find('AURIXON'), identity)
+  local found,name = reaper.TrackFX_GetFXName(track,0)
+  assert(found and name:find('AURIXON') and name:match(au and '^AUi?:' or '^VST3i?:'), name)
+  assert(ok and (identity:find('AURIXON') or (au and identity:find('Aurx'))), identity)
   local value = reaper.TrackFX_GetParamNormalized(track,0,param(track,0,'Oscillator 1 Transpose'))
   assert(math.abs(value-.5625)<.004, 'Saved transpose: '..value)
   local env = assert(reaper.GetFXEnvelope(track,0,param(track,0,'Oscillator 1 Level'),false))
@@ -86,8 +92,9 @@ local function verify()
   assert(expected and reaper.TrackFX_GetNumParams(track,0)==expected,'Unexpected build')
 end
 local ok, reason=xpcall(function()
-  if mode=='original' then baseline() else reaper.Main_openProject('noprompt:'..root..'original.rpp') end
-  if mode=='reopened' then
+  local source = (au and mode=='reopened') and 'candidate.rpp' or 'original.rpp'
+  if mode=='original' then baseline() else reaper.Main_openProject('noprompt:'..root..source) end
+  if not au and mode=='reopened' then
     local file=assert(io.open(root..'reopened.input','rb'))
     local chunk=file:read('*a')
     file:close()
@@ -96,6 +103,8 @@ local ok, reason=xpcall(function()
   reaper.Main_SaveProjectEx(0, root..mode..'.rpp', 8)
   note('saved project')
   verify()
+  -- AU state belongs to the project file. vst_chunk is VST-specific.
+  if au then return end
   local ok,chunk = reaper.TrackFX_GetNamedConfigParm(reaper.GetTrack(0,0),0,'vst_chunk')
   assert(ok)
   local file = assert(io.open(root..mode..'.chunk', 'wb')) file:write(chunk) file:close()

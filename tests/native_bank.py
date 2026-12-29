@@ -10,7 +10,7 @@ from xml.etree import ElementTree
 
 import numpy as np
 from pedalboard import load_plugin
-from desktop_reaper_state import get_component
+from desktop_reaper_state import check, get_component, parameters
 from desktop_sfz_smoke import ALPHABET, encode_juce_state
 
 
@@ -55,6 +55,10 @@ def main(candidate, reference=None):
         levels = [host.play(patch) for host in hosts]
         print(path.stem, *[f"RMS {rms:.6f} peak {peak:.6f}" for rms, peak in levels], flush=True)
         assert levels[0][1] > 0.0001, f"Silent preset: {path.name}"
+        if reference:
+            current, original = [parameters(get_component(h.plugin)) for h in hosts]
+            check(original, current)
+            print(f"{path.stem} restored {len(original)} reference settings", flush=True)
 
 
 if __name__ == "__main__":

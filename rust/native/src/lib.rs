@@ -15,6 +15,7 @@ use vst3::{uid, Class, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*};
 mod au;
 mod bridge;
 mod controller;
+mod decimator;
 mod editor;
 mod effects;
 mod engine;

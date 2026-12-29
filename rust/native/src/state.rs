@@ -18,11 +18,68 @@ impl Default for Patch {
         }
     }
 }
+// Before rack slots were serialized, 3.x used a factorial-number-system
+// permutation of nine types and a separate switch for each instance.
+fn migrate_rack(settings: &mut serde_json::Map<String, Value>) {
+    if !settings.keys().any(|k| k.starts_with("effect_slot_")) {
+        let names = [
+            "chorus",
+            "compressor",
+            "delay",
+            "distortion",
+            "eq",
+            "filter_fx",
+            "flanger",
+            "phaser",
+            "reverb",
+        ];
+        let mut order = [0usize, 1, 2, 3, 4, 5, 6, 7, 8];
+        let mut code = settings
+            .get("effect_chain_order")
+            .and_then(Value::as_f64)
+            .unwrap_or_default()
+            .clamp(0., 362879.) as usize;
+        for n in (1..=order.len()).rev() {
+            let start = n - 1 - code % n;
+            order[start..n].rotate_left(1);
+            code /= n;
+        }
+        let mut slot = 0;
+        for kind in order {
+            for instance in 0..8 {
+                let prefix = names[kind];
+                let on = if instance == 0 {
+                    format!("{prefix}_on")
+                } else {
+                    format!("{prefix}_{}_on", instance + 1)
+                };
+                if settings
+                    .get(&on)
+                    .and_then(Value::as_f64)
+                    .is_some_and(|x| x > 0.5)
+                {
+                    settings.insert(
+                        format!("effect_slot_{slot}"),
+                        Value::from(1 + kind + instance * 9),
+                    );
+                    slot += 1;
+                }
+            }
+        }
+    }
+    // 3.6 writes every position, including the 32 extended slots absent
+    // in earlier presets. Never replace an existing order or newer fields.
+    for i in 0..104 {
+        settings
+            .entry(format!("effect_slot_{i}"))
+            .or_insert(Value::from(0));
+    }
+}
 impl Patch {
     pub fn parse(bytes: &[u8]) -> Option<Self> {
         let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
-        let doc: Value = serde_json::from_slice(&bytes[..end]).ok()?;
-        doc.get("settings")?.as_object()?;
+        let mut doc: Value = serde_json::from_slice(&bytes[..end]).ok()?;
+        migrate_rack(doc.get_mut("settings")?.as_object_mut()?);
         Some(Self {
             document: doc,
             trailer: bytes[end..].to_vec(),
@@ -51,6 +108,7 @@ impl Patch {
     pub fn encode(&self, values: &Values) -> Option<Vec<u8>> {
         let mut doc = self.document.clone();
         values.save(&mut doc["settings"]);
+        migrate_rack(doc["settings"].as_object_mut()?);
         let mut bytes = serde_json::to_vec(&doc).ok()?;
         bytes.extend_from_slice(&self.trailer);
         Some(bytes)
@@ -80,6 +138,25 @@ impl Patch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_order_and_explicit_silent_rack() {
+        // Code 1 swaps Phaser and Reverb. Multiple instances retain their order.
+        let p = Patch::parse(
+            br#"{"settings":{"effect_chain_order":1,"phaser_on":1,"reverb_on":1,"reverb_2_on":1}}"#,
+        )
+        .unwrap();
+        let s = &p.document["settings"];
+        assert_eq!(s["effect_slot_0"], 9);
+        assert_eq!(s["effect_slot_1"], 18);
+        assert_eq!(s["effect_slot_2"], 8);
+        assert_eq!(s["effect_slot_103"], 0);
+        let empty = Patch::parse(
+            br#"{"settings":{"effect_slot_0":0,"reverb_on":1,"effect_slot_107":135}}"#,
+        )
+        .unwrap();
+        assert_eq!(empty.document["settings"]["effect_slot_0"], 0);
+        assert_eq!(empty.document["settings"]["effect_slot_107"], 135);
+    }
     #[test]
     fn all_factory_documents_keep_private_data() {
         let mut count = 0;

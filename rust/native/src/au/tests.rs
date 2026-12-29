@@ -76,3 +76,44 @@ fn au_buffer_contract_and_midi_timing() {
         assert_eq!(close(p), 0);
     }
 }
+
+#[test]
+fn au_scheduled_automation_and_host_output() {
+    unsafe {
+        let p = unit();
+        let u = &*p;
+        let i = crate::params::key("macro_control_1");
+        let id = schema()[i].id;
+        assert_eq!(initialize(u), 0);
+        assert_eq!(set_param(u, id, 0, 0, 0., 0), 0);
+        let event = Event {
+            scope: 0,
+            element: 0,
+            id,
+            kind: 1,
+            body: [64, 0.75f32.to_bits(), 0, 0],
+        };
+        assert_eq!(schedule(u, &event, 1), 0);
+        let mut samples = [[9f32; 66]; 2];
+        let mut output = List {
+            count: 2,
+            buffers: samples.each_mut().map(|s| Buffer {
+                channels: 1,
+                bytes: 256,
+                data: s.as_mut_ptr().add(1),
+            }),
+        };
+        let mut flags = 0;
+        assert_eq!(render(u, &mut flags, ptr::null(), 0, 64, &mut output), 0);
+        assert_eq!(flags & 16, 16);
+        assert_eq!(u.ui.synth.values.normalized(i), 0.);
+        assert_eq!(render(u, &mut flags, ptr::null(), 0, 64, &mut output), 0);
+        assert_eq!(u.ui.synth.values.normalized(i), 0.75);
+        for channel in samples {
+            assert_eq!((channel[0], channel[65]), (9., 9.));
+            assert!(channel[1..65].iter().all(|&v| v == 0.));
+        }
+        assert_eq!(uninitialize(u), 0);
+        assert_eq!(close(p), 0);
+    }
+}

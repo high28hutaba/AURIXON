@@ -58,7 +58,7 @@ pub(super) unsafe fn get(u: &Unit, id: u32, out: Raw) -> Status {
             },
         ),
         _ => {
-            let Some(bytes) = u.ui.synth.au_state() else {
+            let Some(mut bytes) = u.ui.synth.au_state() else {
                 return BUSY;
             };
             let d = CFDictionaryCreateMutable(
@@ -76,6 +76,8 @@ pub(super) unsafe fn get(u: &Unit, id: u32, out: Raw) -> Status {
                 insert(d, k, CFNumberCreate(NIL, 3, &(n as i32)))
             }
             insert(d, "name", string("AURIXON"));
+            // Match the 3.x stream.writeString convention without the VST trailer.
+            bytes.push(0);
             insert(
                 d,
                 "jucePluginState",
@@ -97,7 +99,7 @@ pub(super) unsafe fn restore(u: &Unit, d: Raw) -> bool {
         return false;
     }
     let len = CFDataGetLength(data);
-    (1..=64 * 1024 * 1024).contains(&len)
+    (1..=256 * 1024 * 1024).contains(&len)
         && u.ui.restore(std::slice::from_raw_parts(
             CFDataGetBytePtr(data),
             len as usize,

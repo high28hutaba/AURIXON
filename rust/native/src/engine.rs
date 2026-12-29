@@ -364,6 +364,7 @@ struct Sampler {
     sample: Sample,
 }
 struct Keys {
+    oversampling: usize,
     env: [[usize; 9]; 6],
     poly: usize,
     stereo: usize,
@@ -381,6 +382,7 @@ struct Keys {
 impl Default for Keys {
     fn default() -> Self {
         Self {
+            oversampling: key("oversampling"),
             env: from_fn(|i| {
                 [
                     "delay",
@@ -421,6 +423,7 @@ pub struct Engine {
     osc: [Osc; 5],
     smp: [Sampler; 5],
     keys: Keys,
+    decimator: crate::decimator::Cascade,
     voices: Vec<Voice>,
     filters: [crate::filters::Ids; 4],
     pub(crate) lfos: [crate::lfo::Lfo; 8],
@@ -449,6 +452,7 @@ impl Engine {
                 .clamp(1. / 3., 5.) as f32,
             rate: 44100.,
             keys: Keys::default(),
+            decimator: Default::default(),
             voices: vec![Voice::default(); 64],
             filters: from_fn(crate::filters::Ids::new),
             lfos: from_fn(|i| crate::lfo::Lfo::new(i, doc)),
@@ -547,6 +551,7 @@ impl Engine {
     pub fn reset(&mut self) {
         self.voices.fill(Voice::default());
         self.rack.reset();
+        self.decimator = Default::default();
         // Free-running sync time belongs to the host, not the voice pool.
         self.keyboard.reset();
         self.pedal.fill(false);
@@ -662,13 +667,15 @@ impl Engine {
         }
     }
     pub fn render(&mut self, v: &Values, l: &mut [f32], r: &mut [f32]) {
+        let rate = self.rate;
+        let factor = self.decimator.prepare(rate, v.get(self.keys.oversampling));
         let mut offset = 0;
         while offset < l.len() {
             let (n, off, on) = self.keyboard.segment(
                 v,
                 self.rate,
                 self.beats_per_second,
-                (l.len() - offset).min(BLOCK),
+                (l.len() - offset).min(BLOCK / factor),
             );
             if let Some((ch, k)) = off {
                 self.stop(ch, k, -2);
@@ -676,11 +683,25 @@ impl Engine {
             if let Some(event) = on {
                 self.start(v, event.channel, event.key, event.id, event.velocity);
             }
-            self.block(v, &mut l[offset..offset + n], &mut r[offset..offset + n]);
+            if factor == 1 {
+                self.block(
+                    v,
+                    &mut l[offset..offset + n],
+                    &mut r[offset..offset + n],
+                    factor,
+                );
+            } else {
+                let (mut left, mut right) = ([0.; BLOCK], [0.; BLOCK]);
+                self.rate = rate * factor as f32;
+                self.block(v, &mut left[..n * factor], &mut right[..n * factor], factor);
+                self.rate = rate;
+                l[offset..offset + n].copy_from_slice(&left[..n]);
+                r[offset..offset + n].copy_from_slice(&right[..n]);
+            }
             offset += n;
         }
     }
-    fn block(&mut self, v: &Values, l: &mut [f32], r: &mut [f32]) {
+    fn block(&mut self, v: &Values, l: &mut [f32], r: &mut [f32], factor: usize) {
         let mut direct = [[0.; 2]; BLOCK];
         let filters = crate::filters::Routing::new(&self.filters, v);
         let lfos = self
@@ -1005,8 +1026,16 @@ impl Engine {
         }
         self.rack
             .render(read, l, r, self.rate, self.beats_per_second);
-        for (((left, right), dry), modulation) in
-            l.iter_mut().zip(r.iter_mut()).zip(&direct).zip(master_mod)
+        for ((x, y), d) in l.iter_mut().zip(r.iter_mut()).zip(&direct) {
+            *x += d[0];
+            *y += d[1];
+        }
+        self.decimator.reduce(l, r);
+        let n = l.len() / factor;
+        for ((left, right), modulation) in l[..n]
+            .iter_mut()
+            .zip(&mut r[..n])
+            .zip(master_mod.into_iter().step_by(factor))
         {
             let volume = if modulation == [0.; 2] {
                 [static_gain; 2]
@@ -1015,7 +1044,7 @@ impl Engine {
             } else {
                 modulation.map(master_gain)
             };
-            let (x, y) = (*left + dry[0], *right + dry[1]);
+            let (x, y) = (*left, *right);
             *left = ((x * main + y * cross) * volume[0]).clamp(-2.1, 2.1);
             *right = ((y * main + x * inverse) * volume[1]).clamp(-2.1, 2.1);
         }
@@ -1049,8 +1078,33 @@ mod tests {
         assert_eq!(v.get(a), 0.);
     }
     #[test]
+    fn oversampled_modulation_releases_and_keeps_host_time() {
+        for mode in 1..=3 {
+            let doc = serde_json::json!({"oversampling":mode,"osc_1_on":1,"osc_1_level":0,"env_2_sustain":1,
+            "modulation_3_amount":1,"modulations":[{},{},{"source":"env_2","destination":"osc_1_level"}]});
+            let v = Values::default();
+            v.restore(&doc);
+            let mut e = Engine::from_settings(&doc);
+            e.rate = 48000.;
+            e.note_on(&v, 0, 60, 1, 1.);
+            let mut l = [0.; 1025];
+            let mut r = l;
+            e.render(&v, &mut l, &mut r);
+            assert!(l.iter().any(|x| x.abs() > 0.01));
+            v.set(key("modulation_3_bypass"), 1.);
+            e.render(&v, &mut l, &mut r);
+            assert!(l[768..].iter().chain(&r[768..]).all(|x| x.abs() < 1e-6));
+            assert_eq!(e.rate, 48000.);
+            assert!((e.clock - 2050. / 48000.).abs() < 1e-9);
+            e.reset();
+            e.render(&v, &mut l, &mut r);
+            assert!(l.iter().chain(&r).all(|&x| x == 0.));
+        }
+    }
+    #[test]
     fn matrix_levels_obey_bypass_and_bipolar() {
-        let doc = serde_json::json!({"osc_1_on":1,"osc_1_level":0,"env_2_sustain":1,"modulation_3_amount":1,
+        // Check modulation at the source, before the halfband filter's tail.
+        let doc = serde_json::json!({"oversampling":0,"osc_1_on":1,"osc_1_level":0,"env_2_sustain":1,"modulation_3_amount":1,
       "modulations":[{},{},{"source":"env_2","destination":"osc_1_level"}]});
         let v = Values::default();
         v.restore(&doc);
@@ -1104,7 +1158,8 @@ mod tests {
     }
     #[test]
     fn phase_modulation_reads_each_channel_without_retuning() {
-        let doc = serde_json::json!({"osc_1_on":1,"osc_1_random_phase":0,"osc_1_phase":0.5,
+        // Check modulation at the source, before the halfband filter's tail.
+        let doc = serde_json::json!({"oversampling":0,"osc_1_on":1,"osc_1_random_phase":0,"osc_1_phase":0.5,
             "osc_1_unison_voices":1,"osc_1_destination":4,"env_1_attack":0,
             "macro_control_1":1,"modulation_1_amount":0.25,"modulation_1_stereo":1,
             "modulations":[{"source":"macro_control_1","destination":"osc_1_phase"}]});
@@ -1177,7 +1232,8 @@ mod tests {
 
     #[test]
     fn nested_amount_and_sync_follow_transport() {
-        let doc = serde_json::json!({"osc_1_on":1,"osc_1_level":0,"env_2_sustain":1,"env_2_attack":0,
+        // Check modulation at the source, before the halfband filter's tail.
+        let doc = serde_json::json!({"oversampling":0,"osc_1_on":1,"osc_1_level":0,"env_2_sustain":1,"env_2_attack":0,
             "lfo_1_sync_type":1, "lfo_1_sync":1,"lfo_1_tempo":8,"lfo_1_phase":0,"lfo_1_delay_time":0,"lfo_1_fade_time":0,
             "lfos":[{"points":[0,1,0.5,1,0.5,0,1,0],"powers":[0,0,0,0]}],
             "modulation_1_amount":0,"modulation_2_amount":0.5,

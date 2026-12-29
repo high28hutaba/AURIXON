@@ -1,4 +1,4 @@
-# AURIXON native VST3 and standalone test builds
+# AURIXON native VST3, AUv2 and standalone test builds
 
 This experimental target uses Rust throughout the plug-in, including the VST3 entry points. Use an isolated DAW profile and copies of projects. It registers with the same class ID as the production instrument. Do not install alongside the release or overwrite a working project.
 
@@ -50,3 +50,11 @@ The same 3.x-style panel and engine run in both targets. The standalone output i
 ## Theme conversion
 
 Build with `cargo build --release --locked --manifest-path rust/native/Cargo.toml --bin skin_convert`. Run `skin_convert INPUT` to report the parsed property and section counts. Supply a new output path ending in .aurixonskin to write the converted skin. The converter refuses to overwrite existing files. It supports the desktop skin JSON and palette-based themes, including four-corner gradients and bloom values. It does not execute embedded custom shaders or provide the plug-in editor.
+
+## Mac verification
+
+The development workflow packages the AUv2 MusicDevice as AURIXON.component. Its identity is `aumu Aurx Aurx`. Both plug-ins share the same Rust panel, parameter table and synthesis engine. The component restores the existing `jucePluginState` dictionary entry. Use `auval -v aumu Aurx Aurx` after registration in a dedicated macOS test account.
+
+Use a separate empty fixture directory for each format. With the appropriate release and candidate scanned in succession, run `tests/desktop_reaper_project.lua` with `AURIXON_REAPER_FORMAT=AU` or `VST3`. Set `AURIXON_TEST_DIR` to that directory and `AURIXON_EXPECT_PARAMS` to the parameter count from the release host. The three values of `AURIXON_REAPER_VALIDATION` are `original`, `candidate`, and `reopened`. For AU, the third run opens the candidate project directly. Check both editor reopen and automation playback in the DAW.
+
+With scanned plug-ins and an Ardour installation that includes the Lua session utility, run `tests/ardour_session.lua` with the session directory, `create` then `reopen`, and `AudioUnit` or `VST3` as the third argument. Use different directories for the two formats. These checks measure stereo output and release and restore Macro 1 from disk.
