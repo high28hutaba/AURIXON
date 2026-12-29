@@ -545,6 +545,19 @@ impl Engine {
     pub fn preset_tempo(&mut self, values: &Values) {
         self.beats_per_second = values.get(self.keys.tempo);
     }
+    pub fn host_tempo(&mut self, values: &Values, bpm: f64) {
+        if !(1.0..=1000.).contains(&bpm) {
+            return;
+        }
+        self.beats_per_second = bpm as f32 / 60.;
+        // The desktop engine stores beats per second even though the serialized
+        // control is named beats_per_minute. Keep it in sync for host saves.
+        let i = self.keys.tempo;
+        let normalized = crate::params::schema()[i].norm(self.beats_per_second as f64);
+        if values.normalized(i) != normalized {
+            values.set(i, normalized)
+        }
+    }
     pub fn set_beat(&mut self, beat: f64) {
         self.clock = beat / self.beats_per_second as f64;
     }

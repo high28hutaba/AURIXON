@@ -361,7 +361,7 @@ impl IAudioProcessorTrait for Processor {
             if ctx.state & (ProcessContext_::StatesAndFlags_::kTempoValid as u32) != 0
                 && (1.0..=1000.).contains(&ctx.tempo)
             {
-                engine.beats_per_second = ctx.tempo as f32 / 60.;
+                engine.host_tempo(&self.values, ctx.tempo);
             }
             let musical = ProcessContext_::StatesAndFlags_::kProjectTimeMusicValid as u32;
             let playing = ProcessContext_::StatesAndFlags_::kPlaying as u32;
@@ -521,7 +521,7 @@ impl Instrument {
         engine.preset_tempo(&self.values);
         if let Some((beat, bpm)) = transport {
             if (1.0..=1000.0).contains(&bpm) {
-                engine.beats_per_second = bpm as f32 / 60.;
+                engine.host_tempo(&self.values, bpm);
             }
             if beat.is_finite() {
                 engine.set_beat(beat);
@@ -572,4 +572,26 @@ fn transport_survives_reset_and_patch_install() {
     }
     assert!(inst.install(Prepared::new(Patch::default())));
     assert_eq!(inst.audio.lock().unwrap().engine.clock, 0.14);
+}
+
+#[test]
+fn legacy_host_tempo_saved_after_processing() {
+    let inst = Instrument::default();
+    let mut audio = inst.audio.lock().unwrap();
+    let i = crate::params::key("beats_per_minute");
+    audio.engine.host_tempo(&inst.values, 147.);
+    assert!((inst.values.get(i) - 2.45).abs() < 1e-5);
+    audio.engine.host_tempo(&inst.values, f64::NAN);
+    assert!((inst.values.get(i) - 2.45).abs() < 1e-5);
+    audio.engine.host_tempo(&inst.values, 120.);
+    drop(audio);
+    let patch = Patch::parse(&inst.au_state().unwrap()).unwrap();
+    assert!(
+        (patch.document["settings"]["beats_per_minute"]
+            .as_f64()
+            .unwrap()
+            - 2.)
+            .abs()
+            < 1e-5
+    );
 }

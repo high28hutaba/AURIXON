@@ -32,12 +32,20 @@ def run(bundle):
                                c, atol=1e-5)
     chord = render(60, chord_1_on=1)
     np.testing.assert_allclose(chord, c + render(64) + render(67), atol=2e-5)
-    arp = render(60, arp_1_on=1)
-    np.testing.assert_allclose(render(60, block=64, arp_1_on=1), arp, atol=2e-5)
-    for i in range(4):
-        part = arp[:, 2400*i:2400*(i+1)]
-        assert np.max(np.abs(part[:, 100:1100])) > 0.001
-        assert np.max(np.abs(part[:, 1300:2300])) < 1e-6
+    for mode in (0, 1):
+        arp = render(60, arp_1_on=1, oversampling=mode)
+        other = render(60, block=64, arp_1_on=1, oversampling=mode)
+        np.testing.assert_allclose(other, arp, atol=2e-5)
+        for i in range(4):
+            part = arp[:, 2400*i:2400*(i+1)]
+            assert np.max(np.abs(part[:, 100:1100])) > 0.001
+            # At 1x there is no residual halfband state. At 2x check both
+            # the short IIR tail and sustained silence before the next gate.
+            if mode == 0:
+                assert np.max(np.abs(part[:, 1300:2300])) < 1e-6
+            else:
+                assert np.max(np.abs(part[:, 1300:2300])) < 0.00025
+                assert np.max(np.abs(part[:, 1600:2300])) < 1e-6
     print("Scale, chord, gate timing, block boundaries and note release passed")
 
 
