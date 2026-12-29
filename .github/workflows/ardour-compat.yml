@@ -1,0 +1,48 @@
+name: Linux DAW project test
+on:
+  push:
+    branches: [build/aurixon-linux-daw]
+  workflow_call:
+    inputs:
+      build-run:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      build-run:
+        description: Completed native workflow run with the Linux test artifact
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  ardour:
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-test-Linux
+          run-id: ${{ inputs.build-run || '52425365996' }}
+          github-token: ${{ github.token }}
+      - name: Install Ardour
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ardour xvfb xauth
+          dpkg -L ardour | grep -E '(vst3|luasession|/bin/|/lua$)'
+      - name: Scan, instantiate and reopen a MIDI track
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.vst3"
+          tar -xzf native-test-Linux.tar.gz -C "$HOME/.vst3" ./AURIXON.vst3
+          scanner=$(dpkg -L ardour | grep '/ardour-vst3-scanner$')
+          libdir=$(dirname "$scanner")
+          export LD_LIBRARY_PATH="$libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          xvfb-run -a "$scanner" -v "$HOME/.vst3/AURIXON.vst3"
+          lua=$(dpkg -L ardour | grep -E '/bin/ardour[0-9]*-lua$' | head -n1)
+          for action in create reopen; do
+            xvfb-run -a "$lua" tests/ardour_session.lua "$RUNNER_TEMP/SessionTest" "$action" 2>&1 | tee "$action.log"
+            grep -F "AURIXON $action passed" "$action.log"
+          done
