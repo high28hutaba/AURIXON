@@ -470,8 +470,26 @@ impl IAudioProcessorTrait for Processor {
     }
 }
 
-#[cfg(feature = "standalone")]
+#[cfg(any(feature = "standalone", target_os = "macos", test))]
 impl Instrument {
+    #[cfg(any(target_os = "macos", test))]
+    pub fn au_reset(&self) -> bool {
+        let Ok(mut audio) = self.audio.try_lock() else {
+            return false;
+        };
+        audio.engine.reset();
+        audio.mouse = 0;
+        true
+    }
+    #[cfg(any(target_os = "macos", test))]
+    pub fn au_state(&self) -> Option<Vec<u8>> {
+        let mut bytes = self.patch.lock().ok()?.encode(&self.values)?;
+        if let Some(n) = bytes.iter().position(|&x| x == 0) {
+            bytes.truncate(n);
+        }
+        Some(bytes)
+    }
+    #[cfg(feature = "standalone")]
     pub fn output(
         &self,
         monitor: &bridge::Monitor,
@@ -481,6 +499,18 @@ impl Instrument {
         l: &mut [f32],
         r: &mut [f32],
     ) {
+        self.output_timed(monitor, rate, events, overflow, l, r, None);
+    }
+    pub fn output_timed(
+        &self,
+        monitor: &bridge::Monitor,
+        rate: f32,
+        events: impl Iterator<Item = [u8; 3]>,
+        overflow: bool,
+        l: &mut [f32],
+        r: &mut [f32],
+        transport: Option<(f64, f64)>,
+    ) {
         l.fill(0.);
         r.fill(0.);
         let Ok(mut audio) = self.audio.try_lock() else {
@@ -489,6 +519,14 @@ impl Instrument {
         let Runtime { mouse, engine, .. } = &mut *audio;
         engine.rate = rate;
         engine.preset_tempo(&self.values);
+        if let Some((beat, bpm)) = transport {
+            if (1.0..=1000.0).contains(&bpm) {
+                engine.beats_per_second = bpm as f32 / 60.;
+            }
+            if beat.is_finite() {
+                engine.set_beat(beat);
+            }
+        }
         let held = monitor.key.load(std::sync::atomic::Ordering::Relaxed);
         if *mouse != held {
             if *mouse > 0 {

@@ -43,9 +43,16 @@ mod dispatch {
     // Windows and Cocoa deliver window events directly on the attaching thread.
     thread_local! {static HOSTS:RefCell<std::collections::HashMap<usize,Host>>=RefCell::default();}
     #[derive(Clone)]
-    pub struct Sender(usize);
+    pub struct Sender(
+        pub usize,
+        #[cfg(target_os = "macos")] pub Option<Arc<dyn Fn(Edit) + Send + Sync>>,
+    );
     impl Sender {
         pub fn send(&self, edit: Edit) {
+            #[cfg(target_os = "macos")]
+            if let Some(au) = &self.1 {
+                return au(edit);
+            }
             let h = HOSTS.with(|m| m.borrow().get(&self.0).cloned());
             if let Some(host) = h {
                 deliver(&host, edit)
@@ -57,7 +64,11 @@ mod dispatch {
         pub fn new(h: Host) -> Self {
             let k = Rc::as_ptr(&h) as usize;
             HOSTS.with(|m| m.borrow_mut().insert(k, h));
-            Self(Sender(k))
+            Self(Sender(
+                k,
+                #[cfg(target_os = "macos")]
+                None,
+            ))
         }
     }
     impl Drop for Bridge {
@@ -422,4 +433,29 @@ pub fn desktop(values: Arc<Values>, model: Arc<panel::Model>) -> Result<(), base
     let window = Window::create(settings, move |ctx| Canvas::new(ctx, values, None, model))?;
     window.show()?;
     window.run_until_closed()
+}
+
+#[cfg(target_os = "macos")]
+pub fn au_window(
+    parent: ptr::NonNull<c_void>,
+    values: Arc<Values>,
+    model: Arc<panel::Model>,
+    notify: Arc<dyn Fn(Edit) + Send + Sync>,
+) -> Option<Window> {
+    let parent = Parent(raw::AppKitWindowHandle::new(parent).into());
+    let settings = WindowSettings::new()
+        .with_title("AURIXON")
+        .with_parent(&parent)
+        .with_size(dpi::LogicalSize::new(W as f64, H as f64))
+        .with_resizable(false);
+    let sender = Sender(0, Some(notify));
+    let w = Window::create(settings, move |ctx| {
+        Canvas::new(ctx, values, Some(sender), model)
+    })
+    .ok()?;
+    if w.show().is_err() {
+        w.close();
+        return None;
+    }
+    Some(w)
 }

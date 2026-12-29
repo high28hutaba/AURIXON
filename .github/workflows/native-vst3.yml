@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-2025, macos-15]
+        os: [ubuntu-22.04, windows-2025, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -54,13 +54,22 @@ jobs:
               lipo "$bundle/MacOS/AURIXON" -verify_arch x86_64 arm64
               for arch in arm64 x86_64; do
                 symbols=$(nm -arch "$arch" -gU "$bundle/MacOS/AURIXON")
-                for api in _bundleEntry _bundleExit _GetPluginFactory; do
+                for api in _bundleEntry _bundleExit _GetPluginFactory _aurixonFactory; do
                   grep -q " $api$" <<< "$symbols"
                 done
               done
               cp rust/native/Info.plist "$bundle/Info.plist"
               codesign --force --sign - stage/AURIXON.vst3
               codesign --verify --strict stage/AURIXON.vst3
+              au=stage/AURIXON.component/Contents
+              mkdir -p "$au/MacOS"
+              cp "$bundle/MacOS/AURIXON" "$au/MacOS/AURIXON"
+              sed -e 's/@AURIXON_VERSION@/4.0.0/g' -e 's/@AURIXON_AU_VERSION@/262144/g' -e 's/@CMAKE_OSX_DEPLOYMENT_TARGET@/11.0/g' cmake/AurixonComponentInfo.plist.in > "$au/Info.plist"
+              plutil -lint "$au/Info.plist"
+              codesign --force --sign - stage/AURIXON.component
+              codesign --verify --strict stage/AURIXON.component
+              mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+              ditto stage/AURIXON.component "$HOME/Library/Audio/Plug-Ins/Components/AURIXON.component"
               ;;
           esac
       - name: Build Rust standalone and test MIDI offline
@@ -100,6 +109,14 @@ jobs:
           "${host[@]}" tests/native_keys.py "$plugin"
           "${host[@]}" tests/native_bank.py "$plugin"
           "${host[@]}" tests/desktop_sfz_smoke.py "$plugin" --immediate-arp
+      - name: Validate AUv2 and render a note in an independent host
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          auval -v aumu Aurx Aurx | tee "$RUNNER_TEMP/auval.log"
+          grep -q "AU VALIDATION SUCCEEDED" "$RUNNER_TEMP/auval.log"
+          python tests/desktop_vst3_smoke.py "$HOME/Library/Audio/Plug-Ins/Components/AURIXON.component"
       - name: Store isolated test bundle
         shell: bash
         run: |

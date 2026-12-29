@@ -11,6 +11,8 @@ use std::{
     sync::Mutex,
 };
 use vst3::{uid, Class, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*};
+#[cfg(any(target_os = "macos", test))]
+mod au;
 mod bridge;
 mod controller;
 mod editor;
