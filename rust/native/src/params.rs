@@ -128,11 +128,34 @@ pub fn index(id: u32) -> Option<usize> {
         .binary_search_by_key(&id, |p| p.id)
         .ok()
 }
+// Resolve parameter names once for the engine, editor and preset loader.
+// The MIDI proxy parameters are addressed by ID only and share an empty name.
+pub fn named(name: &str) -> Option<usize> {
+    static MAP: OnceLock<std::collections::HashMap<&'static str, usize>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        schema()
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| !p.name.is_empty())
+            .map(|(i, p)| (p.name, i))
+            .collect()
+    })
+    .get(name)
+    .copied()
+}
 pub fn key(name: &str) -> usize {
-    schema()
-        .iter()
-        .position(|p| p.name == name)
-        .expect("unknown parameter")
+    named(name).expect("unknown parameter")
+}
+#[test]
+fn name_lookup_preserves_host_indices() {
+    for (i, p) in schema().iter().enumerate() {
+        assert_eq!(index(p.id), Some(i));
+        if !p.name.is_empty() {
+            assert_eq!(named(p.name), Some(i));
+        }
+    }
+    assert_eq!(named(""), None);
+    assert_eq!(named("missing_parameter"), None);
 }
 pub struct Values(Vec<AtomicU64>);
 impl Default for Values {

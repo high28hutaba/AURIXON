@@ -37,6 +37,8 @@ The VOICE, EFFECTS and MATRIX pages use the 3.x layout. Editing the LFO curve, m
 
 Use `python tests/native_levels.py STOCK_VST3 CANDIDATE_VST3 --fixed-phase` to compare factory presets with the same MIDI note, phase and block size. This measures level differences. Verify tone, time-dependent effects, held notes and project recall in a DAW separately. Restoring a preset preserves the running clock for synchronized LFOs.
 
+Add `--triad` to play three notes at once under the same conditions. Use `--triad --rate 44100 --block 256 --velocity 96` to reproduce the second playback profile. This changes four variables together, so use the individual options to isolate a cause. Pass `--limit-db 0.5` to flag absolute RMS differences above half a decibel.
+
 The Wave Source and Audio File Source readers cache band-limited frames by morph setting and pitch band. The latter supports embedded PCM, window blending, cycle selection, time and spectral interpolation. The warp popup and arrows use the same set of oscillator, sample and SoundFont inputs. Per-frame spectral transforms use the shared Rust kernels. Pitch-dependent vocoding, random-pattern identity, per-voice spectral spread and multi-frame time skew still need parity checks.
 
 ## Rust standalone

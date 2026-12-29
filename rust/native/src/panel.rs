@@ -6,7 +6,7 @@ use crate::{
 };
 use crate::{
     editor::Edit,
-    params::{key, schema, Values},
+    params::{key, named as id, schema, Values},
 };
 use serde_json::Value;
 #[path = "browser.rs"]
@@ -94,18 +94,6 @@ fn module_name(i: usize) -> String {
         15..=19 => format!("SoundFont {}", i - 14),
         _ => MODULES[i].split('_').next().unwrap().to_uppercase(),
     }
-}
-fn id(s: &str) -> Option<usize> {
-    static MAP: OnceLock<HashMap<&str, usize>> = OnceLock::new();
-    MAP.get_or_init(|| {
-        schema()
-            .iter()
-            .enumerate()
-            .map(|(i, p)| (p.name, i))
-            .collect()
-    })
-    .get(s)
-    .copied()
 }
 fn shorten(s: &str, n: usize) -> String {
     if s.chars().count() <= n {

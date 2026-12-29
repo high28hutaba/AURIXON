@@ -29,15 +29,17 @@ class Instrument:
         self.xml = ElementTree.fromstring(bytes(self.plugin.raw_state)[8:-1])
         self.trailer = get_component(self.plugin).partition(b"\0")[2]
 
-    def play(self, patch):
+    def play(self, patch, *, keys=(60,), velocity=100, rate=48000, block=128):
         self.xml.find("IComponent").text = pack(patch + b"\0" + self.trailer)
         data = ElementTree.tostring(self.xml, encoding="utf-8")
         self.plugin.raw_state = b"VC2!" + struct.pack("<I", len(data)) + data + b"\0"
         audio = self.plugin(
-            [([144, 60, 100], 0.05), ([128, 60, 0], 0.60)],
-            sample_rate=48000, duration=1.0, num_channels=2, buffer_size=128,
+            [([status, key, strength], time)
+             for status, strength, time in ((144, velocity, 0.05), (128, 0, 0.60))
+             for key in keys],
+            sample_rate=rate, duration=1.0, num_channels=2, buffer_size=block,
         )
-        assert audio.shape == (2, 48000) and np.isfinite(audio).all()
+        assert audio.shape == (2, rate) and np.isfinite(audio).all()
         return float(np.sqrt(np.mean(audio**2))), float(np.max(np.abs(audio)))
 
 

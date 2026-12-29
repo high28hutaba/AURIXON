@@ -113,7 +113,8 @@ const FRAME: usize = 37;
 const OSC_TUNE: usize = 42;
 const SAMPLER_PITCH: usize = 47;
 const SAMPLER_TUNE: usize = 52;
-const AMOUNT: usize = 57;
+const OSC_PHASE: usize = 57;
+const AMOUNT: usize = 62;
 pub(crate) const TARGETS: [&str; AMOUNT] = [
     "osc_1_level",
     "osc_2_level",
@@ -172,6 +173,11 @@ pub(crate) const TARGETS: [&str; AMOUNT] = [
     "sample_3_tune",
     "sample_4_tune",
     "sample_5_tune",
+    "osc_1_phase",
+    "osc_2_phase",
+    "osc_3_phase",
+    "osc_4_phase",
+    "osc_5_phase",
 ];
 
 pub(crate) struct Routing(Vec<Route>, Vec<Route>);
@@ -232,9 +238,7 @@ impl Route {
                     {
                         return None;
                     }
-                    crate::params::schema()
-                        .iter()
-                        .position(|p| p.name == name && !p.name.is_empty())?
+                    crate::params::named(name)?
                 } else if let Some(pos) = names.iter().position(|&n| n == name) {
                     pos
                 } else {
@@ -590,9 +594,8 @@ impl Engine {
             velocity: vel,
             held: true,
             phases: from_fn(|i| {
-                let phase = v.get(self.osc[i].phase);
                 let amount = v.get(self.osc[i].c.random);
-                from_fn(|_| (phase + 0.5 + amount * random()).fract())
+                from_fn(|_| (amount * random()).fract())
             }),
             positions: from_fn(|i| {
                 let s = &self.smp[i];
@@ -726,6 +729,7 @@ impl Engine {
             }
         }
         for i in 0..5 {
+            base[OSC_PHASE + i] = v.get(self.osc[i].phase) - 0.5;
             base[SMP_POS + i] = v.get(self.smp[i].position);
             scan_sample[i] = base[SMP_POS + i] > 0.
                 || self
@@ -775,10 +779,9 @@ impl Engine {
             .filter(|(_, v)| v.active)
             .min_by(|a, b| a.1.age.total_cmp(&b.1.age))
             .map(|(i, _)| i);
-        let retune = self
-            .routes
-            .iter()
-            .any(|r| (PITCH..=FINE).contains(&r.target) || (OSC_TUNE..AMOUNT).contains(&r.target));
+        let retune = self.routes.iter().any(|r| {
+            (PITCH..=FINE).contains(&r.target) || (OSC_TUNE..OSC_PHASE).contains(&r.target)
+        });
         let rotate = v.get(keys.rotate) >= 0.5;
         let width = v.get(keys.stereo);
         let phase = if rotate {
@@ -973,6 +976,7 @@ impl Engine {
                             &mut self.osc[i].table,
                             &mut voice.phases[i],
                             256. * levels[FRAME + i][0],
+                            levels[OSC_PHASE + i],
                             warps[i],
                             raw[sources[i]],
                         );
@@ -1097,6 +1101,28 @@ mod tests {
             count += 1;
         }
         assert!(count >= 14);
+    }
+    #[test]
+    fn phase_modulation_reads_each_channel_without_retuning() {
+        let doc = serde_json::json!({"osc_1_on":1,"osc_1_random_phase":0,"osc_1_phase":0.5,
+            "osc_1_unison_voices":1,"osc_1_destination":4,"env_1_attack":0,
+            "macro_control_1":1,"modulation_1_amount":0.25,"modulation_1_stereo":1,
+            "modulations":[{"source":"macro_control_1","destination":"osc_1_phase"}]});
+        let v = Values::default();
+        v.restore(&doc);
+        let mut engine = Engine::from_settings(&doc);
+        engine.note_on(&v, 0, 60, 0, 1.);
+        let mut l = [0.; 256];
+        let mut r = l;
+        engine.render(&v, &mut l, &mut r);
+        assert!(l.iter().zip(r).any(|(a, b)| (a - b).abs() > 0.0001));
+        v.set(key("macro_control_1"), 0.);
+        // Render accumulates into the output buffers cleared by the host adapter.
+        l.fill(0.);
+        r.fill(0.);
+        engine.render(&v, &mut l, &mut r);
+        assert!(l.iter().any(|x| x.abs() > 0.0001));
+        assert!(l.iter().zip(r).all(|(a, b)| (a - b).abs() < 0.00001));
     }
     #[test]
     fn direct_out_bypasses_effects() {

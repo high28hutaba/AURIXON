@@ -110,6 +110,7 @@ impl Stack {
         w: &mut Table,
         phases: &mut [f32; 16],
         offset: f32,
+        shift: [f32; 2],
         warp: aurixon_dsp::Warp,
         signal: [f32; 2],
     ) -> [f32; 2] {
@@ -118,12 +119,22 @@ impl Stack {
             if p.step < 0.5 {
                 let channel = (i + self.count % 2) % 2;
                 let mut read = |lane: usize| {
-                    let (phase, gain) = warp.apply(phases[i], signal[lane]);
+                    // Only the read phase is shifted. Adding this to the accumulator
+                    // would turn a constant phase offset into a pitch change.
+                    let at = phases[i] + shift[lane];
+                    let (phase, gain) = warp.apply(at - at.floor(), signal[lane]);
                     w.sample((p.frame + offset).clamp(0., 256.), phase, p.level) * p.amp * gain
                 };
                 if i == 0 && self.count % 2 == 1 {
                     let x = read(0);
-                    out = [x, if signal[1] == signal[0] { x } else { read(1) }]
+                    out = [
+                        x,
+                        if signal[1] == signal[0] && shift[1] == shift[0] {
+                            x
+                        } else {
+                            read(1)
+                        },
+                    ]
                 } else {
                     out[channel] += read(channel);
                 }

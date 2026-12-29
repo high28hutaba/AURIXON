@@ -188,6 +188,14 @@ impl Fx {
                         } else {
                             (m, 0.)
                         };
+                        // The low band also passes through the upper crossover in 3.x.
+                        // A summed LR4 is a second-order allpass for Butterworth Q.
+                        let l = if mode == 0 {
+                            let [lo, band, hi] = s.filters[6].split(l, high);
+                            lo + hi - high.k * band
+                        } else {
+                            l
+                        };
                         let mut sum = 0.;
                         for (j, v) in [l, m, h].into_iter().enumerate() {
                             sum += s.env[j].compress(v, &bands[j], mix);
@@ -395,6 +403,24 @@ mod tests {
             for i in 0..2 {
                 let x = input[0][i];
                 assert!((y[i] - 0.25 * x - 0.75 * (x * db(6.)).tanh()).abs() < 1e-6);
+            }
+        }
+    }
+    #[test]
+    fn dry_multiband_preserves_amplitude_across_both_crossovers() {
+        for rate in [44100., 48000., 96000.] {
+            let (_, _, mut fx) = create(1);
+            let mut input = vec![[0.; 4]; 8192];
+            let mut output = input.clone();
+            input[0][0] = 1.;
+            fx.process(|_| 0., &input, &mut output, rate, 2.);
+            let mut low = Lane::default();
+            let mut high = Lane::default();
+            for (x, y) in input.iter().zip(output) {
+                let (a, b) = low.crossover(x[0], Coeff::new(120., SQRT_2, rate), 0);
+                let (c, d) = high.crossover(a + b, Coeff::new(2500., SQRT_2, rate), 0);
+                assert!((y[0] - (c + d)).abs() < 1e-5);
+                assert_eq!(y[1], 0.);
             }
         }
     }

@@ -17,9 +17,17 @@ def main():
     parser.add_argument("reference")
     parser.add_argument("candidate")
     parser.add_argument("--fixed-phase", action="store_true")
+    parser.add_argument("--triad", action="store_true",
+                        help="Play MIDI 60, 64 and 67 simultaneously")
+    parser.add_argument("--rate", type=int, default=48000, choices=(44100, 48000, 88200, 96000))
+    parser.add_argument("--block", type=int, default=128)
+    parser.add_argument("--velocity", type=int, default=100)
     parser.add_argument("--limit-db", type=float)
     parser.add_argument("--repeats", type=int, default=1)
     args = parser.parse_args()
+    if not 1 <= args.velocity <= 127 or not 1 <= args.block <= 8192:
+        parser.error("Expected velocity 1-127 and block size 1-8192")
+    keys = (60, 64, 67) if args.triad else (60,)
     if args.repeats < 1 or (args.limit_db is not None and
                            (not isfinite(args.limit_db) or args.limit_db < 0)):
         parser.error("Expected a positive repeat count and non-negative tolerance")
@@ -37,7 +45,9 @@ def main():
                     settings[key] = 0
             data = json.dumps(patch).encode()
         def measure(host):
-            results = [host.play(data) for _ in range(args.repeats)]
+            results = [host.play(data, keys=keys, velocity=args.velocity,
+                                 rate=args.rate, block=args.block)
+                       for _ in range(args.repeats)]
             return median(r for r, _ in results), max(p for _, p in results)
 
         a, ap = measure(ref)
