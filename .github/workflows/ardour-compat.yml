@@ -1,42 +1,30 @@
 name: Linux DAW project test
 on:
   push:
-    branches: [build/aurixon-linux-daw]
-  workflow_call:
-    inputs:
-      build-run:
-        type: string
-        required: true
+    branches: [build/aurixon-linux-daw, build/aurixon-native-vst3]
   workflow_dispatch:
-    inputs:
-      build-run:
-        description: Completed native workflow run with the Linux test artifact
-        required: true
 permissions:
   contents: read
-  actions: read
 jobs:
   ardour:
-    timeout-minutes: 10
+    timeout-minutes: 15
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-test-Linux
-          run-id: ${{ inputs.build-run || '52425365996' }}
-          github-token: ${{ github.token }}
-      - name: Install Ardour
+      - uses: actions/checkout@v5
+      - name: Install Ardour and development libraries
         run: |
           sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ardour xvfb xauth
-          dpkg -L ardour | grep -E '(vst3|luasession|/bin/|/lua$)'
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ardour xvfb xauth libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libasound2-dev
+      - name: Build a private VST3 bundle from this revision
+        run: |
+          cargo build --release --locked --manifest-path rust/native/Cargo.toml
+          module="$HOME/.vst3/AURIXON.vst3/Contents/x86_64-linux"
+          mkdir -p "$module"
+          cp rust/native/target/release/libaurixon_native.so "$module/AURIXON.so"
       - name: Scan, instantiate and reopen a MIDI track
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$HOME/.vst3"
-          tar -xzf native-test-Linux.tar.gz -C "$HOME/.vst3" ./AURIXON.vst3
           scanner=$(dpkg -L ardour | grep '/ardour-vst3-scanner$')
           libdir=$(dirname "$scanner")
           export LD_LIBRARY_PATH="$libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

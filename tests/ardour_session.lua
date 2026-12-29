@@ -70,6 +70,14 @@ for ch=0,1 do
     print("Channel", ch, "dB", level)
     assert(level > -90 and level < 12, "unexpected output level")
 end
+sleep(1.0)
+meter:reset_max()
+sleep(0.25)
+for ch=0,1 do
+    local tail = meter:meter_level(inputs:n_midi() + ch, peak)
+    print("After release", ch, "dB", tail)
+    assert(tail < -85, "note still sounding after release")
+end
 Session:request_stop(false,false,origin)
 sleep(0.2)
 if action == "create" then
