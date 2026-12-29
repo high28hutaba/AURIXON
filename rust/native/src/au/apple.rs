@@ -10,6 +10,8 @@ extern "C" {
     fn CFDictionarySetValue(d: Raw, k: Raw, v: Raw);
     fn CFDictionaryGetValue(d: Raw, k: Raw) -> Raw;
     fn CFDictionaryGetTypeID() -> usize;
+    fn CFStringGetTypeID() -> usize;
+    fn CFStringGetCString(s: Raw, buf: *mut u8, len: isize, encoding: u32) -> u8;
     fn CFStringCreateWithBytes(a: Raw, p: *const u8, n: isize, enc: u32, external: u8) -> Raw;
     fn CFNumberCreate(a: Raw, kind: isize, p: *const i32) -> Raw;
     fn CFDataCreate(a: Raw, data: *const u8, n: isize) -> Raw;
@@ -21,7 +23,7 @@ extern "C" {
     fn CFBundleGetBundleWithIdentifier(id: Raw) -> Raw;
     fn CFBundleCopyBundleURL(bundle: Raw) -> Raw;
 }
-unsafe fn string(s: &str) -> Raw {
+pub(super) unsafe fn string(s: &str) -> Raw {
     CFStringCreateWithBytes(NIL, s.as_ptr(), s.len() as isize, 0x08000100, 0)
 }
 unsafe fn insert(d: Raw, key: &str, v: Raw) {
@@ -34,6 +36,32 @@ unsafe fn insert(d: Raw, key: &str, v: Raw) {
 struct Preset {
     number: i32,
     name: Raw,
+}
+unsafe fn read_name(s: Raw) -> Option<String> {
+    if s.is_null() || CFGetTypeID(s) != CFStringGetTypeID() {
+        return None;
+    }
+    let mut buf = [0u8; 4096];
+    if CFStringGetCString(s, buf.as_mut_ptr(), buf.len() as isize, 0x08000100) == 0 {
+        return None;
+    }
+    std::ffi::CStr::from_bytes_until_nul(&buf)
+        .ok()?
+        .to_str()
+        .ok()
+        .map(str::to_owned)
+}
+pub(super) unsafe fn set_preset(u: &Unit, data: *const c_void) -> bool {
+    let p = ptr::read_unaligned(data.cast::<Preset>());
+    // Only user presets are advertised. Borrow the host string for this call.
+    if p.number >= 0 {
+        return false;
+    }
+    let Some(name) = read_name(p.name) else {
+        return false;
+    };
+    *u.preset.lock().unwrap() = name;
+    true
 }
 pub(super) unsafe fn get(u: &Unit, id: u32, out: Raw) -> Status {
     match id {
@@ -54,7 +82,7 @@ pub(super) unsafe fn get(u: &Unit, id: u32, out: Raw) -> Status {
             out.cast(),
             Preset {
                 number: -1,
-                name: string("AURIXON"),
+                name: string(&u.preset.lock().unwrap()),
             },
         ),
         _ => {
@@ -75,7 +103,7 @@ pub(super) unsafe fn get(u: &Unit, id: u32, out: Raw) -> Status {
             ] {
                 insert(d, k, CFNumberCreate(NIL, 3, &(n as i32)))
             }
-            insert(d, "name", string("AURIXON"));
+            insert(d, "name", string(&u.preset.lock().unwrap()));
             // Match the 3.x stream.writeString convention without the VST trailer.
             bytes.push(0);
             insert(
@@ -99,19 +127,44 @@ pub(super) unsafe fn restore(u: &Unit, d: Raw) -> bool {
         return false;
     }
     let len = CFDataGetLength(data);
-    (1..=256 * 1024 * 1024).contains(&len)
+    let restored = (1..=256 * 1024 * 1024).contains(&len)
         && u.ui.restore(std::slice::from_raw_parts(
             CFDataGetBytePtr(data),
             len as usize,
-        ))
+        ));
+    if restored {
+        let k = string("name");
+        let name = read_name(CFDictionaryGetValue(d, k));
+        CFRelease(k);
+        *u.preset.lock().unwrap() = name.unwrap_or_else(|| "AURIXON".into());
+    }
+    restored
 }
 #[test]
 fn cf_roundtrip() {
     unsafe {
         let unit = aurixonFactory([KIND, ID, ID, 0, 0].as_ptr());
+        let preset = Preset {
+            number: -1,
+            name: string("テスト 1"),
+        };
+        assert_eq!(
+            props::set(
+                &*unit,
+                36,
+                0,
+                0,
+                ptr::addr_of!(preset).cast(),
+                std::mem::size_of::<Preset>() as u32
+            ),
+            0
+        );
+        CFRelease(preset.name);
         let mut dict = NIL;
         assert_eq!(get(&*unit, 0, ptr::addr_of_mut!(dict).cast()), 0);
+        (*unit).preset.lock().unwrap().clear();
         assert!(restore(&*unit, dict));
+        assert_eq!(*(*unit).preset.lock().unwrap(), "テスト 1");
         CFRelease(dict);
         close(unit);
     }

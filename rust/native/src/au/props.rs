@@ -86,7 +86,7 @@ fn describe(id: u32, scope: u32, el: u32) -> Result<(u32, bool), i32> {
         #[cfg(target_os = "macos")]
         0 | 50 => (size_of::<Raw>(), true),
         #[cfg(target_os = "macos")]
-        31 | 36 => (size_of::<[Raw; 2]>(), false),
+        31 | 36 => (size_of::<[Raw; 2]>(), id == 36),
         2 => (8, true),
         3 => (
             4 * schema().iter().filter(|p| !p.name.is_empty()).count(),
@@ -175,16 +175,20 @@ pub(super) unsafe extern "C" fn get(
                 1 => 2,
                 _ => 1,
             };
+            #[cfg(target_os = "macos")]
+            let (cf_name, flags) = (apple::string(&p.label), (3 << 30) | (1 << 27) | (1 << 4));
+            #[cfg(not(target_os = "macos"))]
+            let (cf_name, flags) = (ptr::null_mut(), 3 << 30);
             put!(Info {
                 name,
                 unit_name: ptr::null_mut(),
                 clump: 0,
-                cf_name: ptr::null_mut(),
+                cf_name,
                 unit,
                 min: 0.,
                 max: scale(i) as f32,
                 default: (p.default * scale(i)) as f32,
-                flags: 3 << 30
+                flags
             })
         }
         8 => put!(format(c.rate)),
@@ -217,7 +221,12 @@ pub(super) unsafe extern "C" fn set(
     if data.is_null() || !(len == n || id == 27 && len == 32) {
         return INVALID;
     }
-    if matches!(id, 0 | 50) {
+    if id == 36 {
+        #[cfg(target_os = "macos")]
+        if !apple::set_preset(u, data) {
+            return VALUE;
+        }
+    } else if matches!(id, 0 | 50) {
         #[cfg(target_os = "macos")]
         if !apple::restore(u, ptr::read_unaligned(data.cast())) {
             return VALUE;

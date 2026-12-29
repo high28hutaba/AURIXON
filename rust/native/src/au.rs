@@ -49,6 +49,8 @@ struct Unit {
     ui: Arc<Shared>,
     active: AtomicBool,
     last: AtomicI32,
+    #[cfg(target_os = "macos")]
+    preset: Mutex<String>,
     cfg: Mutex<props::Config>,
     audio: Mutex<Audio>,
     listeners: Mutex<Vec<(u32, Listener, usize)>>,
@@ -122,6 +124,8 @@ unsafe extern "C" fn aurixonFactory(desc: *const u32) -> *mut Unit {
         }),
         active: AtomicBool::default(),
         last: AtomicI32::default(),
+        #[cfg(target_os = "macos")]
+        preset: Mutex::new("AURIXON".to_owned()),
         cfg: Mutex::default(),
         audio: Mutex::default(),
         listeners: Mutex::default(),
