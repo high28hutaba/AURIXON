@@ -28,6 +28,8 @@ jobs:
           scanner=$(dpkg -L ardour | grep '/ardour-vst3-scanner$')
           libdir=$(dirname "$scanner")
           export LD_LIBRARY_PATH="$libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          # Ardour needs a cache timestamp strictly newer than the fresh module.
+          sleep 2
           xvfb-run -a "$scanner" -v "$HOME/.vst3/AURIXON.vst3"
           lua=$(dpkg -L ardour | grep -E '/bin/ardour[0-9]*-lua$' | head -n1)
           for action in create reopen; do
