@@ -117,6 +117,23 @@ jobs:
           auval -v aumu Aurx Aurx | tee "$RUNNER_TEMP/auval.log"
           grep -q "AU VALIDATION SUCCEEDED" "$RUNNER_TEMP/auval.log"
           python tests/desktop_vst3_smoke.py "$HOME/Library/Audio/Plug-Ins/Components/AURIXON.component"
+      - name: Open, save and render both formats with REAPER on macOS
+        if: runner.os == 'macOS' && !cancelled() && hashFiles('stage/AURIXON.component/Contents/MacOS/AURIXON') != ''
+        shell: bash
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/VST3"
+          ditto stage/AURIXON.vst3 "$HOME/Library/Audio/Plug-Ins/VST3/AURIXON.vst3"
+          dmg="$RUNNER_TEMP/reaper786_universal.dmg"
+          curl -fsSL --retry 2 "https://dlcf.reaper.fm/7.x/reaper786_universal.dmg" -o "$dmg"
+          echo "259f140eccd919b57d1faf5b2851a35ca077dd9993ca7cc5eb28d6d57b777866  $dmg" | shasum -a 256 -c -
+          mount="$RUNNER_TEMP/reaper-volume"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          ditto "$mount/REAPER.app" "$RUNNER_TEMP/REAPER.app"
+          python tests/mac_reaper.py "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER"
       - name: Store isolated test bundle
         shell: bash
         run: |
