@@ -25,6 +25,38 @@ local instrument = insert:plugin(0)
 assert(instrument and not instrument:isnil(), "failed to instantiate VST3")
 print("Loaded", instrument:name(), instrument:parameter_count())
 assert(instrument:name() == "AURIXON" and instrument:parameter_count() > 1000)
+local macro
+for index=0,instrument:parameter_count()-1 do
+    local id = instrument:nth_parameter(index, true)
+    if instrument:parameter_label(id) == "Macro 1" then
+        macro = index
+        break
+    end
+end
+assert(macro, "Macro 1 not found")
+if action == "create" then
+    assert(ARDOUR.LuaAPI.set_plugin_insert_param(insert, macro, 0.375))
+end
+sleep(0.3)
+local value = ARDOUR.LuaAPI.get_plugin_insert_param(insert, macro, true)
+print("Macro 1", value)
+assert(math.abs(value - 0.375) < 1e-5, "incorrect macro state")
+local function note(status,velocity)
+    local bytes = C.ByteVector()
+    bytes:add({status, 60, velocity})
+    assert(insert:write_immediate_event(Evoral.EventType.MIDI_EVENT, bytes:size(), bytes:to_array()))
+end
+local meter = route:peak_meter()
+meter:reset_max()
+note(144, 90)
+sleep(0.4)
+note(128, 0)
+local peak = ARDOUR.MeterType.MeterMaxPeak
+for ch=0,1 do
+    local level = meter:meter_level(ch, peak)
+    print("Channel", ch, "dB", level)
+    assert(level > -90 and level < 12, "unexpected output level")
+end
 if action == "create" then
     assert(Session:save_state("", false, false, false, false, false) == 0)
 end
