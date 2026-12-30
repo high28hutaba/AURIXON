@@ -1,11 +1,13 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- Only on a disposable runner, in an empty DAW instance.
 local root = assert(os.getenv("AURIXON_MAC_CHECK"))
+
 local log = assert(io.open(root.."/session.log", "w"))
 local function say(line)
   log:write(line.."\n")
   log:flush()
 end
+say("Started "..reaper.GetAppVersion().." profile "..reaper.GetResourcePath())
 local function macro(track)
   for i=0,reaper.TrackFX_GetNumParams(track,0)-1 do
     local _,label=reaper.TrackFX_GetParamName(track,0,i)

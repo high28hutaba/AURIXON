@@ -6,6 +6,8 @@ import sys
 import tempfile
 import wave
 
+from reaper_fixture import check_render, write_project
+
 
 def main(binary):
     assert sys.platform == "darwin" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
@@ -13,16 +15,53 @@ def main(binary):
     config = root / "reaper.ini"
     config.write_text("[reaper]\naudiowarn=0\nnewprojdo=0\nrenderclosewhendone=4\n"
                       "vstpath64=" + str(Path.home() / "Library/Audio/Plug-Ins/VST3") + "\n")
-    env = dict(os.environ, AURIXON_MAC_CHECK=str(root))
-    def run(*args):
-        return subprocess.run([binary, "-newinst", "-nosplash", "-cfgfile", str(config), *args],
-                              env=env, timeout=110, check=True)
+
+    def run(*args, session=False):
+        env = dict(os.environ)
+        if session:
+            env["AURIXON_MAC_CHECK"] = str(root)
+        print("REAPER", args, flush=True)
+        with subprocess.Popen([binary, "-newinst", "-nosplash", "-cfgfile", str(config), *args],
+                              env=env, cwd=root) as process:
+            try:
+                if process.wait(timeout=120):
+                    raise subprocess.CalledProcessError(process.returncode, process.args)
+            except subprocess.TimeoutExpired:
+                # Only sample the disposable test process, never a user's DAW.
+                try:
+                    trace = subprocess.run(["sample", str(process.pid), "1", "10"],
+                                           capture_output=True, text=True, timeout=10)
+                    print(trace.stdout.partition("Call graph:")[2][:2600], flush=True)
+                finally:
+                    process.kill()
+                raise
+
     log = root / "session.log"
     failures = []
+    # Check plug-in loading and state even if interactive project creation fails.
     try:
-        run(str(Path(__file__).with_name("mac_session.lua").resolve()))
+        run("-renderproject", str(write_project(root)))
+        check_render(root / "Fixture.wav", pitch=880)
+    except (AssertionError, subprocess.SubprocessError, wave.Error, OSError, EOFError) as exc:
+        failures.append(f"VST3 fixture: {exc!r}")
+
+    scripts = root / "Scripts"
+    scripts.mkdir(exist_ok=True)
+    startup = scripts / "__startup.lua"
+    script = Path(__file__).with_name("mac_session.lua").read_text()
+    # Install a one-session ReaScript only in the temporary profile. Later
+    # -renderproject processes must never execute the project creation code.
+    with startup.open("x", encoding="utf8") as f:
+        f.write('if not os.getenv("AURIXON_MAC_CHECK") then return end\n')
+        f.write('reaper.defer(function()\n')
+        f.write(script)
+        f.write('\nend)\n')
+    try:
+        run(session=True)
     except (subprocess.SubprocessError, OSError) as exc:
         failures.append(f"DAW session: {exc}")
+    finally:
+        startup.unlink()
     session = log.read_text() if log.is_file() else "REAPER never reached the test script"
     print(session, flush=True)
     for cache in root.glob("reaper-*plugins*.ini"):
@@ -32,17 +71,7 @@ def main(binary):
 
     def render(fmt):
         run("-renderproject", str(root / (fmt + ".rpp")))
-        with wave.open(str(root / (fmt + ".wav"))) as wav:
-            rate, channels, width = wav.getframerate(), wav.getnchannels(), wav.getsampwidth()
-            assert channels == 2 and width == 3 and rate == 48000
-            assert wav.getnframes() >= 2 * rate - 1
-            data = wav.readframes(wav.getnframes())
-            for ch in range(channels):
-                x = [abs(int.from_bytes(data[i:i+width], "little", signed=True)) / 8388608
-                     for i in range(ch * width, len(data), width * channels)]
-                peak, tail = max(x[rate//10:rate//2]), max(x[-rate//4:])
-                print(fmt, ch, "peak", peak, "release", tail, flush=True)
-                assert 0.0001 < peak < 1 and tail < 0.0001
+        check_render(root / (fmt + ".wav"))
 
     # A scan or render failure in one format must not hide the other's result.
     for fmt in ("VST3", "AU"):
