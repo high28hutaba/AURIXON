@@ -18,16 +18,19 @@ def main(binary):
         return subprocess.run([binary, "-newinst", "-nosplash", "-cfgfile", str(config), *args],
                               env=env, timeout=110, check=True)
     log = root / "session.log"
+    failures = []
     try:
         run(str(Path(__file__).with_name("mac_session.lua").resolve()))
-    finally:
-        print(log.read_text() if log.is_file() else "REAPER never reached the test script", flush=True)
-        for cache in root.glob("reaper-*plugins*.ini"):
-            for line in cache.read_text(errors="replace").splitlines():
-                if "aurixon" in line.lower():
-                    print(cache.name, line[:200])
-    for fmt in ("VST3", "AU"):
-        assert fmt + " reopened" in log.read_text()
+    except (subprocess.SubprocessError, OSError) as exc:
+        failures.append(f"DAW session: {exc}")
+    session = log.read_text() if log.is_file() else "REAPER never reached the test script"
+    print(session, flush=True)
+    for cache in root.glob("reaper-*plugins*.ini"):
+        for line in cache.read_text(errors="replace").splitlines():
+            if "aurixon" in line.lower():
+                print(cache.name, line[:200])
+
+    def render(fmt):
         run("-renderproject", str(root / (fmt + ".rpp")))
         with wave.open(str(root / (fmt + ".wav"))) as wav:
             rate, channels, width = wav.getframerate(), wav.getnchannels(), wav.getsampwidth()
@@ -40,6 +43,18 @@ def main(binary):
                 peak, tail = max(x[rate//10:rate//2]), max(x[-rate//4:])
                 print(fmt, ch, "peak", peak, "release", tail, flush=True)
                 assert 0.0001 < peak < 1 and tail < 0.0001
+
+    # A scan or render failure in one format must not hide the other's result.
+    for fmt in ("VST3", "AU"):
+        if fmt + " reopened" not in session:
+            failures.append(f"{fmt} did not reopen")
+            continue
+        try:
+            render(fmt)
+        except (AssertionError, subprocess.SubprocessError, wave.Error, OSError, EOFError) as exc:
+            failures.append(f"{fmt}: {exc!r}")
+    if failures:
+        raise RuntimeError("; ".join(failures))
 
 
 if __name__ == "__main__":

@@ -536,10 +536,46 @@ impl Channel {
     fn pan(&self, v: &Values) -> Option<Pan> {
         (v.get(self.on) >= 0.5).then(|| Pan::new(v.get(self.pan)))
     }
-    fn pitch(&self, v: &Values, key: f32, root: f32) -> f32 {
-        let base = if v.get(self.track) > 0.5 { key } else { root };
-        crate::unison::snap(base, v.get(self.transpose), v.get(self.snap) as u32) + v.get(self.tune)
+    fn tuning(&self, v: &Values, root: Option<f32>) -> Tuning {
+        Tuning {
+            track: root.is_some() || v.get(self.track) > 0.5,
+            root: root.unwrap_or(60.),
+            transpose: v.get(self.transpose),
+            tune: v.get(self.tune),
+            snap: v.get(self.snap) as u32,
+        }
     }
+}
+
+struct Tuning {
+    track: bool,
+    root: f32,
+    transpose: f32,
+    tune: f32,
+    snap: u32,
+}
+impl Tuning {
+    // As in the desktop pitch buffer, quantize the modulated semitones
+    // first. Fine tuning must remain continuous across a snapped interval.
+    #[inline]
+    fn note(&self, key: f32, movement: f32, fine: f32) -> f32 {
+        let base = if self.track { key } else { self.root };
+        crate::unison::snap(base, self.transpose + 96. * movement, self.snap)
+            + self.tune
+            + 2. * fine
+    }
+}
+#[test]
+fn tuning_applies_movement_before_snap_and_fine_after() {
+    let v = Values::default();
+    let channel = Channel::new("osc_1", "midi_track");
+    v.restore(&serde_json::json!({"osc_1_transpose_quantize":1,"osc_1_midi_track":1}));
+    let t = channel.tuning(&v, None);
+    assert_eq!(t.note(62., 3. / 96., 0.25), 62.5);
+    assert_eq!(t.note(62., 8. / 96., -0.125), 73.75);
+    v.set(channel.track, 0.);
+    assert_eq!(channel.tuning(&v, None).note(70., 0., 0.), 60.);
+    assert_eq!(channel.tuning(&v, Some(48.)).note(70., 0., 0.), 70.);
 }
 struct Osc {
     unison: crate::unison::Parameters,
@@ -1178,8 +1214,30 @@ impl Engine {
                 );
             }
         }
-        let retune = self.routes.iter().any(|r| {
-            (PITCH..=FINE).contains(&r.target) || (OSC_TUNE..OSC_PHASE).contains(&r.target)
+        let mut osc_mod = [false; 5];
+        let mut sample_mod = [false; 5];
+        for route in self.routes.iter().filter(|r| !r.muted) {
+            let dest = route.target;
+            if (GLOBAL_PITCH..=FINE).contains(&dest) {
+                osc_mod.fill(true);
+                sample_mod.fill(true);
+                break;
+            }
+            for (first, mask) in [(PITCH, &mut osc_mod), (SAMPLER_PITCH, &mut sample_mod)] {
+                if (first..first + 5).contains(&dest) {
+                    mask[dest - first] = true;
+                }
+            }
+            if (OSC_TUNE..SAMPLER_PITCH).contains(&dest) {
+                osc_mod[dest - OSC_TUNE] = true;
+            }
+            if (SAMPLER_TUNE..OSC_PHASE).contains(&dest) {
+                sample_mod[dest - SAMPLER_TUNE] = true;
+            }
+        }
+        let osc_tuning = self.osc.each_ref().map(|s| s.c.tuning(v, None));
+        let sample_tuning = self.smp.each_ref().map(|s| {
+            s.c.tuning(v, s.sample.root.filter(|_| v.get(s.auto_root) > 0.5))
         });
         let retune_sf = self.routes.iter().any(|r| {
             !r.muted
@@ -1261,31 +1319,16 @@ impl Engine {
             let lfos = lfos.map(|r| r.for_note(start_pitch));
             let velocity = 1. + (voice.velocity - 1.) * v.get(keys.velocity);
             let mut steps = stacks;
-            for (i, s) in self.osc.iter().enumerate() {
-                if osc_gains[i].is_some() {
-                    steps[i].tune(
-                        440. * ((s.c.pitch(v, start_pitch, 60.) - 69.) / 12.).exp2() / self.rate,
-                    );
-                }
-            }
-            let playback = self.smp.each_ref().map(|s| {
-                let note = if let Some(root) = s.sample.root.filter(|_| v.get(s.auto_root) > 0.5) {
-                    crate::unison::snap(start_pitch, v.get(s.c.transpose), v.get(s.c.snap) as u32)
-                        + v.get(s.c.tune)
-                        - root
-                } else {
-                    s.c.pitch(v, start_pitch, 60.) - 60.
-                };
-                aurixon_dsp::PlayParams {
-                    step: s.sample.rate * (note / 12.).exp2() / self.rate,
-                    output_rate: self.rate,
-                    repeat: v.get(s.repeat) > 0.5,
-                    bounce: v.get(s.bounce) > 0.5,
-                    formant: v.get(s.formant) > 0.5,
-                }
+            let mut playback = self.smp.each_ref().map(|s| aurixon_dsp::PlayParams {
+                step: 1.,
+                output_rate: self.rate,
+                repeat: v.get(s.repeat) > 0.5,
+                bounce: v.get(s.bounce) > 0.5,
+                formant: v.get(s.formant) > 0.5,
             });
-            let mut sample_step = [1f32; 5];
             let mut last_pitch = [f32::NAN; 5];
+            let mut last_sample = [f32::NAN; 5];
+            let dynamic = gliding || osc_mod.contains(&true) || sample_mod.contains(&true);
             // Only routed destinations change between frames. Avoid filling
             // 112 stereo controls for every oversampled voice sample.
             let mut levels = base.map(|x| [x, x]);
@@ -1302,7 +1345,7 @@ impl Engine {
                         levels[r.target] = [base[r.target]; 2];
                     }
                 }
-                if gliding && frame % 8 == 0 {
+                if gliding {
                     pitch = start_pitch + (voice.glide.pitch(voice.key, voice.age) - start_key);
                 }
                 let mut evaluated = [None; 6];
@@ -1380,31 +1423,30 @@ impl Engine {
                         }
                     }
                 }
-                if (gliding || retune) && frame % 8 == 0 {
-                    let offset = 96. * levels[GLOBAL_PITCH][0] + 2. * levels[FINE][0];
+                if dynamic || frame == 0 {
+                    let key = pitch + 96. * levels[GLOBAL_PITCH][0] + 2. * levels[FINE][0];
                     for i in 0..5 {
-                        if sample_gains[i].is_some() {
-                            let movement = if v.get(self.smp[i].c.track) > 0.5
-                                || (v.get(self.smp[i].auto_root) > 0.5
-                                    && self.smp[i].sample.root.is_some())
-                            {
-                                pitch - start_pitch
-                            } else {
-                                0.
-                            };
-                            let semis = movement
-                                + offset
-                                + 96. * levels[SAMPLER_PITCH + i][0]
-                                + 2. * levels[SAMPLER_TUNE + i][0];
-                            sample_step[i] = (semis.clamp(-196., 196.) / 12.).exp2();
+                        if sample_gains[i].is_some() && (frame == 0 || gliding || sample_mod[i]) {
+                            let t = &sample_tuning[i];
+                            let delta = t.note(
+                                key,
+                                levels[SAMPLER_PITCH + i][0],
+                                levels[SAMPLER_TUNE + i][0],
+                            ) - t.root;
+                            if delta != last_sample[i] {
+                                playback[i].step = self.smp[i].sample.rate
+                                    * (delta.clamp(-196., 196.) / 12.).exp2()
+                                    / self.rate;
+                                last_sample[i] = delta;
+                            }
                         }
-                    }
-                    for (i, s) in self.osc.iter().enumerate() {
-                        if osc_gains[i].is_some() {
-                            let note = s.c.pitch(v, pitch + offset, 60.)
-                                + 96. * levels[PITCH + i][0]
-                                + 2. * levels[OSC_TUNE + i][0];
-                            if last_pitch[i] != note {
+                        if osc_gains[i].is_some() && (frame == 0 || gliding || osc_mod[i]) {
+                            let note = osc_tuning[i].note(
+                                key,
+                                levels[PITCH + i][0],
+                                levels[OSC_TUNE + i][0],
+                            );
+                            if note != last_pitch[i] {
                                 steps[i]
                                     .tune(crate::legacy::hz(note.clamp(-120., 210.)) / self.rate);
                                 last_pitch[i] = note;
@@ -1434,8 +1476,7 @@ impl Engine {
                     if let Some(pan) = sample_gains[i] {
                         let gain = pan.at(levels[SMP_PAN + i]);
                         let pair = &mut bus[sample_bus[i]];
-                        let mut params = playback[i];
-                        params.step *= sample_step[i];
+                        let params = playback[i];
                         let x = self.smp[i].sample.next_frame(
                             &mut voice.positions[i],
                             params,
@@ -1801,6 +1842,43 @@ mod tests {
             count += 1;
         }
         assert!(count >= 14);
+    }
+    #[test]
+    fn pitch_envelope_is_independent_of_host_block_boundaries() {
+        let doc = serde_json::json!({"oversampling":0,"osc_1_on":1,"osc_1_destination":4,
+            "osc_1_unison_voices":1,"osc_1_random_phase":0,"osc_1_phase":0.5,
+            "env_1_attack":0,"env_2_attack":0,"env_2_hold":0,"env_2_decay":0.25,
+            "env_2_decay_power":-2,"env_2_sustain":0,"modulation_1_amount":0.31,
+            "modulations":[{"source":"env_2","destination":"osc_1_transpose"}]});
+        let v = Values::default();
+        v.restore(&doc);
+        let render = |stride| {
+            let mut e = Engine::from_settings(&doc);
+            e.note_on(&v, 0, 60, 1, 1.);
+            let mut l = [0.; 256];
+            let mut r = l;
+            for (a, b) in l.chunks_mut(stride).zip(r.chunks_mut(stride)) {
+                e.render(&v, a, b);
+            }
+            l
+        };
+        let reference = render(256);
+        assert!(reference.iter().any(|x| x.abs() > 0.01));
+        for stride in [1, 7, 31, 67] {
+            let test = render(stride);
+            assert!(
+                reference
+                    .iter()
+                    .zip(test)
+                    .all(|(x, y)| (x - y).abs() < 1e-5),
+                "block {stride}"
+            );
+        }
+        v.set(key("modulation_1_bypass"), 1.);
+        assert!(reference
+            .iter()
+            .zip(render(256))
+            .any(|(x, y)| (x - y).abs() > 0.01));
     }
     #[test]
     fn phase_modulation_reads_each_channel_without_retuning() {

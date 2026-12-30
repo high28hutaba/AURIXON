@@ -20,6 +20,7 @@ Run the original project fixture in tests/desktop_reaper_project.lua in an isola
 python tests/desktop_reaper_state.py "$STOCK" "$CANDIDATE" "$FIXTURE/original.rpp" "$FIXTURE/original.chunk"
 python tests/native_phase_check.py "$STOCK" "$CANDIDATE" "$FIXTURE/original.chunk"
 python tests/native_rack.py "$CANDIDATE"
+python tests/native_eq.py "$CANDIDATE"
 python tests/native_keys.py "$CANDIDATE"
 python tests/native_levels.py "$STOCK" "$CANDIDATE" --fixed-phase
 python tests/native_bank.py "$CANDIDATE" "$STOCK"
@@ -34,6 +35,8 @@ Native processing includes Wave Source playback, unison, transpose snap, PCM pla
 ## Editor and playback checks
 
 The VOICE, EFFECTS and MATRIX pages use the 3.x layout. In ADVANCE, scroll through five oscillator sections to reach global tuning, oversampling and the output monitor. Each oscillator has stack, detune, stereo, frame and distortion spread controls. DIST changes the warp depth across unison pairs. ALL PARAMETERS opens the previous list for inspecting individual settings. Spectral morph spread and the full display settings are still pending. Editing the LFO curve, moving an existing effect and changing a matrix route update the running instrument without replacing the voice engine. Select a source and destination in MATRIX, then drag the amount. Clear route removes the connection while retaining row automation. The available menus cover the native modulation targets. Other saved connections remain in the preset.
+
+The EQ test plays an isolated 440 Hz sine through each band at the cutoff frequency. It compares the gain relative to a flat EQ against measurements from 3.6.0. The oscillator and sampler evaluate pitch modulation before transpose snap, then add fine tuning. Tests check an envelope sweep with host buffers of 1, 7, 31, 67 and 256 samples.
 
 Use `python tests/native_levels.py STOCK_VST3 CANDIDATE_VST3 --fixed-phase` to compare factory presets with the same MIDI note, phase and block size. This measures level differences. Verify tone, time-dependent effects, held notes and project recall in a DAW separately. Restoring a preset preserves the running clock for synchronized LFOs.
 

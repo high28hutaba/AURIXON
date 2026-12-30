@@ -15,12 +15,12 @@ jobs:
       matrix:
         os: [ubuntu-22.04, windows-2025, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
       - name: Install X11 development libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libasound2-dev xvfb
@@ -69,6 +69,8 @@ jobs:
               codesign --force --sign - stage/AURIXON.component
               codesign --verify --strict stage/AURIXON.component
               mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+              # Start the user's registrar before installing the freshly signed AU.
+              auval -a > "$RUNNER_TEMP/before-au.txt" || true
               ditto stage/AURIXON.component "$HOME/Library/Audio/Plug-Ins/Components/AURIXON.component"
               ;;
           esac
@@ -106,14 +108,31 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then host=(xvfb-run -a python); fi
           "${host[@]}" tests/desktop_vst3_smoke.py "$plugin"
           "${host[@]}" tests/native_rack.py "$plugin"
+          "${host[@]}" tests/native_eq.py "$plugin"
           "${host[@]}" tests/native_keys.py "$plugin"
           "${host[@]}" tests/native_bank.py "$plugin"
           "${host[@]}" tests/desktop_sfz_smoke.py "$plugin" --immediate-arp
       - name: Validate AUv2 and render a note in an independent host
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !cancelled() && hashFiles('stage/AURIXON.component/Contents/MacOS/AURIXON') != ''
         shell: bash
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           set -euo pipefail
+          au="$HOME/Library/Audio/Plug-Ins/Components/AURIXON.component"
+          codesign --verify --strict "$au"
+          plutil -p "$au/Contents/Info.plist"
+          # A fresh runner can have an out-of-date per-user component list.
+          # Wait for registration, refreshing only this disposable user's service.
+          touch "$(dirname "$au")"
+          for attempt in {1..12}; do
+            auval -a > "$RUNNER_TEMP/units.txt" || true
+            if grep -E 'aumu[[:space:]]+Aurx[[:space:]]+Aurx' "$RUNNER_TEMP/units.txt"; then break; fi
+            if [[ "$attempt" == 3 && "$RUNNER_ENVIRONMENT" == github-hosted ]]; then
+              killall -u "$(id -un)" AudioComponentRegistrar || true
+            fi
+            sleep 2
+          done
           auval -v aumu Aurx Aurx | tee "$RUNNER_TEMP/auval.log"
           grep -q "AU VALIDATION SUCCEEDED" "$RUNNER_TEMP/auval.log"
           python tests/desktop_vst3_smoke.py "$HOME/Library/Audio/Plug-Ins/Components/AURIXON.component"
@@ -130,7 +149,9 @@ jobs:
           curl -fsSL --retry 2 "https://dlcf.reaper.fm/7.x/reaper786_universal.dmg" -o "$dmg"
           echo "259f140eccd919b57d1faf5b2851a35ca077dd9993ca7cc5eb28d6d57b777866  $dmg" | shasum -a 256 -c -
           mount="$RUNNER_TEMP/reaper-volume"
-          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
+          # Owner consent is limited to this pinned 7.86 image for AURIXON CI.
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_REPOSITORY" == high28hutaba/AURIXON ]]
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg" <<< 'Y'
           trap 'hdiutil detach "$mount"' EXIT
           ditto "$mount/REAPER.app" "$RUNNER_TEMP/REAPER.app"
           python tests/mac_reaper.py "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER"

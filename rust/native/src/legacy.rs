@@ -258,13 +258,9 @@ impl Fx {
                         (1, true) => [1., 0., 1.],
                         _ => [1., 0., 0.],
                     };
-                    // Shelves shift the crossover by one quarter of the gain in octaves.
-                    let adjust = if g(i + 3) < 0.5 {
-                        gain.powf((j as f32 - 1.) * 0.25)
-                    } else {
-                        1.
-                    };
-                    (Coeff::new(hz(g(i)) * adjust, k, rate), weights)
+                    // DigitalSvf::processBasic12 reads the cutoff buffer directly.
+                    // The shelf's gain changes the weights, not the pole frequency.
+                    (Coeff::new(hz(g(i)), k, rate), weights)
                 });
                 for (x, y) in frames {
                     for (i, s) in self.lanes.iter_mut().enumerate() {
@@ -404,6 +400,35 @@ mod tests {
                 let x = input[0][i];
                 assert!((y[i] - 0.25 * x - 0.75 * (x * db(6.)).tanh()).abs() < 1e-6);
             }
+        }
+    }
+    #[test]
+    fn eq_at_cutoff_matches_desktop_sine_levels() {
+        // 3.6 VST3, 440 Hz sine, 48 kHz, stock Q. Compare to the unity
+        // render so the oscillator and output stage cancel out.
+        for (band, gain, reference) in [
+            (0, 12., 0.021624107),
+            (0, -12., 0.0054294444),
+            (2, 12., 0.021610262),
+            (2, -12., 0.005432931),
+            (1, 12., 0.034167778),
+            (1, -12., 0.0021616423),
+        ] {
+            let (_, _, mut fx) = create(4);
+            let mut params = [
+                69., 0., 0.3163, 0., 69., 0., 0.4473, 0., 69., 0., 0.3163, 0.,
+            ];
+            params[band * 4 + 1] = gain;
+            let input: Vec<_> = (0..9600)
+                .map(|i| [(i as f32 * (TAU * 440. / 48000.)).sin(); 4])
+                .collect();
+            let mut output = vec![[0.; 4]; input.len()];
+            fx.process(|i| params[i], &input, &mut output, 48000., 2.);
+            let rms = |v: &[[f32; 4]]| {
+                (v[4800..].iter().map(|x| x[0] * x[0]).sum::<f32>() / 4800.).sqrt()
+            };
+            let error = 20. * (rms(&output) / rms(&input) * 0.008583911 / reference).log10();
+            assert!(error.abs() < 0.025, "band {band}, gain {gain}: {error} dB");
         }
     }
     #[test]
