@@ -33,7 +33,7 @@ Native processing includes Wave Source playback, unison, transpose snap, PCM pla
 
 ## Editor and playback checks
 
-The VOICE, EFFECTS and MATRIX pages use the 3.x layout. Editing the LFO curve, moving an existing effect and changing a matrix route update the running instrument without replacing the voice engine. Select a source and destination in MATRIX, then drag the amount. Clear route removes the connection while retaining row automation. The available menus cover the native modulation targets. Other saved connections remain in the preset.
+The VOICE, EFFECTS and MATRIX pages use the 3.x layout. In ADVANCE, scroll through five oscillator sections to reach global tuning, oversampling and the output monitor. Each oscillator has stack, detune, stereo, frame and distortion spread controls. DIST changes the warp depth across unison pairs. ALL PARAMETERS opens the previous list for inspecting individual settings. Spectral morph spread and the full display settings are still pending. Editing the LFO curve, moving an existing effect and changing a matrix route update the running instrument without replacing the voice engine. Select a source and destination in MATRIX, then drag the amount. Clear route removes the connection while retaining row automation. The available menus cover the native modulation targets. Other saved connections remain in the preset.
 
 Use `python tests/native_levels.py STOCK_VST3 CANDIDATE_VST3 --fixed-phase` to compare factory presets with the same MIDI note, phase and block size. This measures level differences. Verify tone, time-dependent effects, held notes and project recall in a DAW separately. Restoring a preset preserves the running clock for synchronized LFOs.
 

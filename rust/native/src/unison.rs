@@ -20,7 +20,7 @@ fn ratio(style: usize, i: usize) -> f32 {
         _ => 1.,
     }
 }
-pub struct Parameters([usize; 9]);
+pub struct Parameters([usize; 10]);
 impl Parameters {
     pub fn new(prefix: &str) -> Self {
         Self(
@@ -34,12 +34,27 @@ impl Parameters {
                 "stereo_spread",
                 "spectral_unison",
                 "frame_spread",
+                "distortion_spread",
             ]
             .map(|n| key(&format!("{prefix}_{n}"))),
         )
     }
+    // Prepare a single curve per stereo pair, outside the per-note sample loop.
+    // An odd stack has a center voice plus at most seven pairs.
+    pub fn warps(&self, v: &Values, kind: i32, amount: f32, phase: f32) -> [aurixon_dsp::Warp; 8] {
+        let mut result = [aurixon_dsp::Warp::new(kind, amount, phase); 8];
+        let spread = v.get(self.0[9]);
+        if kind != 0 && spread != 0. {
+            let pairs = (v.get(self.0[0]) as usize).clamp(1, 16).div_ceil(2);
+            for (i, warp) in result[..pairs].iter_mut().enumerate().skip(1) {
+                let offset = 2. * spread * i as f32 / (pairs - 1) as f32;
+                *warp = aurixon_dsp::Warp::new(kind, amount + offset, phase);
+            }
+        }
+        result
+    }
     pub fn prepare(&self, v: &Values, frame: f32) -> Stack {
-        let [count, detune, range, power, style, blend, width, spectral, spread] =
+        let [count, detune, range, power, style, blend, width, spectral, spread, _] =
             self.0.map(|i| v.get(i));
         let count = (count as usize).clamp(1, 16);
         let pairs = count.div_ceil(2);
@@ -111,13 +126,14 @@ impl Stack {
         phases: &mut [f32; 16],
         offset: f32,
         shift: [f32; 2],
-        warp: aurixon_dsp::Warp,
+        warps: &[aurixon_dsp::Warp; 8],
         signal: [f32; 2],
     ) -> [f32; 2] {
         let mut out = [0.; 2];
         for (i, p) in self.parts[..self.count].iter().enumerate() {
             if p.step < 0.5 {
                 let channel = (i + self.count % 2) % 2;
+                let warp = warps[(i + self.count % 2) / 2];
                 let mut read = |lane: usize| {
                     // Only the read phase is shifted. Adding this to the accumulator
                     // would turn a constant phase offset into a pitch change.
@@ -170,6 +186,31 @@ pub fn snap(base: f32, transpose: f32, mask: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spread_uses_one_curve_per_pair() {
+        let v = Values::default();
+        let settings = Parameters::new("osc_1");
+        for count in 1..=16 {
+            v.set(settings.0[0], (count - 1) as f64 / 15.);
+            for spread in [0., 0.5, 1.] {
+                v.set(settings.0[9], spread);
+                let curves = settings.warps(&v, 4, 0.5, 0.5);
+                for i in 0..count {
+                    let index = (i + count % 2) / 2;
+                    let amount = if count <= 2 {
+                        0.5
+                    } else {
+                        0.5 + (spread as f32 - 0.5) * 2. * index as f32
+                            / (((count + 1) / 2 - 1) as f32)
+                    };
+                    assert_eq!(
+                        curves[index].apply(0.3, 0.),
+                        aurixon_dsp::Warp::new(4, amount, 0.5).apply(0.3, 0.)
+                    );
+                }
+            }
+        }
+    }
     #[test]
     fn global_and_local_snap() {
         assert_eq!(snap(61., -1., 1), 61.);

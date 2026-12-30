@@ -1219,7 +1219,7 @@ impl Engine {
                 9 | 12 => (osc as usize).clamp(5, 9),
                 _ => 15,
             };
-            aurixon_dsp::Warp::new(kind as i32, amount, phase)
+            self.osc[i].unison.warps(v, kind as i32, amount, phase)
         });
         // Oscillators may reference higher numbered sources. Break a cycle
         // deterministically with silence rather than feeding back stale audio.
@@ -1475,7 +1475,7 @@ impl Engine {
                             &mut voice.phases[i],
                             256. * levels[FRAME + i][0],
                             levels[OSC_PHASE + i],
-                            warps[i],
+                            &warps[i],
                             raw[sources[i]],
                         );
                         raw[i] = x;

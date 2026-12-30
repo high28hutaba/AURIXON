@@ -9,6 +9,8 @@ use crate::{
     params::{key, named as id, schema, Values},
 };
 use serde_json::Value;
+#[path = "advanced.rs"]
+mod advanced;
 #[path = "browser.rs"]
 mod browser;
 #[path = "curve_editor.rs"]
@@ -419,6 +421,7 @@ enum Action {
     Map(matrix_editor::Op),
     Warp(warp_menu::Op),
     Tab(usize),
+    ParameterList,
     Env(usize),
     Lfo(usize),
     Rand(usize),
@@ -450,6 +453,7 @@ pub struct Panel {
     env: usize,
     lfo: usize,
     random: usize,
+    parameter_list: bool,
     first: usize,
     adding: bool,
     pressed: i32,
@@ -517,6 +521,7 @@ impl Panel {
             env: 1,
             lfo: 1,
             random: 1,
+            parameter_list: false,
             first: 0,
             adding: false,
             pressed: 0,
@@ -695,6 +700,10 @@ impl Panel {
         match self.hit() {
             Some(Action::Pick(p)) => self.pick(p),
             Some(Action::Curve(i)) => edits.extend(self.curve_tool(i, right)),
+            Some(Action::ParameterList) => {
+                self.first = 0;
+                self.parameter_list = !self.parameter_list;
+            }
             Some(Action::Tab(i)) => {
                 self.tab = i;
                 self.first = 0
@@ -1660,15 +1669,15 @@ impl Panel {
             }
         }
     }
-    fn advanced(&mut self) {
+    fn all_parameters(&mut self) {
         let rows = schema()
             .iter()
             .enumerate()
             .filter(|(_, p)| !p.name.is_empty() && p.id < crate::params::MIDI && p.flags & 2 == 0)
             .collect::<Vec<_>>();
-        self.first = self.first.min(rows.len().saturating_sub(20));
-        for (j, (i, p)) in rows.into_iter().skip(self.first).take(20).enumerate() {
-            let y = 51. + 36. * j as f32;
+        self.first = self.first.min(rows.len().saturating_sub(19));
+        for (j, (i, p)) in rows.into_iter().skip(self.first).take(19).enumerate() {
+            let y = 82. + 36. * j as f32;
             self.paint.round(163., y, 692., 34., 4., PAD);
             self.paint
                 .label(p.label, 178., y + 22., 372., 13, TEXT, false);
