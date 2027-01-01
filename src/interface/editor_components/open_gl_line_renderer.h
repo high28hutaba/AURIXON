@@ -146,6 +146,8 @@ class OpenGlLineRenderer : public OpenGlComponent {
     Image glow_mask_;
     Image glow_pixels_;
     std::vector<uint16> glow_row_buffer_;
+    std::vector<std::pair<int, int>> glow_spans_;
+    int glow_width_ = 0, glow_height_ = 0;
     bool glow_dirty_ = true;
     float glow_x_scale_ = 0.0f;
     float glow_y_scale_ = 0.0f;

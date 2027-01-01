@@ -109,6 +109,8 @@ namespace vital {
       std::string prefix_;
       uint32_t random_state_ = 0x9e3779b9u;
       std::array<Note, poly_float::kSize / 2> notes_ {};
+      // All voice clones write into the same output buffers.
+      std::shared_ptr<bool> outputs_dirty_ = std::make_shared<bool>(true);
       int active_program_ = -1;
       Value* on_ = nullptr;
       Value* program_ = nullptr;

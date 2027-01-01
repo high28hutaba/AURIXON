@@ -270,6 +270,8 @@ void LoadSave::loadWavetables(SynthBase* synth, const json& wavetables) {
 
   int i = 0;
   for (const json& wavetable : wavetables) {
+    if (i >= vital::kNumOscillators)
+      break;
     WavetableCreator* wavetable_creator = synth->getWavetableCreator(i);
     // One bad table used to abort the whole preset load.
     try {
@@ -288,6 +290,8 @@ void LoadSave::loadWavetables(SynthBase* synth, const json& wavetables) {
 void LoadSave::loadLfos(SynthBase* synth, const json& lfos) {
   int i = 0;
   for (const json& lfo : lfos) {
+    if (i >= vital::kNumLfos)
+      break;
     LineGenerator* lfo_source = synth->getLfoSource(i);
     lfo_source->jsonToState(lfo);
     lfo_source->render();
@@ -295,7 +299,7 @@ void LoadSave::loadLfos(SynthBase* synth, const json& lfos) {
   }
 }
 
-void LoadSave::loadSaveState(std::map<std::string, String>& state, json data) {
+void LoadSave::loadSaveState(std::map<std::string, String>& state, const json& data) {
   if (data.count("preset_name")) {
     std::string preset_name = data["preset_name"];
     state["preset_name"] = preset_name;
@@ -1098,19 +1102,18 @@ json LoadSave::updateFromOldVersion(json state) {
 bool LoadSave::jsonToState(SynthBase* synth, std::map<std::string, String>& save_info, json data) {
   std::string version = data["synth_version"];
 
-  // Newer presets are a superset of this schema: loadControls only consumes the
-  // keys it knows and leaves everything else at its default, and the effect rack
-  // falls back to the legacy chain order. The old feature gate rejected every
-  // file written by 1.5 and later, which is most of the library now.
-  int compare_versions = compareVersionStrings(version, ProjectInfo::versionString);
-  if (compare_versions < 0 || data["settings"].count("sub_octave"))
-    data = updateFromOldVersion(data);
-  
-  json settings = data["settings"];
-  json modulations = settings["modulations"];
-  json sample = settings["sample"];
-  json wavetables = settings["wavetables"];
-  json lfos = settings["lfos"];
+  // The last schema migration handles pre-0.9 presets. A product version
+  // change alone must not deep-copy every embedded sample and wavetable.
+  if (compareVersionStrings(version, "0.9.0") < 0 || data["settings"].count("sub_octave"))
+    data = updateFromOldVersion(std::move(data));
+
+  // data belongs to this call. Keep non-const lookup for optional, absent
+  // keys in earlier banks, but borrow the potentially large subtrees.
+  json& settings = data["settings"];
+  const json& modulations = settings["modulations"];
+  const json& sample = settings["sample"];
+  const json& wavetables = settings["wavetables"];
+  const json& lfos = settings["lfos"];
 
   loadControls(synth, settings);
   loadModulations(synth, modulations);

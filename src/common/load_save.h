@@ -79,7 +79,7 @@ class LoadSave {
     static void loadSample(SynthBase* synth, const json& sample);
     static void loadWavetables(SynthBase* synth, const json& wavetables);
     static void loadLfos(SynthBase* synth, const json& lfos);
-    static void loadSaveState(std::map<std::string, String>& save_info, json data);
+    static void loadSaveState(std::map<std::string, String>& save_info, const json& data);
 
     static void initSaveInfo(std::map<std::string, String>& save_info);
     static json updateFromOldVersion(json state);

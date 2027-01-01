@@ -229,15 +229,20 @@ namespace vital {
   void SoundFontModule::process(int num_samples) {
     auto* samples = output(kRaw)->buffer;
     auto* levelled = output(kLevelled)->buffer;
-    utils::zeroBuffer(samples, num_samples);
     poly_float phases(-1.0f);
     output(kPlayhead)->buffer[0] = phases;
     const auto bank = on_->value() ? getBank() : nullptr;
     if (!bank || bank->programs.empty()) {
       active_program_ = -1;
-      utils::zeroBuffer(levelled, num_samples);
+      if (*outputs_dirty_) {
+        output(kRaw)->clearBuffer();
+        output(kLevelled)->clearBuffer();
+        *outputs_dirty_ = false;
+      }
       return;
     }
+    *outputs_dirty_ = true;
+    utils::zeroBuffer(samples, num_samples);
 
     const int program_index = juce::jlimit(0, int(bank->programs.size()) - 1, int(program_->value()));
     const bool changed_bank = active_bank_.owner_before(bank) || bank.owner_before(active_bank_);

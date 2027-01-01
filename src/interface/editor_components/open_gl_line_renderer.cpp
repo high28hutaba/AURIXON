@@ -608,7 +608,7 @@ void OpenGlLineRenderer::drawGlow(OpenGlWrapper& open_gl, float amount, float x_
   const float theme_size = themed ? findValue(Skin::kThemeBloomSize) : 0.0f;
   const int radius = theme_size > 0.0f ? jlimit(1, 12, int(std::round(theme_size * kDefaultGlowRadius / 30.0f)))
                                       : kDefaultGlowRadius;
-  if (glow_dirty_ || glow_mask_.getWidth() != width + 2 * radius ||
+  if (glow_dirty_ || width != glow_width_ || height != glow_height_ || glow_mask_.getWidth() != width + 2 * radius ||
       glow_mask_.getHeight() != height + 2 * radius ||
       x_scale != glow_x_scale_ || y_scale != glow_y_scale_) {
     updateGlowMask(width, height, x_scale, y_scale, radius);
@@ -635,7 +635,11 @@ void OpenGlLineRenderer::updateGlowMask(int width, int height, float x_scale, fl
   }
   for (int i = 0; i < taps; ++i)
     kernel[i] /= total;
-  if (glow_mask_.getWidth() != padded_width || glow_mask_.getHeight() != padded_height) {
+  if (width != glow_width_ || height != glow_height_ ||
+      glow_mask_.getWidth() != padded_width || glow_mask_.getHeight() != padded_height) {
+    glow_width_ = width;
+    glow_height_ = height;
+    glow_spans_.resize(padded_height);
     glow_mask_ = Image(Image::SingleChannel, padded_width, padded_height, true);
     glow_pixels_ = Image(Image::ARGB, vital::utils::nextPowerOfTwo(width),
                         vital::utils::nextPowerOfTwo(height), true);
@@ -683,7 +687,20 @@ void OpenGlLineRenderer::updateGlowMask(int width, int height, float x_scale, fl
   for (int y = 0; y < padded_height; ++y) {
     const auto* mask_row = coverage.getLinePointer(y);
     auto* blurred_row = glow_row_buffer_.data() + y * width;
-    for (int x = 0; x < width; ++x) {
+    // A thin curve usually covers a small fraction of the mask. Outside
+    // this expanded span every Gaussian tap is zero. Clear stale pixels
+    // from the preceding frame, keeping exactly the same kernel inside.
+    int first = 0, end = padded_width;
+    while (first < end && mask_row[first] == 0)
+      ++first;
+    while (end > first && mask_row[end - 1] == 0)
+      --end;
+    first = std::max(0, first - 2 * radius);
+    end = std::min(width, end);
+    glow_spans_[y] = { first, end };
+    std::fill_n(blurred_row, first, 0);
+    std::fill(blurred_row + end, blurred_row + width, 0);
+    for (int x = first; x < end; ++x) {
       float sum = 0.0f;
       for (int tap = 0; tap < taps; ++tap)
         sum += kernel[tap] * mask_row[x + tap];
@@ -708,7 +725,19 @@ void OpenGlLineRenderer::updateGlowMask(int width, int height, float x_scale, fl
       right[c] = vital::utils::interpolate(corners[1][c], corners[3][c], v);
     }
     auto* row = reinterpret_cast<PixelARGB*>(pixels.getLinePointer(y));
-    for (int x = 0; x < width; ++x) {
+    int first = width, end = 0;
+    for (int tap = 0; tap < taps; ++tap) {
+      const auto& span = glow_spans_[y + tap];
+      if (span.first < span.second) {
+        first = std::min(first, span.first);
+        end = std::max(end, span.second);
+      }
+    }
+    if (first >= end)
+      end = width;
+    std::memset(row, 0, first * sizeof(PixelARGB));
+    std::memset(row + end, 0, (width - end) * sizeof(PixelARGB));
+    for (int x = first; x < end; ++x) {
       float sum = 0.0f;
       for (int tap = 0; tap < taps; ++tap)
         sum += kernel[tap] * glow_row_buffer_[(y + tap) * width + x];
