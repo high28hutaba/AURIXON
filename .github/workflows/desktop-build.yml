@@ -20,7 +20,7 @@ jobs:
       matrix:
         include:
           - label: Linux x86_64
-            runner: ubuntu-22.04
+            runner: ubuntu-24.04
             archive: Linux-x86_64
             jobs: 3
           - label: macOS Universal
@@ -155,6 +155,46 @@ jobs:
           test "$(shasum -a 256 "$preset")" = "$digest"
           test "$(cat "$storage/User/sentinel")" = 'user data'
           echo 'Factory restored and User data preserved.'
+
+      - name: Scan, instantiate and reopen a MIDI track
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends ardour
+          mkdir -p "$HOME/.vst3"
+          cp -R build-desktop/artifacts/AURIXON.vst3 "$HOME/.vst3/"
+          scanner=$(dpkg -L ardour | grep '/ardour-vst3-scanner$')
+          libdir=$(dirname "$scanner")
+          export LD_LIBRARY_PATH="$libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          # Ardour needs a cache timestamp strictly newer than the fresh module.
+          sleep 2
+          xvfb-run -a "$scanner" -v "$HOME/.vst3/AURIXON.vst3"
+          lua=$(dpkg -L ardour | grep -E '/bin/ardour[0-9]*-lua$' | head -n1)
+          for action in create reopen; do
+            xvfb-run -a "$lua" tests/ardour_session.lua "$RUNNER_TEMP/SessionTest" "$action" 2>&1 | tee "$action.log"
+            grep -F "AURIXON $action passed" "$action.log"
+          done
+      - name: Open, save and render both formats with REAPER on macOS
+        if: runner.os == 'macOS' && !cancelled() && hashFiles('build-desktop/artifacts/AURIXON.component/Contents/MacOS/AURIXON') != ''
+        shell: bash
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/VST3"
+          ditto build-desktop/artifacts/AURIXON.vst3 "$HOME/Library/Audio/Plug-Ins/VST3/AURIXON.vst3"
+          python -m pip install numpy
+          dmg="$RUNNER_TEMP/reaper786_universal.dmg"
+          curl -fsSL --retry 2 "https://dlcf.reaper.fm/7.x/reaper786_universal.dmg" -o "$dmg"
+          echo "259f140eccd919b57d1faf5b2851a35ca077dd9993ca7cc5eb28d6d57b777866  $dmg" | shasum -a 256 -c -
+          mount="$RUNNER_TEMP/reaper-volume"
+          # Owner consent is limited to this pinned 7.86 image for AURIXON CI.
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_REPOSITORY" == high28hutaba/AURIXON ]]
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg" <<< 'Y'
+          trap 'hdiutil detach "$mount"' EXIT
+          ditto "$mount/REAPER.app" "$RUNNER_TEMP/REAPER.app"
+          python tests/mac_reaper.py "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER"
 
   windows:
     name: Windows x64
