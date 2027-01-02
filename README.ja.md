@@ -16,6 +16,18 @@ AURIXONはFutaba / HIGH28によるオープンソースのウェーブテーブ�
 | ライブラリー | AURIXONとLEGACYを切り替えられます。プリセットとウェーブテーブルは、現在の検索結果からサイコロで選べます。 |
 | テーマ | AdvancedのSkinに10種類のテーマを同梱しています。旧形式のコンテンツも対応形式から開けます。 |
 
+## 4.1の変更点
+
+**Factoryの分類**　更新案内から **Replace Factory** を選ぶと、ブラウザーのUserと同じ列にBASIC、BASS、KEYS、LEAD、PLUCKが表示されます。`factory/Presets/` の下に新しいフォルダーを作って音色を置くと、次回のライブラリー更新時に分類が増えます。旧パスのお気に入りは再登録が必要になることがあります。
+
+**Preset Randomizer**　プリセットメニューから開き、スタイルとスライダーを設定して **Roll** で生成します。今の音色をもとに変化させる場合は **Vary** を使い、残したい項目にチェックを入れます。SequenceとPercussionではスケールやドラムを選んで **+ Pool** を押すと、抽選対象を絞れます。Anyで解除できます。
+
+**KEEP** で候補を最大6つ残せます。クリックで呼び出し、右クリックで削除、**Export** でプリセットとして保存できます。パネル設定、圧縮した履歴、KEEPの候補はDAWプロジェクトに保存します。圧縮前に64 MiB以上になる大きな音色はExportで保存してください。
+
+音色生成と音声チェックには、GPLv3で公開された[korcankaraokcu氏のRandomizer 1.3.0](https://github.com/korcankaraokcu/vital-randomizer/tree/2475c0fcba5e27da367fb57d40093dfa6a080b07)のコードを移植しました。AURIXON内部で試聴と音量調整を行います。外部音源のインストールは不要です。
+
+**省メモリ化**　GranularとReverse Reverbの予備バッファをインスタンスごとに1個にまとめました。Windows x64の検証用ホストでVST3読み込み時のプライベートメモリが358.46 MiBから296.46 MiBになりました。[測定条件](docs/4.1-validation.md)
+
 ## 4.0の変更点
 
 3.xの画面とDAW接続を保ち、発音・エフェクト処理の一部をRustに移しました。エフェクトラックから **Limiter**、**Granular**、**Reverse Reverb**、**Allpass Phase** を追加できます。SoundFontブラウザーではプログラム名も検索できます。
@@ -40,7 +52,7 @@ Windows版のビルドについては [ビルド手順](docs/build-windows.md) �
 
 ## Factoryライブラリー
 
-セットアップはプリセット、ウェーブテーブル、LFOシェイプ、サンプルを `Documents/AURIXON/Factory` に配置します。更新チェックが有効な場合、起動時にGitHubの一覧と照合します。不足や差分があれば **Restore Factory content** から復元できます。この方法ではFactoryを置き換え、Userフォルダーを保持します。
+セットアップはプリセット、ウェーブテーブル、LFOシェイプ、サンプルを `Documents/AURIXON/Factory` に配置します。更新チェックが有効な場合、起動時にGitHubの一覧と照合します。不足や差分があれば **Replace Factory** から復元できます。この方法ではFactoryを置き換え、Userフォルダーを保持します。
 
 プリセットブラウザーで項目を中クリックすると、編集中の音色を切り替えずにC4を1秒間試聴できます。サンプラーの **POSITION** を0%にしてLFOを割り当て、ユニポーラで割り当て量を100%にすると、LFOの上りで先頭から末尾へ、下りで末尾から先頭へ再生します。波形には現在位置を表示します。照準アイコンはルート音の自動調律、波形アイコンはピッチを検出できる素材のフォルマント維持です。
 

@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel]
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 24
     steps:
@@ -35,7 +35,7 @@ jobs:
       - name: Extract the original universal distribution
         run: |
           uname -m
-          if [[ "$RUNNER_ARCH" != X64 ]]; then test "$(uname -m)" = arm64; fi
+          test "$(uname -m)" = arm64
           ditto -x -k AURIXON-4.1.0-*.zip extracted
           mkdir -p build-desktop
           mv extracted/AURIXON-4.1.0-* build-desktop/artifacts
