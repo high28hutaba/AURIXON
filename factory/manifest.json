@@ -266,6 +266,26 @@
       "sha256": "d12a87fee98ff69aaba2a866f15af14e8c9f90af0ee5634a994abf81e2c82ad5"
     },
     {
+      "path": "Presets/BASIC/Saw.aurixon",
+      "bytes": 537561,
+      "sha256": "7fa77ac38d3d0315a35b677155c3c1095c45c3dba41afb92391fd8ed3e10a994"
+    },
+    {
+      "path": "Presets/BASIC/Sine.aurixon",
+      "bytes": 537560,
+      "sha256": "efd8a62b142a694abdb7e43f059b315b7d0d542b2f51acc9fbc7763dc5c627d9"
+    },
+    {
+      "path": "Presets/BASIC/Square.aurixon",
+      "bytes": 537577,
+      "sha256": "ddc830e88245e55c5c54d6956bcee7ea37a06bd0c094ed9197ada778ddbe0885"
+    },
+    {
+      "path": "Presets/BASIC/Triangle.aurixon",
+      "bytes": 537579,
+      "sha256": "44df6816cbb34da97bdca959dfd5471fcbfae83389dcf8b7873016fe2e3a68d9"
+    },
+    {
       "path": "Presets/Recreations/Alan Walker -  Faded Chord.aurixon",
       "bytes": 537130,
       "sha256": "df12b2bd038587f3ff8bc4a18355ab4998b0d6392d23c4df861838282328b8fe"
@@ -314,26 +334,6 @@
       "path": "Presets/Recreations/MarshMallow - Alone bass.aurixon",
       "bytes": 6121625,
       "sha256": "a0b9918122efb6cf4221bc14628cc3a2f77dd48088b6d5a65a5a6cbee5e69986"
-    },
-    {
-      "path": "Presets/Recreations/Saw.aurixon",
-      "bytes": 537561,
-      "sha256": "7fa77ac38d3d0315a35b677155c3c1095c45c3dba41afb92391fd8ed3e10a994"
-    },
-    {
-      "path": "Presets/Recreations/Sine.aurixon",
-      "bytes": 537560,
-      "sha256": "efd8a62b142a694abdb7e43f059b315b7d0d542b2f51acc9fbc7763dc5c627d9"
-    },
-    {
-      "path": "Presets/Recreations/Square.aurixon",
-      "bytes": 537577,
-      "sha256": "ddc830e88245e55c5c54d6956bcee7ea37a06bd0c094ed9197ada778ddbe0885"
-    },
-    {
-      "path": "Presets/Recreations/Triangle.aurixon",
-      "bytes": 537579,
-      "sha256": "44df6816cbb34da97bdca959dfd5471fcbfae83389dcf8b7873016fe2e3a68d9"
     },
     {
       "path": "Samples/Acordion.wav",
