@@ -10,12 +10,20 @@ from reaper_fixture import check_render, write_project
 
 def main(binary):
     assert sys.platform == "darwin" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
-    # Portable mode keeps preferences next to this disposable REAPER.app.
+    # Native arm64 portable mode asks a blocking question about scanning
+    # system paths. Use the brand-new hosted account's normal plug-in scan.
     root = Path(binary).resolve().parents[3]
     assert root == Path(os.environ["RUNNER_TEMP"]).resolve()
-    config = root / "reaper.ini"
+    profile = root
+    if os.uname().machine == "arm64":
+        profile = Path.home() / "Library/Application Support/REAPER"
+        profile.mkdir(parents=True, exist_ok=True)
+        assert not (root / "reaper.ini").exists()
+    config = profile / "reaper.ini"
+    assert not config.exists()
     config.write_text("[reaper]\naudiowarn=0\nnewprojdo=0\nrenderclosewhendone=4\n"
-                      "vstpath64=" + str(Path.home() / "Library/Audio/Plug-Ins/VST3") + "\n")
+                      "vstpath64=" + str(Path.home() / "Library/Audio/Plug-Ins/VST3") + "\n"
+                      "vstpath_arm64=" + str(Path.home() / "Library/Audio/Plug-Ins/VST3") + "\n")
 
     class FirstRunAudioPrompt(Exception):
         pass
@@ -67,7 +75,7 @@ def main(binary):
     except (AssertionError, subprocess.SubprocessError, wave.Error, OSError, EOFError) as exc:
         failures.append(f"VST3 fixture: {exc!r}")
 
-    scripts = root / "Scripts"
+    scripts = profile / "Scripts"
     scripts.mkdir(exist_ok=True)
     startup = scripts / "__startup.lua"
     script = Path(__file__).with_name("mac_session.lua").read_text()
@@ -92,7 +100,7 @@ def main(binary):
         startup.unlink()
     session = log.read_text() if log.is_file() else "REAPER never reached the test script"
     print(session, flush=True)
-    for cache in root.glob("reaper-*plugins*.ini"):
+    for cache in profile.glob("reaper-*plugins*.ini"):
         for line in cache.read_text(errors="replace").splitlines():
             if "aurixon" in line.lower():
                 print(cache.name, line[:200])
