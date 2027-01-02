@@ -1,4 +1,4 @@
-name: Verify 4.0 release archive in macOS REAPER
+name: Verify 4.1 distribution on Apple Silicon
 on:
   push:
     branches: [build/aurixon-arm-qa]
@@ -12,24 +12,33 @@ jobs:
       matrix:
         os: [macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 24
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Wait for the signed Universal archive from the desktop build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in {1..48}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/53236630962/artifacts" --jq '.artifacts[].name' | grep -Fx AURIXON-macOS-Universal; then exit 0; fi
+            sleep 15
+          done
+          exit 1
       - uses: actions/download-artifact@v4
         with:
           name: AURIXON-macOS-Universal
-          run-id: 53160408369
+          run-id: 53236630962
           github-token: ${{ github.token }}
       - name: Extract the original universal distribution
         run: |
           uname -m
           test "$(uname -m)" = arm64
-          ditto -x -k AURIXON-4.0.0-*.zip extracted
+          ditto -x -k AURIXON-4.1.0-*.zip extracted
           mkdir -p build-desktop
-          mv extracted/AURIXON-4.0.0-* build-desktop/artifacts
+          mv extracted/AURIXON-4.1.0-* build-desktop/artifacts
           cd build-desktop/artifacts
           for file in AURIXON.app AURIXON.vst3 AURIXON.component; do
             codesign --verify --strict "$file"
@@ -52,6 +61,13 @@ jobs:
           done
           auval -v aumu Aurx Aurx | tee "$RUNNER_TEMP/au.log"
           grep -F 'AU VALIDATION SUCCEEDED' "$RUNNER_TEMP/au.log"
+      - name: Native arm64 host and real MIDI note rendering
+        run: |
+          python -c 'import platform; print(platform.machine()); assert platform.machine()=="arm64"'
+          python -m pip install pedalboard==0.9.26
+          python tests/desktop_vst3_smoke.py build-desktop/artifacts/AURIXON.vst3
+          python tests/desktop_vst3_smoke.py "$HOME/Library/Audio/Plug-Ins/Components/AURIXON.component"
+          build-desktop/artifacts/AURIXON.app/Contents/MacOS/AURIXON --test-roll Lead
       - name: Open, save and render both formats with REAPER on macOS
         if: ${{ !cancelled() && hashFiles('build-desktop/artifacts/AURIXON.vst3/Contents/MacOS/AURIXON') != '' }}
         shell: bash
@@ -81,6 +97,7 @@ jobs:
               sudo ditto "$RUNNER_TEMP/REAPER.app/Contents/Plugins/$module" "$rw/$module"
             done
           fi
+          lipo "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER" -verify_arch arm64
           python tests/mac_reaper.py "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER"
       - uses: actions/upload-artifact@v4
         if: failure()
