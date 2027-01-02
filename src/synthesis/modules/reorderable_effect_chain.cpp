@@ -32,6 +32,8 @@
 
 #include <array>
 #include <initializer_list>
+#include <atomic>
+#include "JuceHeader.h"
 
 namespace vital {
 
@@ -177,10 +179,78 @@ namespace vital {
       Value* color_keys_ = nullptr;
   };
 
+  // Audio borrows an exclusive buffer for one block. Only the loader and
+  // the shared maintenance thread allocate or free the 4 MiB histories.
+  class SpatialBuffers final : private juce::TimeSliceClient {
+    struct Service : juce::TimeSliceThread {
+      Service() : TimeSliceThread("AURIXON FX memory") { startThread(2); }
+      ~Service() { stopThread(-1); }
+    };
+    static constexpr int count = 2 * constants::kMaxEffectInstances;
+    std::atomic<AurixonStarin*> slots_[count] {};
+    std::atomic<AurixonStarin*> spare_ { nullptr };
+    std::atomic<unsigned> requested_ { 0 };
+    juce::SharedResourcePointer<Service> service_;
+    juce::CriticalSection allocator_;
+
+    void replenish() {
+      const juce::ScopedLock guard(allocator_);
+      if (!spare_.load())
+        spare_.store(aurixon_dsp_starin_create());
+    }
+
+    int useTimeSlice() override {
+      const unsigned mask = requested_.load();
+      for (int i = 0; i < count; ++i) {
+        if (!(mask & (1u << i)) && slots_[i].load()) {
+          auto* old = slots_[i].exchange(nullptr);
+          if (requested_.load() & (1u << i)) {
+            AurixonStarin* empty = nullptr;
+            if (slots_[i].compare_exchange_strong(empty, old))
+              continue;
+          }
+          aurixon_dsp_starin_destroy(old);
+        }
+      }
+      if (!spare_.load())
+        replenish();
+      return 15;
+    }
+    public:
+      SpatialBuffers() {
+        for (auto& slot : slots_) slot.store(nullptr);
+        replenish();
+        service_->addTimeSliceClient(this);
+      }
+      ~SpatialBuffers() {
+        service_->removeTimeSliceClient(this);
+        for (auto& slot : slots_) aurixon_dsp_starin_destroy(slot.load());
+        aurixon_dsp_starin_destroy(spare_.load());
+      }
+      void setMask(unsigned mask) { requested_.store(mask); }
+      void prepare(unsigned mask) {
+        requested_.store(mask);
+        for (int i = 0; i < count; ++i) {
+          if ((mask & (1u << i)) && !slots_[i].load()) {
+            auto* fresh = aurixon_dsp_starin_create();
+            AurixonStarin* empty = nullptr;
+            if (!slots_[i].compare_exchange_strong(empty, fresh))
+              aurixon_dsp_starin_destroy(fresh);
+          }
+        }
+      }
+      AurixonStarin* take(int i) {
+        auto* history = slots_[i].exchange(nullptr);
+        return history ? history : spare_.exchange(nullptr);
+      }
+      void put(int i, AurixonStarin* history) { slots_[i].store(history); }
+  };
+
   class RackSpatialModule : public SynthModule {
     public:
-      RackSpatialModule(int type, const Output* beats_per_second) :
-          SynthModule(0, 1), type_(type), beats_per_second_(beats_per_second) { }
+      RackSpatialModule(int type, const Output* beats_per_second, SpatialBuffers* buffers, int index) :
+          SynthModule(0, 1), type_(type), beats_per_second_(beats_per_second),
+          buffers_(buffers), index_(index) { }
 
       void init() override {
         if (type_ == constants::kAllpassPhase) {
@@ -188,7 +258,6 @@ namespace vital {
           createControls({ "allpassfx_frequency", "allpassfx_q", "allpassfx_intensity", "allpassfx_mix" });
         }
         else {
-          starin_.reset(aurixon_dsp_starin_create());
           if (type_ == constants::kGranular)
             createControls({ "grainfx_mix", "grainfx_grain", "grainfx_rate",
                              "grainfx_spray", "grainfx_scatter", "grainfx_stereo" });
@@ -208,8 +277,7 @@ namespace vital {
       void hardReset() override {
         if (allpass_)
           aurixon_dsp_allpass_reset(allpass_.get());
-        if (starin_)
-          aurixon_dsp_starin_reset(starin_.get());
+        reset_pending_ = true;
       }
 
       void processWithInput(const poly_float* audio, int frames) override {
@@ -242,7 +310,19 @@ namespace vital {
           settings.reverse_length = int(std::round(control(3)));
           settings.room_size = control(4);
         }
-        aurixon_dsp_starin_process(starin_.get(), input, out, frames, poly_float::kSize, settings);
+        auto* history = buffers_->take(index_);
+        if (!history) {
+          // Simultaneous host insertions can exhaust the reserve briefly.
+          std::copy_n(audio, frames, output()->buffer);
+          reset_pending_ = true;
+          return;
+        }
+        if (reset_pending_) {
+          aurixon_dsp_starin_reset(history);
+          reset_pending_ = false;
+        }
+        aurixon_dsp_starin_process(history, input, out, frames, poly_float::kSize, settings);
+        buffers_->put(index_, history);
       }
 
     private:
@@ -257,8 +337,9 @@ namespace vital {
       const int type_;
       const Output* beats_per_second_;
       std::array<Output*, 6> controls_ {};
-      std::unique_ptr<AurixonStarin, decltype(&aurixon_dsp_starin_destroy)>
-          starin_ { nullptr, aurixon_dsp_starin_destroy };
+      SpatialBuffers* buffers_;
+      int index_;
+      bool reset_pending_ = true;
       std::unique_ptr<AurixonAllpassPhase, decltype(&aurixon_dsp_allpass_destroy)>
           allpass_ { nullptr, aurixon_dsp_allpass_destroy };
   };
@@ -272,7 +353,8 @@ namespace vital {
   }
 
   ReorderableEffectChain::ReorderableEffectChain(const Output* beats_per_second, const Output* keytrack) :
-      vital::SynthModule(kNumInputs, 1), beats_per_second_(beats_per_second), keytrack_(keytrack) {
+      vital::SynthModule(kNumInputs, 1), beats_per_second_(beats_per_second), keytrack_(keytrack),
+      spatial_buffers_(std::make_shared<SpatialBuffers>()) {
     for (int instance = 0; instance < constants::kMaxEffectInstances; ++instance)
       equalizer_memory_[instance] = nullptr;
 
@@ -333,10 +415,30 @@ namespace vital {
       case constants::kGranular:
       case constants::kReverseReverb:
       case constants::kAllpassPhase:
-        return new RackSpatialModule(index, beats_per_second_);
+        return new RackSpatialModule(index, beats_per_second_, spatial_buffers_.get(),
+          instance * 2 + (index == constants::kReverseReverb));
       default:
         return nullptr;
     }
+  }
+
+  static unsigned spatialMask(const float* slots, int count) {
+    unsigned mask = 0;
+    for (int i = 0; i < count; ++i) {
+      if (!(slots[i] > 0 && slots[i] <= constants::kMaxEffectSlots)) continue;
+      const int id = int(slots[i]);
+      const int type = constants::effectSlotType(id);
+      if (type == constants::kGranular || type == constants::kReverseReverb)
+        mask |= 1u << (2 * constants::effectSlotInstance(id) + (type == constants::kReverseReverb));
+    }
+    return mask;
+  }
+
+  void ReorderableEffectChain::prepareSpatialBuffers() {
+    float slots[constants::kMaxEffectSlots];
+    for (int i = 0; i < constants::kMaxEffectSlots; ++i)
+      slots[i] = chain_slots_[i]->value();
+    spatial_buffers_->prepare(spatialMask(slots, constants::kMaxEffectSlots));
   }
 
   void ReorderableEffectChain::process(int num_samples) {
@@ -351,6 +453,7 @@ namespace vital {
       slots[i] = chain_slots_[i]->value();
 
     poly_float* output_buffer = output()->buffer;
+    if (count) spatial_buffers_->setMask(spatialMask(slots, count));
     aurixon_effect_chain(slots, count, this,
       [](void* context, std::size_t slot, const float* input, std::int32_t frames) -> const float* {
         auto* chain = static_cast<ReorderableEffectChain*>(context);

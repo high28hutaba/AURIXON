@@ -33,9 +33,9 @@
     <key>CFBundleSignature</key>
     <string>????</string>
     <key>CFBundleShortVersionString</key>
-    <string>4.0.0</string>
+    <string>4.1.0</string>
     <key>CFBundleVersion</key>
-    <string>4.0.0</string>
+    <string>4.1.0</string>
     <key>NSHumanReadableCopyright</key>
     <string>Matt Tytel</string>
     <key>NSHighResolutionCapable</key>
@@ -56,7 +56,7 @@
         <key>subtype</key>
         <string>Vial</string>
         <key>version</key>
-        <integer>65542</integer>
+        <integer>262400</integer>
         <key>resourceUsage</key>
         <dict>
           <key>network.client</key>

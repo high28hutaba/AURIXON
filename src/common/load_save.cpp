@@ -1116,6 +1116,7 @@ bool LoadSave::jsonToState(SynthBase* synth, std::map<std::string, String>& save
   const json& lfos = settings["lfos"];
 
   loadControls(synth, settings);
+  synth->getEngine()->prepareSpatialBuffers();
   loadModulations(synth, modulations);
   loadSample(synth, sample);
   auto load_soundfont = [&](const json& soundfont, int index) {
@@ -1974,7 +1975,25 @@ std::vector<File> LoadSave::getLibraryDirectories(const String& category, bool v
 }
 
 std::vector<File> LoadSave::getPresetDirectories() {
-  return getDirectories(kPresetFolderName);
+  auto roots = getDirectories(kPresetFolderName);
+  std::vector<File> banks;
+  const auto factory = getDataDirectory().getChildFile("Factory").getChildFile(kPresetFolderName);
+  for (const auto& root : roots) {
+    if (root == factory) {
+      Array<File> categories;
+      root.findChildFiles(categories, File::findDirectories, false);
+      for (const auto& category : categories) {
+        if (!category.isHidden() && !category.isSymbolicLink() &&
+            category.getNumberOfChildFiles(File::findFiles, vital::kPresetExtensionsList) > 0)
+          banks.push_back(category);
+      }
+      // Retain the original bank on installations with uncategorised files.
+      if (!categories.isEmpty() && root.getNumberOfChildFiles(File::findFiles, vital::kPresetExtensionsList) == 0)
+        continue;
+    }
+    banks.push_back(root);
+  }
+  return banks;
 }
 
 std::vector<File> LoadSave::getLegacyPresetDirectories() {
@@ -2066,7 +2085,7 @@ void LoadSave::getAllFilesOfTypeInDirectories(Array<File>& files, const String& 
 }
 
 void LoadSave::getAllPresets(Array<File>& presets) {
-  getAllFilesOfTypeInDirectories(presets, vital::kPresetExtensionsList, getPresetDirectories());
+  getAllFilesOfTypeInDirectories(presets, vital::kPresetExtensionsList, getDirectories(kPresetFolderName));
 }
 
 void LoadSave::getAllLegacyPresets(Array<File>& presets) {

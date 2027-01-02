@@ -74,7 +74,9 @@ else()
     target_compile_definitions(aurixon_config INTERFACE LINUX=1)
 endif()
 
+set_source_files_properties(src/common/preset_randomizer.cpp PROPERTIES COMPILE_OPTIONS "-std=c++17")
 add_library(aurixon_shared OBJECT
+    src/common/preset_randomizer.cpp
     src/unity_build/common.cpp
     src/unity_build/interface_editor_components.cpp
     src/unity_build/interface_editor_sections.cpp

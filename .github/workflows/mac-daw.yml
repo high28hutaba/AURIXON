@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15]
+        os: [macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
@@ -25,6 +25,7 @@ jobs:
           github-token: ${{ github.token }}
       - name: Extract the original universal distribution
         run: |
+          uname -m
           test "$(uname -m)" = arm64
           ditto -x -k AURIXON-4.0.0-*.zip extracted
           mkdir -p build-desktop

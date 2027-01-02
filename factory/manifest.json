@@ -266,54 +266,74 @@
       "sha256": "d12a87fee98ff69aaba2a866f15af14e8c9f90af0ee5634a994abf81e2c82ad5"
     },
     {
-      "path": "Presets/Alan Walker -  Faded Chord.aurixon",
+      "path": "Presets/BASIC/Saw.aurixon",
+      "bytes": 537561,
+      "sha256": "7fa77ac38d3d0315a35b677155c3c1095c45c3dba41afb92391fd8ed3e10a994"
+    },
+    {
+      "path": "Presets/BASIC/Sine.aurixon",
+      "bytes": 537560,
+      "sha256": "efd8a62b142a694abdb7e43f059b315b7d0d542b2f51acc9fbc7763dc5c627d9"
+    },
+    {
+      "path": "Presets/BASIC/Square.aurixon",
+      "bytes": 537577,
+      "sha256": "ddc830e88245e55c5c54d6956bcee7ea37a06bd0c094ed9197ada778ddbe0885"
+    },
+    {
+      "path": "Presets/BASIC/Triangle.aurixon",
+      "bytes": 537579,
+      "sha256": "44df6816cbb34da97bdca959dfd5471fcbfae83389dcf8b7873016fe2e3a68d9"
+    },
+    {
+      "path": "Presets/BASS/MarshMallow - Alone bass.aurixon",
+      "bytes": 6121625,
+      "sha256": "a0b9918122efb6cf4221bc14628cc3a2f77dd48088b6d5a65a5a6cbee5e69986"
+    },
+    {
+      "path": "Presets/KEYS/Alan Walker -  Faded Chord.aurixon",
       "bytes": 537130,
       "sha256": "df12b2bd038587f3ff8bc4a18355ab4998b0d6392d23c4df861838282328b8fe"
     },
     {
-      "path": "Presets/Alan Walker - Faded LEAD.aurixon",
+      "path": "Presets/LEAD/Alan Walker - Faded LEAD.aurixon",
       "bytes": 537222,
       "sha256": "b3c52a2849661c7add1d943f8e20894562402ab420b9a2c66741c79c321727be"
     },
     {
-      "path": "Presets/Alan Walker - Soul Lead Pluck.aurixon",
-      "bytes": 460607,
-      "sha256": "ab8e4a6b87bc4eee9ca94c14e32b36d2601b00788fe7d4715b6578093d592823"
-    },
-    {
-      "path": "Presets/Alan Walker - Soul Lead.aurixon",
+      "path": "Presets/LEAD/Alan Walker - Soul Lead.aurixon",
       "bytes": 767592,
       "sha256": "549b07c6da70ed6c7254607422bb1c2c9cc3e0ecb1856612e81d7001c85beaef"
     },
     {
-      "path": "Presets/Avicii - Levels LEAD.aurixon",
+      "path": "Presets/LEAD/Avicii - Levels LEAD.aurixon",
       "bytes": 2958690,
       "sha256": "de0d44631956ae3eecbb9aca1616c2c7db4d9c63eaaf7403506d59a0ecf41571"
     },
     {
-      "path": "Presets/Better off alone.aurixon",
+      "path": "Presets/LEAD/Better off alone.aurixon",
       "bytes": 537084,
       "sha256": "9e556314dd74413643f5551393526a1a2ca7b9769759670178fd2f703e7a50c7"
     },
     {
-      "path": "Presets/Garrix matrix - Animal fire lead.aurixon",
+      "path": "Presets/LEAD/Garrix matrix - Animal fire lead.aurixon",
       "bytes": 460506,
       "sha256": "b1e7f5d730d2c33b286de2106f83a6775cbe126e1eac19c94c7e3f551c482f3c"
     },
     {
-      "path": "Presets/Garrix matrix - Animal pluck.aurixon",
+      "path": "Presets/LEAD/Garrix matrix - Animal.aurixon",
+      "bytes": 1748438,
+      "sha256": "55ba82481fa453039bdcbae0443a453d15ebb350ede760aa39aaa2e7ee5e383c"
+    },
+    {
+      "path": "Presets/PLUCK/Alan Walker - Soul Lead Pluck.aurixon",
+      "bytes": 460607,
+      "sha256": "ab8e4a6b87bc4eee9ca94c14e32b36d2601b00788fe7d4715b6578093d592823"
+    },
+    {
+      "path": "Presets/PLUCK/Garrix matrix - Animal pluck.aurixon",
       "bytes": 3135323,
       "sha256": "d4b8fc3b90e50790ef392d80b0479f3ced0e2a2e8c8bbf35be893dcbe0144227"
-    },
-    {
-      "path": "Presets/Garrix matrix - Animal.aurixon",
-      "bytes": 1747789,
-      "sha256": "0883fa69eae01f5b7289e16ee02a192eb46b4c97d9a2a73b021a8dce660ec208"
-    },
-    {
-      "path": "Presets/MarshMallow - Alone bass.aurixon",
-      "bytes": 6121625,
-      "sha256": "a0b9918122efb6cf4221bc14628cc3a2f77dd48088b6d5a65a5a6cbee5e69986"
     },
     {
       "path": "Samples/Acordion.wav",

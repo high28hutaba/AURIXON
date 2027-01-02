@@ -1717,7 +1717,9 @@ void PresetMenu::refreshLibrary(bool legacy) {
       Array<File> files;
       folder.findChildFiles(files, File::findFiles, true, vital::kPresetExtensionsList);
       contents->folders.add(folder);
-      contents->all.addArray(files);
+      if (legacy || folder.getParentDirectory() != LoadSave::getDataDirectory().getChildFile("Factory/Presets") ||
+          !folder.getParentDirectory().getNumberOfChildFiles(File::findFiles, vital::kPresetExtensionsList))
+        contents->all.addArray(files);
       contents->by_folder.emplace(folder.getFullPathName(), std::move(files));
     }
     {

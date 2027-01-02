@@ -96,7 +96,6 @@ class SynthBase : public MidiManager::Listener {
     bool saveToFile(File preset);
     json captureRandomizerPreset() { return saveToJson(); }
     bool applyRandomizerPreset(const json& state);
-    bool checkRandomizerPreset(const json& state);
     bool saveToActiveFile();
     void clearActiveFile() { active_file_ = File(); }
     File getActiveFile() { return active_file_; }

@@ -23,6 +23,7 @@
 namespace vital {
 
   class StereoMemory;
+  class SpatialBuffers;
 
   // Holds every effect instance the rack can use. The chain itself is an ordered
   // list of slots stored in the effect_slot_N controls; a slot holds one instance
@@ -38,6 +39,7 @@ namespace vital {
 
       ReorderableEffectChain(const Output* beats_per_second, const Output* keytrack);
 
+      void prepareSpatialBuffers();
       virtual void process(int num_samples) override;
       virtual void hardReset() override;
       virtual void processWithInput(const poly_float* audio_in, int num_samples) override;
@@ -66,6 +68,7 @@ namespace vital {
       Value* chain_slots_[constants::kMaxEffectSlots];
       Value* chain_mix_;
       Value* chain_bypass_;
+      std::shared_ptr<SpatialBuffers> spatial_buffers_;
       double transport_seconds_ = 0.0;
 
       JUCE_LEAK_DETECTOR(ReorderableEffectChain)

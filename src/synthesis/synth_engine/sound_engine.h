@@ -76,6 +76,7 @@ namespace vital {
       void enableModSource(const std::string& source);
       void disableModSource(const std::string& source);
       bool isModSourceEnabled(const std::string& source);
+      void prepareSpatialBuffers();
       const StereoMemory* getEqualizerMemory(int instance = 0);
 
       void setBpm(mono_float bpm);

@@ -764,6 +764,8 @@ namespace vital {
     return getModulationSource(source)->owner->enabled();
   }
 
+  void SoundEngine::prepareSpatialBuffers() { effect_chain_->prepareSpatialBuffers(); }
+
   const StereoMemory* SoundEngine::getEqualizerMemory(int instance) {
     return effect_chain_->getEqualizerMemory(instance);
   }

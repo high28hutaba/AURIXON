@@ -38,19 +38,23 @@ namespace {
         title_.setText("Preset Randomizer", dontSendNotification);
         title_.setFont(Font(20.0f));
         title_.setColour(Label::textColourId, text_);
-        for (int i = 0; i < preset_randomizer::kNumStyles; ++i)
-          style_.addItem(preset_randomizer::kStyleNames[i], i + 1);
-        style_.setSelectedId(preset_randomizer::kLead + 1, dontSendNotification);
-        style_.onChange = [this] { updateControls(); };
+        int id = 1;
+        for (auto& name : preset_randomizer::styles())
+          style_.addItem(String::fromUTF8(name.c_str()), id++);
+        style_.setSelectedId(2, dontSendNotification);
+        style_.onChange = [this] { styleDefaults(); updateControls(); };
         style_.setTooltip("Sound style used by Roll");
         addAndMakeVisible(style_);
-        int drum_id = 1;
-        for (const auto& drum : preset_randomizer::kDrumProfiles)
-          drum_.addItem(drum.name, drum_id++);
+        drum_.addItem("Any drum",1);
+        id = 2;
+        for (auto& name : preset_randomizer::drumsList())
+          drum_.addItem(String::fromUTF8(name.c_str()),id++);
         drum_.setSelectedId(1, dontSendNotification);
         drum_.setTooltip("Percussion instrument");
         addChildComponent(drum_);
-        scale_.addItemList({ "Triad", "Major", "Minor", "Pentatonic" }, 1);
+        scale_.addItem("Any scale",1);
+        for (auto& scale : preset_randomizer::scales())
+          scale_.addItem(String::fromUTF8(scale.first.c_str()),scale.second+2);
         scale_.setSelectedId(1, dontSendNotification);
         scale_.setTooltip("Pitch intervals used by Sequence");
         addChildComponent(scale_);
@@ -84,7 +88,8 @@ namespace {
           addAndMakeVisible(slider);
         }
         for (size_t i = 0; i < locks_.size(); ++i) {
-          locks_[i].setButtonText(preset_randomizer::kSectionNames[i]);
+          static const char* sections[] = {"OSC", "Filter", "ENV", "LFO", "FX", "Matrix", "Global"};
+          locks_[i].setButtonText(sections[i]);
           locks_[i].setColour(ToggleButton::textColourId, text_);
           locks_[i].setColour(ToggleButton::tickColourId, accent_);
           locks_[i].setTooltip("Keep this section's settings when generating a preset");
@@ -106,7 +111,8 @@ namespace {
         status_.setColour(Label::textColourId, text_.withMultipliedAlpha(0.72f));
         status_.setJustificationType(Justification::centredLeft);
         addAndMakeVisible(status_);
-        setSize(510, 376);
+        setSize(590, 376);
+        styleDefaults();
         updateControls();
       }
 
@@ -156,10 +162,15 @@ namespace {
       }
 
     private:
+      void styleDefaults() {
+        const auto values = preset_randomizer::defaults(style_.getText().toStdString());
+        for (size_t i=0; i<values.size(); ++i)
+          sliders_[i].setValue(values[i], dontSendNotification);
+      }
       void updateControls() {
-        const int style = style_.getSelectedId() - 1;
-        drum_.setVisible(style == preset_randomizer::kPercussion);
-        scale_.setVisible(style == preset_randomizer::kSequence);
+        const auto style = style_.getText();
+        drum_.setVisible(style == "Percussion");
+        scale_.setVisible(style == "Sequence");
         const bool editable = !busy_ && std::any_of(locks_.begin(), locks_.end(),
             [](const ToggleButton& lock) { return !lock.getToggleState(); });
         roll_.setEnabled(editable);
@@ -184,9 +195,9 @@ namespace {
           return;
         }
         preset_randomizer::Options options;
-        options.style = style_.getSelectedId() - 1;
-        options.drum = drum_.getSelectedId() - 1;
-        options.scale = scale_.getSelectedId() - 1;
+        options.style = style_.getText().toStdString();
+        options.drum = options.style == "Percussion" ? drum_.getSelectedId() - 2 : -1;
+        options.scale = options.style == "Sequence" ? scale_.getSelectedId() - 2 : -1;
         options.bright = sliders_[0].getValue();
         options.motion = sliders_[1].getValue();
         options.dirt = sliders_[2].getValue();
@@ -209,32 +220,24 @@ namespace {
         worker_.addJob([this, panel, current = std::move(current), options, vary, seed] {
           json chosen;
           uint32_t accepted_seed = seed;
+          std::string reason;
           try {
-            if (!screen_)
-              screen_ = std::make_unique<HeadlessSynth>(false);
-            for (uint32_t attempt = 0; attempt < 5 && !cancelled_.load(); ++attempt) {
-              json candidate = preset_randomizer::generate(current, options, vary, seed + attempt);
-              if (screen_->checkRandomizerPreset(candidate)) {
-                chosen = std::move(candidate);
-                accepted_seed = seed + attempt;
-                break;
-              }
-            }
+            chosen = preset_randomizer::roll(current,options,vary,accepted_seed,cancelled_,reason);
           }
-          catch (const json::exception&) { }
+          catch (const std::exception& e) { reason = e.what(); }
           if (!cancelled_.load()) {
-            MessageManager::callAsync([panel, chosen = std::move(chosen), accepted_seed]() mutable {
+            MessageManager::callAsync([panel, chosen = std::move(chosen), accepted_seed, reason]() mutable {
               if (auto* target = panel.getComponent())
-                target->finish(std::move(chosen), accepted_seed);
+                target->finish(std::move(chosen), accepted_seed, reason);
             });
           }
         });
       }
 
-      void finish(json state, uint32_t accepted_seed) {
+      void finish(json state, uint32_t accepted_seed, const std::string& reason) {
         busy_ = false;
         if (state.is_null()) {
-          status_.setText("No playable result. Try different settings or unlock a section.", dontSendNotification);
+          status_.setText("Try again: " + String::fromUTF8(reason.c_str()).substring(0,74), dontSendNotification);
         } else {
           history_.resize(history_position_ + 1);
           history_.push_back(std::move(state));
@@ -260,7 +263,6 @@ namespace {
       std::vector<json> history_;
       int history_position_ = 0;
       bool busy_ = false;
-      std::unique_ptr<HeadlessSynth> screen_;
       std::atomic<bool> cancelled_ { false };
       ThreadPool worker_ { 1 };
   };

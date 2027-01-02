@@ -7,7 +7,7 @@ import wave
 
 
 def write_project(directory):
-    doc = json.loads((Path(__file__).resolve().parents[1] / "factory/Presets/Sine.aurixon").read_bytes())
+    doc = json.loads((Path(__file__).resolve().parents[1] / "factory/Presets/BASIC/Sine.aurixon").read_bytes())
     doc["settings"].update(osc_1_transpose=12, osc_1_random_phase=0, env_1_release=0.1)
     # REAPER 7.86 stereo instrument block, followed by 3.x component state
     # and an empty VST3 controller. Do not copy personal RPPs into CI.

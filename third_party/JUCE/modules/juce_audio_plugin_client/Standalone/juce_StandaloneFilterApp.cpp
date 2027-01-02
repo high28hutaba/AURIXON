@@ -103,6 +103,13 @@ public:
        #if JUCE_WINDOWS || AURIXON_PORTABLE_FACTORY
         StringArray arguments;
         arguments.addTokens (commandLine, true);
+        if (arguments.size() == 2 && arguments[0] == "--test-roll")
+        {
+            extern bool testAurixonRoll (const String&);
+            setApplicationReturnValue (testAurixonRoll (arguments[1].unquoted()) ? 0 : 1);
+            quit();
+            return;
+        }
         if (arguments.size() == 2 &&
             (arguments[0] == "--install-factory" || arguments[0] == "--install-factory-archive"))
         {
