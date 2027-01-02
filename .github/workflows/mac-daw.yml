@@ -7,7 +7,11 @@ permissions:
   contents: read
 jobs:
   verify:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -28,12 +32,26 @@ jobs:
           for file in AURIXON.app AURIXON.vst3 AURIXON.component; do
             codesign --verify --strict "$file"
           done
-          sudo ditto AURIXON.component /Library/Audio/Plug-Ins/Components/AURIXON.component
+          auval -a > /dev/null || true
+          if [[ $(uname -m) = arm64 ]]; then
+            mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+            ditto AURIXON.component "$HOME/Library/Audio/Plug-Ins/Components/AURIXON.component"
+          else
+            sudo mkdir -p /Library/Audio/Plug-Ins/Components
+            sudo ditto AURIXON.component /Library/Audio/Plug-Ins/Components/AURIXON.component
+          fi
+      - name: Validate archived AU
+        run: |
           pkill -TERM -x -u "$(id -u)" AudioComponentRegistrar || true
-          sleep 3
+          for attempt in {1..10}; do
+            sleep 2
+            auval -a > "$RUNNER_TEMP/inventory"
+            if grep -i AURIXON "$RUNNER_TEMP/inventory"; then break; fi
+          done
           auval -v aumu Aurx Aurx | tee "$RUNNER_TEMP/au.log"
           grep -F 'AU VALIDATION SUCCEEDED' "$RUNNER_TEMP/au.log"
       - name: Open, save and render both formats with REAPER on macOS
+        if: ${{ !cancelled() && hashFiles('build-desktop/artifacts/AURIXON.vst3/Contents/MacOS/AURIXON') != '' }}
         shell: bash
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
