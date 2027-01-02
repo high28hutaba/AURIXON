@@ -208,6 +208,11 @@ void SynthPlugin::parameterChanged(std::string name, vital::mono_float value) {
 void SynthPlugin::getStateInformation(MemoryBlock& dest_data) {
   json data = LoadSave::stateToJson(this, getCallbackLock());
   data["tuning"] = getTuning()->stateToJson();
+  {
+    const auto session = rollSession();
+    const ScopedLock guard(session->lock);
+    if (session->state.is_object()) data["aurixon_randomizer"] = session->state;
+  }
 
   String data_string = data.dump();
   MemoryOutputStream stream;
@@ -222,7 +227,17 @@ void SynthPlugin::setStateInformation(const void* data, int size_in_bytes) {
   pauseProcessing(true);
   try {
     json json_data = json::parse(data_string.toStdString());
+    auto session = rollSession();
+    json panel;
+    if (json_data.count("aurixon_randomizer")) {
+      panel = std::move(json_data["aurixon_randomizer"]);
+      json_data.erase("aurixon_randomizer");
+    }
     LoadSave::jsonToState(this, save_info_, json_data);
+    {
+      const ScopedLock guard(session->lock);
+      session->state = std::move(panel);
+    }
 
     if (json_data.count("tuning"))
       getTuning()->jsonToState(json_data["tuning"]);

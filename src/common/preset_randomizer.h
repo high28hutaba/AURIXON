@@ -6,7 +6,7 @@ namespace preset_randomizer {
   enum { kNumSections = 7 };
   struct Options {
     std::string style;
-    int drum = -1, scale = -1;
+    std::vector<int> drums, scales;
     float bright, motion, dirt, space, complexity, variation;
     std::array<bool,kNumSections> locked {};
   };

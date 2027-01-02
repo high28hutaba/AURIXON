@@ -94,6 +94,12 @@ class SynthBase : public MidiManager::Listener {
     void renderAudioToFile(File file, float seconds, float bpm, std::vector<int> notes, bool render_images);
     void renderAudioForResynthesis(float* data, int samples, int note);
     bool saveToFile(File preset);
+    // Store the panel state once per synth. Sessions don't travel into exported presets.
+    struct RollSession {
+      juce::CriticalSection lock;
+      json state;
+    };
+    std::shared_ptr<RollSession> rollSession() { return roll_session_; }
     json captureRandomizerPreset() { return saveToJson(); }
     bool applyRandomizerPreset(const json& state);
     bool saveToActiveFile();
@@ -199,6 +205,7 @@ class SynthBase : public MidiManager::Listener {
     bool expired_;
 
     std::unique_ptr<ThreadPool> preview_worker_;
+    std::shared_ptr<RollSession> roll_session_ = std::make_shared<RollSession>();
     std::atomic<unsigned int> preview_generation_ { 0 };
     SpinLock preview_lock_;
     std::unique_ptr<AudioBuffer<float>> pending_preview_;

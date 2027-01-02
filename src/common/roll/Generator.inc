@@ -3010,7 +3010,7 @@ namespace gen
 
         if (! isReady())
         {
-            result.error = "the init patch has not been read from Vital yet";
+            result.error = "init preset not available";
             return result;
         }
 

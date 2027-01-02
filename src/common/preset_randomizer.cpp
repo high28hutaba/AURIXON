@@ -88,14 +88,13 @@ namespace preset_randomizer {
             const std::atomic<bool>& cancelled, std::string& reason) {
     RollHost host;
     gen::Generator generator;
-    generator.setInitPreset(host.captureRandomizerPreset());
+    const auto init = host.captureRandomizerPreset();
+    generator.setInitPreset(init);
     gen::Request r;
     r.style = o.style;
     r.sliders = { {"bright",o.bright}, {"move",o.motion}, {"dirt",o.dirt},
                   {"space",o.space}, {"complexity",o.complexity} };
-    r.scale = o.scale;
-    r.drumKind = o.drum;
-    r.keepFrom = &current;
+    if (current.is_object()) r.keepFrom = &current;
     r.name = "AURIXON " + o.style;
     if (vary) {
       r.base = &current;
@@ -106,6 +105,12 @@ namespace preset_randomizer {
       if (o.locked[i]) r.locks.insert(schema::Section(i));
     for (int attempt=0; attempt<8 && !cancelled.load(); ++attempt) {
       r.seed = seed + attempt;
+      std::mt19937 rng(r.seed);
+      auto draw = [&](const std::vector<int>& choices) {
+        return choices.empty() ? -1 : choices[rng() % choices.size()];
+      };
+      r.scale = draw(o.scales);
+      r.drumKind = draw(o.drums);
       auto result = generator.roll(r);
       if (!result.ok) { reason = result.error; continue; }
       auto& settings = result.preset["settings"];
@@ -115,7 +120,18 @@ namespace preset_randomizer {
         for (int i=0; i<vital::constants::kMaxEffectSlots; ++i)
           settings.erase(vital::constants::effectSlotControlName(i));
       }
-      if (!vary && !r.locks.count(schema::Section::osc)) settings["voice_rack_slots"] = 0;
+      if (!vary && !r.locks.count(schema::Section::osc)) {
+        settings["voice_rack_slots"] = 0;
+        // The generator creates three tables. Clear any edits in OSC4/5 too.
+        auto& tables = settings["wavetables"];
+        const auto& initial = init.at("settings").at("wavetables");
+        while (tables.size() < initial.size()) tables.push_back(initial.at(tables.size()));
+      }
+      if (!r.locks.empty() && current.is_object() && current.count("settings")) {
+        const auto& old = current.at("settings");
+        const auto locked = gen::Generator::lockedPart(r.locks,old);
+        for (auto it = locked.begin(); it != locked.end(); ++it) settings[it.key()] = it.value();
+      }
       audition::Measurement measurement;
       const auto verdict = screen::judge(host,48000,512,result,o.style,o.complexity,measurement);
       if (verdict.passed) { seed = result.seed; return std::move(result.preset); }

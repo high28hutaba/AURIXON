@@ -120,7 +120,7 @@ namespace schema
 
     const std::vector<std::string>& blobNames()
     {
-        static const std::vector<std::string> names = { "wavetables", "sample", "lfos" };
+        static const std::vector<std::string> names = { "wavetables", "sample", "lfos", "additional_samples", "soundfont", "additional_soundfonts" };
         return names;
     }
 
@@ -128,7 +128,8 @@ namespace schema
     {
         if (blob == "lfos")
             return Section::lfo;
-        if (blob == "wavetables" || blob == "sample")
+        if (blob == "wavetables" || blob == "sample" || blob == "additional_samples"
+            || blob == "soundfont" || blob == "additional_soundfonts")
             return Section::osc;
         return Section::excluded;
     }

@@ -30,9 +30,9 @@
 namespace {
   class RandomizerPanel : public Component {
     public:
-      RandomizerPanel(std::function<json()> capture, std::function<void(const json&)> apply,
+      RandomizerPanel(std::shared_ptr<SynthBase::RollSession> session, std::function<json()> capture, std::function<void(const json&)> apply,
                       std::function<void()> save, Colour background, Colour text, Colour accent)
-          : capture_(std::move(capture)), apply_(std::move(apply)), background_(background),
+          : session_(std::move(session)), capture_(std::move(capture)), apply_(std::move(apply)), background_(background),
             text_(text), accent_(accent) {
         addAndMakeVisible(title_);
         title_.setText("Preset Randomizer", dontSendNotification);
@@ -42,7 +42,7 @@ namespace {
         for (auto& name : preset_randomizer::styles())
           style_.addItem(String::fromUTF8(name.c_str()), id++);
         style_.setSelectedId(2, dontSendNotification);
-        style_.onChange = [this] { styleDefaults(); updateControls(); };
+        style_.onChange = [this] { styleDefaults(); updateControls(); persist(); };
         style_.setTooltip("Sound style used by Roll");
         addAndMakeVisible(style_);
         drum_.addItem("Any drum",1);
@@ -58,6 +58,16 @@ namespace {
         scale_.setSelectedId(1, dontSendNotification);
         scale_.setTooltip("Pitch intervals used by Sequence");
         addChildComponent(scale_);
+        addChildComponent(pool_);
+        pool_.setTooltip("Add or remove the selected drum or scale from the roll pool. Choose Any to clear.");
+        pool_.onClick = [this] {
+          auto& group = drum_.isVisible() ? drums_ : scales_;
+          const int item = (drum_.isVisible() ? drum_ : scale_).getSelectedId()-2;
+          if (item < 0) group.clear();
+          else if (!group.erase(item)) group.insert(item);
+          updateControls();
+          persist();
+        };
 
         addAndMakeVisible(seed_label_);
         seed_label_.setText("Seed", dontSendNotification);
@@ -93,10 +103,10 @@ namespace {
           locks_[i].setColour(ToggleButton::textColourId, text_);
           locks_[i].setColour(ToggleButton::tickColourId, accent_);
           locks_[i].setTooltip("Keep this section's settings when generating a preset");
-          locks_[i].onClick = [this] { updateControls(); };
+          locks_[i].onClick = [this] { updateControls(); persist(); };
           addAndMakeVisible(locks_[i]);
         }
-        for (TextButton* button : { &previous_, &next_, &keep_, &vary_, &roll_ }) {
+        for (TextButton* button : { &previous_, &next_, &keep_, &export_, &vary_, &roll_ }) {
           button->setColour(TextButton::buttonColourId, background_.contrasting(0.13f));
           button->setColour(TextButton::textColourOffId, text_);
           addAndMakeVisible(*button);
@@ -105,20 +115,71 @@ namespace {
         roll_.setColour(TextButton::textColourOffId, accent_.contrasting());
         previous_.onClick = [this] { recall(-1); };
         next_.onClick = [this] { recall(1); };
-        keep_.onClick = std::move(save);
+        export_.onClick = std::move(save);
+        keep_.onClick = [this] {
+          const auto state = capture_();
+          if (state.is_null()) return;
+          if (state.dump().size() >= 64u*1024*1024) {
+            status_.setText("Large preset. Use Export to save it.",dontSendNotification);
+            return;
+          }
+          const auto data = pack(state);
+          auto i = std::find(kept_.begin(),kept_.end(),data);
+          if (i != kept_.end()) kept_.erase(i);
+          else {
+            if (kept_.size() >= buttons_.size()) {
+              status_.setText("Kept row full. Right-click a slot to remove it.",dontSendNotification);
+              return;
+            }
+            kept_.push_back(data);
+          }
+          updateControls();
+          persist();
+        };
+        kept_label_.setText("KEPT",dontSendNotification);
+        kept_label_.setColour(Label::textColourId,text_);
+        addAndMakeVisible(kept_label_);
+        for (size_t i=0; i<buttons_.size(); ++i) {
+          auto& b = buttons_[i];
+          b.setColour(TextButton::buttonColourId,background_.contrasting(0.15f));
+          b.setColour(TextButton::textColourOffId,accent_);
+          b.setTooltip("Recall a kept preset. Right-click to remove it.");
+          b.onClick = [this,i] {
+            if (i >= kept_.size()) return;
+            if (buttons_[i].remove) {
+              kept_.erase(kept_.begin()+i);
+            } else if (restore(kept_[i])) {
+              append(kept_[i]);
+              status_.setText("Loaded kept preset " + String(int(i)+1),dontSendNotification);
+            }
+            updateControls();
+            persist();
+          };
+          addAndMakeVisible(b);
+        }
         roll_.onClick = [this] { run(false); };
         vary_.onClick = [this] { run(true); };
         status_.setColour(Label::textColourId, text_.withMultipliedAlpha(0.72f));
         status_.setJustificationType(Justification::centredLeft);
         addAndMakeVisible(status_);
-        setSize(590, 376);
+        setSize(590, 426);
         styleDefaults();
+        restoreSession();
+        for (auto& slider : sliders_) slider.onDragEnd = [this] { persist(); };
+        drum_.onChange = scale_.onChange = [this] {
+          if (drum_.getSelectedId() == 1) drums_.clear();
+          if (scale_.getSelectedId() == 1) scales_.clear();
+          updateControls();
+          persist();
+        };
+        seed_.onFocusLost = [this] { persist(); };
         updateControls();
       }
 
       ~RandomizerPanel() override {
         cancelled_.store(true);
         worker_.removeAllJobs(true, -1);
+        persist();
       }
 
       void paint(Graphics& graphics) override {
@@ -132,6 +193,7 @@ namespace {
         auto styles = bounds.removeFromTop(28);
         style_.setBounds(styles.removeFromLeft(223));
         styles.removeFromLeft(8);
+        pool_.setBounds(styles.removeFromRight(92).reduced(3,0));
         drum_.setBounds(styles);
         scale_.setBounds(styles);
         bounds.removeFromTop(4);
@@ -154,14 +216,107 @@ namespace {
         previous_.setBounds(actions.removeFromLeft(57));
         actions.removeFromLeft(5);
         next_.setBounds(actions.removeFromLeft(57));
-        keep_.setBounds(actions.removeFromRight(86));
+        export_.setBounds(actions.removeFromRight(82));
+        actions.removeFromRight(5);
+        keep_.setBounds(actions.removeFromRight(72));
         actions.removeFromRight(5);
         vary_.setBounds(actions.removeFromRight(107));
         actions.removeFromRight(5);
         roll_.setBounds(actions.removeFromRight(113));
+        bounds.removeFromTop(10);
+        auto row = bounds.removeFromTop(30);
+        kept_label_.setBounds(row.removeFromLeft(62));
+        int w = row.getWidth() / int(buttons_.size());
+        for (auto& b : buttons_) b.setBounds(row.removeFromLeft(w).reduced(2,0));
       }
 
     private:
+      struct SlotButton : TextButton {
+        bool remove = false;
+        void mouseDown(const MouseEvent& e) override {
+          remove = e.mods.isPopupMenu();
+          TextButton::mouseDown(e);
+        }
+      };
+      // Compressed snapshots keep embedded samples and generated tables out
+      // of the live project's JSON tree. Never expand more than one at once.
+      static std::string pack(const json& state) {
+        const auto bytes = state.dump();
+        MemoryOutputStream out;
+        {
+          GZIPCompressorOutputStream zip(out,1);
+          zip.write(bytes.data(),bytes.size());
+        }
+        return out.getMemoryBlock().toBase64Encoding().toStdString();
+      }
+      bool restore(const std::string& packed) {
+        if (packed.size() > 96u*1024*1024) return false;
+        try {
+          MemoryBlock data;
+          const auto str = String::fromUTF8(packed.c_str());
+          const auto size = str.upToFirstOccurrenceOf(".",false,false);
+          if (size.length()>9 || !size.containsOnly("0123456789")) return false;
+          const int bytes = size.getIntValue();
+          if (bytes <= 0 || size_t(bytes) > packed.size() || !data.fromBase64Encoding(str)) return false;
+          MemoryInputStream raw(data,false);
+          GZIPDecompressorInputStream zip(raw);
+          MemoryOutputStream output;
+          constexpr int limit = 64 * 1024 * 1024;
+          output.writeFromInputStream(zip,limit);
+          if (output.getDataSize() >= limit) return false;
+          auto patch = json::parse(output.toUTF8().toStdString());
+          if (patch.is_object() && patch.count("synth_version") && patch.at("settings").is_object()) {
+            apply_(patch);
+            return true;
+          }
+        } catch (const std::exception&) {}
+        status_.setText("Could not restore this candidate.",dontSendNotification);
+        return false;
+      }
+      void append(const std::string& data) {
+        if (!history_.empty()) history_.resize(history_position_+1);
+        history_.push_back(data);
+        if (history_.size() > 8) history_.erase(history_.begin());
+        history_position_ = int(history_.size()) - 1;
+      }
+      void persist() {
+        json state;
+        state["style"] = style_.getSelectedId();
+        state["scale"] = scale_.getSelectedId();
+        state["drum"] = drum_.getSelectedId();
+        state["seed"] = seed_.getText().toStdString();
+        for (auto& control : sliders_) state["axes"].push_back(control.getValue());
+        for (auto& button : locks_) state["locks"].push_back(button.getToggleState());
+        state["drums"] = drums_;
+        state["scales"] = scales_;
+        state["kept"] = kept_;
+        state["history"] = history_;
+        state["cursor"] = history_position_;
+        const ScopedLock guard(session_->lock);
+        session_->state.swap(state);
+      }
+      void restoreSession() {
+        const ScopedLock guard(session_->lock);
+        const auto& s = session_->state;
+        if (!s.is_object()) return;
+        try {
+          style_.setSelectedId(jlimit(1,style_.getNumItems(),s.value("style",2)),dontSendNotification);
+          scale_.setSelectedId(s.value("scale",1),dontSendNotification);
+          drum_.setSelectedId(s.value("drum",1),dontSendNotification);
+          seed_.setText(s.value("seed",std::string()),false);
+          for (int i=1; i<scale_.getNumItems(); ++i)
+            for (auto& n : s.at("scales")) if (n == scale_.getItemId(i)-2) scales_.insert(n.get<int>());
+          for (int i=1; i<drum_.getNumItems(); ++i)
+            for (auto& n : s.at("drums")) if (n == drum_.getItemId(i)-2) drums_.insert(n.get<int>());
+          for (size_t i=0; i<sliders_.size(); ++i)
+            sliders_[i].setValue(s.at("axes").at(i).get<double>(),dontSendNotification);
+          for (size_t i=0; i<locks_.size(); ++i)
+            locks_[i].setToggleState(s.at("locks").at(i).get<bool>(),dontSendNotification);
+          if (s.at("kept").size()<=buttons_.size()) kept_=s.at("kept").get<std::vector<std::string>>();
+          if (s.at("history").size()<=8) history_=s.at("history").get<std::vector<std::string>>();
+          history_position_=jlimit(0,std::max(0,int(history_.size())-1),s.value("cursor",0));
+        } catch (const json::exception&) {}
+      }
       void styleDefaults() {
         const auto values = preset_randomizer::defaults(style_.getText().toStdString());
         for (size_t i=0; i<values.size(); ++i)
@@ -171,18 +326,36 @@ namespace {
         const auto style = style_.getText();
         drum_.setVisible(style == "Percussion");
         scale_.setVisible(style == "Sequence");
+        bool percussion = style == "Percussion";
+        pool_.setVisible(percussion || style == "Sequence");
+        const auto& group = percussion ? drums_ : scales_;
+        auto& box = percussion ? drum_ : scale_;
+        int item = box.getSelectedId()-2;
+        pool_.setEnabled(item >= 0);
+        pool_.setButtonText((group.count(item) ? String("- Pool ") : String("+ Pool ")) + String(int(group.size())));
+        StringArray entries;
+        for (int i=1; i<box.getNumItems(); ++i)
+          if (group.count(box.getItemId(i)-2)) entries.add(box.getItemText(i));
+        box.setTooltip(entries.isEmpty() ? "Roll the selection or add choices to the pool" :
+                       "Rolling from: " + entries.joinIntoString(", "));
         const bool editable = !busy_ && std::any_of(locks_.begin(), locks_.end(),
             [](const ToggleButton& lock) { return !lock.getToggleState(); });
         roll_.setEnabled(editable);
         vary_.setEnabled(editable);
         previous_.setEnabled(!busy_ && history_position_ > 0);
         next_.setEnabled(!busy_ && history_position_ + 1 < int(history_.size()));
-        keep_.setEnabled(!busy_ && history_position_ > 0);
+        keep_.setEnabled(!busy_);
+        export_.setEnabled(!busy_);
+        for (size_t i=0; i<buttons_.size(); ++i) {
+          buttons_[i].setEnabled(!busy_ && i<kept_.size());
+          buttons_[i].setButtonText(i<kept_.size() ? String::fromUTF8("\xe2\x98\x85 ") + String(int(i)+1) : "-");
+        }
       }
 
       void recall(int delta) {
+        if (!restore(history_[history_position_+delta])) return;
         history_position_ += delta;
-        apply_(history_[history_position_]);
+        persist();
         status_.setText("History " + String(history_position_ + 1) + " of " + String(history_.size()), dontSendNotification);
         updateControls();
       }
@@ -196,8 +369,14 @@ namespace {
         }
         preset_randomizer::Options options;
         options.style = style_.getText().toStdString();
-        options.drum = options.style == "Percussion" ? drum_.getSelectedId() - 2 : -1;
-        options.scale = options.style == "Sequence" ? scale_.getSelectedId() - 2 : -1;
+        if (options.style == "Percussion") {
+          options.drums.assign(drums_.begin(),drums_.end());
+          if (drums_.empty() && drum_.getSelectedId()>1) options.drums.push_back(drum_.getSelectedId()-2);
+        }
+        if (options.style == "Sequence") {
+          options.scales.assign(scales_.begin(),scales_.end());
+          if (scales_.empty() && scale_.getSelectedId()>1) options.scales.push_back(scale_.getSelectedId()-2);
+        }
         options.bright = sliders_[0].getValue();
         options.motion = sliders_[1].getValue();
         options.dirt = sliders_[2].getValue();
@@ -209,8 +388,11 @@ namespace {
         auto current = capture_();
         if (current.is_null())
           return;
-        if (history_.empty())
-          history_.push_back(current);
+        if (current.dump().size() < 64u*1024*1024) {
+          auto snapshot = pack(current);
+          if (history_.empty()) append(snapshot);
+          else history_[history_position_] = std::move(snapshot);
+        }
 
         busy_ = true;
         status_.setText("Generating and checking audio...", dontSendNotification);
@@ -239,28 +421,30 @@ namespace {
         if (state.is_null()) {
           status_.setText("Try again: " + String::fromUTF8(reason.c_str()).substring(0,74), dontSendNotification);
         } else {
-          history_.resize(history_position_ + 1);
-          history_.push_back(std::move(state));
-          if (history_.size() > 8)
-            history_.erase(history_.begin());
-          history_position_ = int(history_.size()) - 1;
-          apply_(history_.back());
+          if (state.dump().size() < 64u*1024*1024) append(pack(state));
+          apply_(state);
+          persist();
           status_.setText("Checked and loaded. Seed " + String(accepted_seed), dontSendNotification);
         }
         updateControls();
       }
 
+      std::shared_ptr<SynthBase::RollSession> session_;
       std::function<json()> capture_;
       std::function<void(const json&)> apply_;
       Colour background_, text_, accent_;
       Label title_, status_, seed_label_;
       TextEditor seed_;
       ComboBox style_, drum_, scale_;
+      TextButton pool_;
+      std::set<int> drums_, scales_;
       std::array<Label, 6> labels_;
       std::array<Slider, 6> sliders_;
       std::array<ToggleButton, preset_randomizer::kNumSections> locks_;
-      TextButton previous_ { "Back" }, next_ { "Next" }, keep_ { "Save..." }, vary_ { "Vary" }, roll_ { "Roll" };
-      std::vector<json> history_;
+      TextButton previous_ { "Back" }, next_ { "Next" }, keep_ { "KEEP" }, export_ { "Export..." }, vary_ { "Vary" }, roll_ { "Roll" };
+      Label kept_label_;
+      std::array<SlotButton,6> buttons_;
+      std::vector<std::string> history_,kept_;
       int history_position_ = 0;
       bool busy_ = false;
       std::atomic<bool> cancelled_ { false };
@@ -559,7 +743,9 @@ void SynthPresetSelector::randomizePreset() {
       selector->savePreset();
     }
   };
-  auto panel = std::make_unique<RandomizerPanel>(std::move(capture), std::move(apply), std::move(save),
+  auto* gui = findParentComponentOfClass<SynthGuiInterface>();
+  if (!gui) return;
+  auto panel = std::make_unique<RandomizerPanel>(gui->getSynth()->rollSession(),std::move(capture), std::move(apply), std::move(save),
       findColour(Skin::kBody, true), findColour(Skin::kBodyText, true), findColour(Skin::kWidgetPrimary1, true));
   randomizer_ = &CallOutBox::launchAsynchronously(std::move(panel), menu_button_->getScreenBounds(), nullptr);
 }
