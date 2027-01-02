@@ -22,6 +22,9 @@ def main(binary):
     config = profile / "reaper.ini"
     assert not config.exists()
     config.write_text("[reaper]\naudiowarn=0\nnewprojdo=0\nrenderclosewhendone=4\n"
+                      # Offline rendering on a VM has no physical audio device.
+                      "audiocfgopen=0\ncoreaudioindevnew=<none>\ncoreaudiooutdevnew=<none>\n"
+                      "coreaudiobs=512\ncoreaudiosrate=48000\nloadlastproj=0\n"
                       "vstpath64=" + str(Path.home() / "Library/Audio/Plug-Ins/VST3") + "\n"
                       "vstpath_arm64=" + str(Path.home() / "Library/Audio/Plug-Ins/VST3") + "\n")
 
