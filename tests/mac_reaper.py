@@ -3,7 +3,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import wave
 
 from reaper_fixture import check_render, write_project
@@ -11,7 +10,9 @@ from reaper_fixture import check_render, write_project
 
 def main(binary):
     assert sys.platform == "darwin" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
-    root = Path(tempfile.mkdtemp(dir=os.environ["RUNNER_TEMP"]))
+    # Portable mode keeps preferences next to this disposable REAPER.app.
+    root = Path(binary).resolve().parents[3]
+    assert root == Path(os.environ["RUNNER_TEMP"]).resolve()
     config = root / "reaper.ini"
     config.write_text("[reaper]\naudiowarn=0\nnewprojdo=0\nrenderclosewhendone=4\n"
                       "vstpath64=" + str(Path.home() / "Library/Audio/Plug-Ins/VST3") + "\n")
@@ -21,16 +22,16 @@ def main(binary):
         if session:
             env["AURIXON_MAC_CHECK"] = str(root)
         print("REAPER", args, flush=True)
-        with subprocess.Popen([binary, "-newinst", "-nosplash", "-new", "-cfgfile", str(config), *args],
+        with subprocess.Popen([binary, "-newinst", "-nosplash", *args],
                               env=env, cwd=root) as process:
             try:
-                if process.wait(timeout=120):
+                if process.wait(timeout=65):
                     raise subprocess.CalledProcessError(process.returncode, process.args)
             except subprocess.TimeoutExpired:
                 # Report titles from this test instance to identify first-run dialogs.
                 subprocess.run(["osascript", "-l", "JavaScript", "-e",
-                    'ObjC.import("CoreGraphics");JSON.stringify(ObjC.deepUnwrap('
-                    '$.CGWindowListCopyWindowInfo(1,0)).filter(w=>w.kCGWindowOwnerPID==='
+                    'ObjC.import("CoreGraphics");JSON.stringify(ObjC.deepUnwrap(ObjC.wrap('
+                    '$.CGWindowListCopyWindowInfo(1,0))).filter(w=>w.kCGWindowOwnerPID==='
                     + str(process.pid) + ').map(w=>[w.kCGWindowName,w.kCGWindowBounds]))'],
                     timeout=8, check=False)
                 # Only sample the disposable test process, never a user's DAW.

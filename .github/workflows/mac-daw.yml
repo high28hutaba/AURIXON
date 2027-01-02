@@ -1,0 +1,55 @@
+name: Verify 4.0 release archive in macOS REAPER
+on:
+  push:
+    branches: [build/aurixon-hybrid-qa]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: AURIXON-macOS-Universal
+          run-id: 53160408369
+          github-token: ${{ github.token }}
+      - name: Extract the original universal distribution
+        run: |
+          ditto -x -k AURIXON-4.0.0-*.zip extracted
+          mkdir -p build-desktop
+          mv extracted/AURIXON-4.0.0-* build-desktop/artifacts
+          cd build-desktop/artifacts
+          for file in AURIXON.app AURIXON.vst3 AURIXON.component; do
+            codesign --verify --strict "$file"
+          done
+          sudo ditto AURIXON.component /Library/Audio/Plug-Ins/Components/AURIXON.component
+          pkill -TERM -x -u "$(id -u)" AudioComponentRegistrar || true
+          sleep 3
+          auval -v aumu Aurx Aurx | tee "$RUNNER_TEMP/au.log"
+          grep -F 'AU VALIDATION SUCCEEDED' "$RUNNER_TEMP/au.log"
+      - name: Open, save and render both formats with REAPER on macOS
+        shell: bash
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/VST3"
+          ditto build-desktop/artifacts/AURIXON.vst3 "$HOME/Library/Audio/Plug-Ins/VST3/AURIXON.vst3"
+          python -m pip install numpy
+          dmg="$RUNNER_TEMP/reaper786_universal.dmg"
+          curl -fsSL --retry 2 "https://dlcf.reaper.fm/7.x/reaper786_universal.dmg" -o "$dmg"
+          echo "259f140eccd919b57d1faf5b2851a35ca077dd9993ca7cc5eb28d6d57b777866  $dmg" | shasum -a 256 -c -
+          mount="$RUNNER_TEMP/reaper-volume"
+          # Owner consent is limited to this pinned 7.86 image for AURIXON CI.
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_REPOSITORY" == high28hutaba/AURIXON ]]
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg" <<< 'Y'
+          trap 'hdiutil detach "$mount"' EXIT
+          ditto "$mount/REAPER.app" "$RUNNER_TEMP/REAPER.app"
+          find "$RUNNER_TEMP/REAPER.app" -iname '*rewire*'
+          python tests/mac_reaper.py "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER"

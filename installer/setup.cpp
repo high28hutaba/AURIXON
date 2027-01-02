@@ -1446,6 +1446,8 @@ static bool IsInstallTarget(const wchar_t* name) {
   return !_wcsicmp(name, L"AURIXON.exe") ||
          !_wcsicmp(name, L"AURIXON.vst3\\Contents\\x86_64-win\\AURIXON.vst3") ||
          !_wcsicmp(name, L"AURIXON Uninstall.exe") ||
+         !_wcsicmp(name, L"Licenses\\AURIXON.txt") ||
+         !_wcsicmp(name, L"Licenses\\Rust-DSP.txt") ||
          !_wcsicmp(name, L"Licenses\\SFZero.txt");
 }
 
