@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26]
+        os: [macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 24
     steps:
@@ -35,7 +35,7 @@ jobs:
       - name: Extract the original universal distribution
         run: |
           uname -m
-          test "$(uname -m)" = arm64
+          if [[ "$RUNNER_ARCH" != X64 ]]; then test "$(uname -m)" = arm64; fi
           ditto -x -k AURIXON-4.1.0-*.zip extracted
           mkdir -p build-desktop
           mv extracted/AURIXON-4.1.0-* build-desktop/artifacts
@@ -62,6 +62,7 @@ jobs:
           auval -v aumu Aurx Aurx | tee "$RUNNER_TEMP/au.log"
           grep -F 'AU VALIDATION SUCCEEDED' "$RUNNER_TEMP/au.log"
       - name: Native arm64 host and real MIDI note rendering
+        if: runner.arch == 'ARM64'
         run: |
           python -c 'import platform; print(platform.machine()); assert platform.machine()=="arm64"'
           python -m pip install pedalboard==0.9.26
@@ -87,7 +88,7 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg" <<< 'Y'
           trap 'hdiutil detach "$mount"' EXIT
           ditto "$mount/REAPER.app" "$RUNNER_TEMP/REAPER.app"
-          # Install the two bundled ReWire components on the fresh Intel
+          # Install the two bundled ReWire components on the disposable
           # runner before the DAW starts. They are never in the product ZIP.
           if [[ -d "$RUNNER_TEMP/REAPER.app/Contents/Plugins/ReWire.bundle" ]]; then
             rw="/Library/Application Support/Propellerhead Software/ReWire"
@@ -97,11 +98,11 @@ jobs:
               sudo ditto "$RUNNER_TEMP/REAPER.app/Contents/Plugins/$module" "$rw/$module"
             done
           fi
-          lipo "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER" -verify_arch arm64
+          lipo "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER" -verify_arch "$(uname -m)"
           python tests/mac_reaper.py "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER"
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: mac-test-prompt
+          name: mac-test-prompt-${{ matrix.os }}
           path: ${{ runner.temp }}/reaper-prompt*.png
           retention-days: 1

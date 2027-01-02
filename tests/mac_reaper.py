@@ -25,7 +25,9 @@ def main(binary):
         if session:
             env["AURIXON_MAC_CHECK"] = str(root)
         print("REAPER", args, flush=True)
-        with subprocess.Popen([binary, "-newinst", "-nosplash", *args],
+        arch = os.uname().machine
+        print("REAPER native architecture", arch, flush=True)
+        with subprocess.Popen(["/usr/bin/arch", "-" + arch, binary, "-newinst", "-nosplash", *args],
                               env=env, cwd=root) as process:
             try:
                 if process.wait(timeout=65):
@@ -77,7 +79,13 @@ def main(binary):
         f.write(script)
         f.write('\nend)\n')
     try:
-        run(session=True)
+        try:
+            run(session=True,first_launch=True)
+        except FirstRunAudioPrompt:
+            if log.exists():
+                raise
+            print("Retry first interactive launch after audio setup",flush=True)
+            run(session=True)
     except (subprocess.SubprocessError, OSError) as exc:
         failures.append(f"DAW session: {exc}")
     finally:
@@ -90,7 +98,12 @@ def main(binary):
                 print(cache.name, line[:200])
 
     def render(fmt):
-        run("-renderproject", str(root / (fmt + ".rpp")))
+        try:
+            run("-renderproject", str(root / (fmt + ".rpp")), first_launch=True)
+        except FirstRunAudioPrompt:
+            if (root / (fmt + ".wav")).exists():
+                raise
+            run("-renderproject", str(root / (fmt + ".rpp")))
         check_render(root / (fmt + ".wav"))
 
     # A scan or render failure in one format must not hide the other's result.
