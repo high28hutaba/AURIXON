@@ -1,7 +1,7 @@
 name: Verify 4.0 release archive in macOS REAPER
 on:
   push:
-    branches: [build/aurixon-hybrid-qa]
+    branches: [build/aurixon-arm-qa]
 permissions:
   actions: read
   contents: read
@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel]
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
@@ -25,6 +25,7 @@ jobs:
           github-token: ${{ github.token }}
       - name: Extract the original universal distribution
         run: |
+          test "$(uname -m)" = arm64
           ditto -x -k AURIXON-4.0.0-*.zip extracted
           mkdir -p build-desktop
           mv extracted/AURIXON-4.0.0-* build-desktop/artifacts
