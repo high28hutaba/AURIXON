@@ -31,6 +31,9 @@ def main(binary):
                 if process.wait(timeout=65):
                     raise subprocess.CalledProcessError(process.returncode, process.args)
             except subprocess.TimeoutExpired:
+                # This account is an ephemeral GitHub VM running only the test DAW.
+                subprocess.run(["screencapture","-x",str(root / f"reaper-prompt{process.pid}.png")],
+                               check=False, timeout=8)
                 # Only sample the disposable test process, never a user's DAW.
                 try:
                     trace = subprocess.run(["sample", str(process.pid), "1", "10"],

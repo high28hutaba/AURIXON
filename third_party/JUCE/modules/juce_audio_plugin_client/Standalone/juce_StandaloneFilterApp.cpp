@@ -43,6 +43,7 @@
 #include "juce_StandaloneFilterWindow.h"
 
 #if JUCE_WINDOWS || AURIXON_PORTABLE_FACTORY
+namespace juce { bool testAurixonRoll(const String& style); }
 bool aurixonInstallFactoryContent(const juce::File& root, bool archiveOnly);
 #endif
 
@@ -105,8 +106,7 @@ public:
         arguments.addTokens (commandLine, true);
         if (arguments.size() == 2 && arguments[0] == "--test-roll")
         {
-            extern bool testAurixonRoll (const String&);
-            setApplicationReturnValue (testAurixonRoll (arguments[1].unquoted()) ? 0 : 1);
+            setApplicationReturnValue (juce::testAurixonRoll (arguments[1].unquoted()) ? 0 : 1);
             quit();
             return;
         }

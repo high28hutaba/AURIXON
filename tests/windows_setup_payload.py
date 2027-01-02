@@ -6,7 +6,7 @@ import zlib
 
 
 checkout = Path(sys.argv[1])
-image = (checkout / 'installer/build/AURIXON Setup 4.0.0.exe').read_bytes()
+image = (checkout / 'installer/build/AURIXON Setup 4.1.0.exe').read_bytes()
 assert len(image) <= 128 * 1024 * 1024, 'Too large for the updater in 2.2.0'
 pe = struct.unpack_from('<I', image, 0x3C)[0]
 optional = pe + 24

@@ -73,7 +73,7 @@ jobs:
           ditto "$mount/REAPER.app" "$RUNNER_TEMP/REAPER.app"
           # Install the two bundled ReWire components on the fresh Intel
           # runner before the DAW starts. They are never in the product ZIP.
-          if [[ $(uname -m) = x86_64 ]]; then
+          if [[ -d "$RUNNER_TEMP/REAPER.app/Contents/Plugins/ReWire.bundle" ]]; then
             rw="/Library/Application Support/Propellerhead Software/ReWire"
             sudo mkdir -p "$rw"
             for module in ReWire.bundle REAPERReWireDev.bundle; do
@@ -82,3 +82,9 @@ jobs:
             done
           fi
           python tests/mac_reaper.py "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: mac-test-prompt
+          path: ${{ runner.temp }}/reaper-prompt*.png
+          retention-days: 1
