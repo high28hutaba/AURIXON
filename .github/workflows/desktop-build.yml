@@ -194,6 +194,16 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg" <<< 'Y'
           trap 'hdiutil detach "$mount"' EXIT
           ditto "$mount/REAPER.app" "$RUNNER_TEMP/REAPER.app"
+          # Install the two bundled ReWire components on the fresh Intel
+          # runner before the DAW starts. They are never in the product ZIP.
+          if [[ $(uname -m) = x86_64 ]]; then
+            rw="/Library/Application Support/Propellerhead Software/ReWire"
+            sudo mkdir -p "$rw"
+            for module in ReWire.bundle REAPERReWireDev.bundle; do
+              test ! -e "$rw/$module"
+              sudo ditto "$RUNNER_TEMP/REAPER.app/Contents/Plugins/$module" "$rw/$module"
+            done
+          fi
           python tests/mac_reaper.py "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER"
 
   windows:

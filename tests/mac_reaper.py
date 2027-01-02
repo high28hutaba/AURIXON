@@ -17,7 +17,10 @@ def main(binary):
     config.write_text("[reaper]\naudiowarn=0\nnewprojdo=0\nrenderclosewhendone=4\n"
                       "vstpath64=" + str(Path.home() / "Library/Audio/Plug-Ins/VST3") + "\n")
 
-    def run(*args, session=False):
+    class FirstRunAudioPrompt(Exception):
+        pass
+
+    def run(*args, session=False, first_launch=False):
         env = dict(os.environ)
         if session:
             env["AURIXON_MAC_CHECK"] = str(root)
@@ -28,17 +31,14 @@ def main(binary):
                 if process.wait(timeout=65):
                     raise subprocess.CalledProcessError(process.returncode, process.args)
             except subprocess.TimeoutExpired:
-                # Report titles from this test instance to identify first-run dialogs.
-                subprocess.run(["osascript", "-l", "JavaScript", "-e",
-                    'ObjC.import("CoreGraphics");JSON.stringify(ObjC.deepUnwrap(ObjC.wrap('
-                    '$.CGWindowListCopyWindowInfo(1,0))).filter(w=>w.kCGWindowOwnerPID==='
-                    + str(process.pid) + ').map(w=>[w.kCGWindowName,w.kCGWindowBounds]))'],
-                    timeout=8, check=False)
                 # Only sample the disposable test process, never a user's DAW.
                 try:
                     trace = subprocess.run(["sample", str(process.pid), "1", "10"],
                                            capture_output=True, text=True, timeout=10)
-                    print(trace.stdout.partition("Call graph:")[2][:12000], flush=True)
+                    frames = trace.stdout.partition("Call graph:")[2][:12000]
+                    if first_launch and "Init_Audio()" in frames and "MessageBox(" in frames:
+                        raise FirstRunAudioPrompt
+                    print(frames, flush=True)
                 finally:
                     process.kill()
                 raise
@@ -47,7 +47,17 @@ def main(binary):
     failures = []
     # Check plug-in loading and state even if interactive project creation fails.
     try:
-        run("-renderproject", str(write_project(root)))
+        project = write_project(root)
+        try:
+            run("-renderproject", str(project), first_launch=True)
+        except FirstRunAudioPrompt:
+            # The hosted VM has no selected audio device. REAPER saves
+            # first-run preferences before asking for one. Retry once with
+            # those preferences, keeping the same project and all assertions.
+            if (root / "Fixture.wav").exists():
+                raise
+            print("First launch stopped in audio setup. Retrying offline render.", flush=True)
+            run("-renderproject", str(project))
         check_render(root / "Fixture.wav", pitch=880)
     except (AssertionError, subprocess.SubprocessError, wave.Error, OSError, EOFError) as exc:
         failures.append(f"VST3 fixture: {exc!r}")
